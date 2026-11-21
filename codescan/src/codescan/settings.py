@@ -13,6 +13,8 @@ _DEFAULTS = {  # name: (env var, default, parser)
     "AIDW_DEV_DEPENDENCY_GROUPS": ("AIDW_DEV_DEPENDENCY_GROUPS", "dev,devDependencies,optional-dev",
                                    lambda v: frozenset(x.strip() for x in v.split(",") if x.strip())),
     "SECURITY_SEVERITY_FLOOR": ("SECURITY_SEVERITY_FLOOR", "medium", str),
+    # ai-dev-workflow 24166ba: semgrep's per-rule limit (`--timeout`, with `--timeout-threshold 0`).
+    "SEMGREP_RULE_TIMEOUT_SECONDS": ("AIDW_SEMGREP_RULE_TIMEOUT_SECONDS", "30", int),
 }
 
 

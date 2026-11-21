@@ -9,7 +9,7 @@ license texts under `/licenses/`, telemetry off, uid 10001.
 
 ```
 codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                     [--severity-floor medium] [--sarif FILE] [--md FILE] [--badge FILE]
+                     [--severity-floor medium] [--semgrep-rule-timeout 30] [--sarif FILE] [--md FILE] [--badge FILE]
 codescan tools | version | selftest | smoke [dir] [--record] | badge <result.json>
 ```
 
@@ -40,6 +40,7 @@ traceability-matrix drop, the baseline and known gaps.
 | `scan.py` | `agent/src/code_health.py`: `_SCANNER_CONFIG_FILES`, the platform `.semgrepignore`, the `extract_commit` preparation (drop root and gitignored nested non-application dirs, delete scanner config files); `repo_scan._run_one` and `_drop_uninstallable_licences` re-written without a sandbox |
 | `tools.py` | `repo_scan.TOOLS` + `_root_mode_specs` (root mode), and `quick_scan.ESLINT_SECURITY_COMMAND` / `BANDIT_COMMAND`, with codescan's binary paths |
 | `lint/eslint.config.mjs` | `agent/sandbox-image/lint/eslint.config.mjs`, verbatim |
+| `_copied.py` `_build_semgrep_command`, `settings.py` `SEMGREP_RULE_TIMEOUT_SECONDS` | re-copied from **`24166ba`**: the general semgrep pass runs with `--timeout <AIDW_SEMGREP_RULE_TIMEOUT_SECONDS, default 30> --timeout-threshold 0` (semgrep's default 5 s per-rule limit dropped matches under load); `codescan scan --semgrep-rule-timeout N` overrides it |
 
 The rule packs also answer at `/opt/aidw/semgrep-rules` (a symlink): semgrep prefixes rule ids with the
 `--config` path, and the agent's ids, finding keys and scan-policy scopes read

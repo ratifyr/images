@@ -1,0 +1,26 @@
+# The license scripts shared with ai-dev-workflow: byte-identical to the committed manifest (the same
+# scripts/shared-scripts.sha256 is committed there; see CONTRIBUTING.md), and their own checks pass.
+name: scripts
+on:
+  pull_request:
+    paths: ["scripts/**", "license-policy.json", ".github/workflows/scripts.yml"]
+  push:
+    branches: [main]
+    paths: ["scripts/**", "license-policy.json", ".github/workflows/scripts.yml"]
+permissions: {}
+jobs:
+  shared-scripts:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shared scripts match scripts/shared-scripts.sha256
+        run: sha256sum --strict -c scripts/shared-scripts.sha256
+      - name: self-checks
+        run: |
+          node --test scripts/license-policy.test.mjs
+          python3 scripts/sbom_licenses.py --selfcheck
+          python3 scripts/notices.py --selfcheck

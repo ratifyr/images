@@ -85,7 +85,7 @@ jobs:
           format: spdx-json
           output-file: sbom.spdx.json
           upload-artifact: false
-      - run: node scripts/license-policy.mjs sbom.spdx.json
+      - run: bash scripts/image-license-gate.sh ratifyr-${{ inputs.image }}:ci sbom.spdx.json
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.push
         with:

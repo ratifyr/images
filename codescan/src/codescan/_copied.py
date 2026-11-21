@@ -1816,9 +1816,13 @@ def _build_semgrep_command(excludes: str = _SEMGREP_EXCLUDES) -> str:
     verified at the 1.175.0 pin -- its SARIF already kept them, tagged `suppressions`, which
     parse_semgrep ignores). The `nosem` tool reports each comment. Root mode passes
     _SEMGREP_ROOT_MODE_FLAGS in place of the excludes: code_health.extract_commit writes the platform
-    .semgrepignore instead."""
+    .semgrepignore instead. `--timeout`/`--timeout-threshold 0`: semgrep's default 5 s per-rule limit
+    dropped matches on a busy host (measured: 36, 41 and 45 matches for one tree), and its default
+    threshold then skipped the rest of the file; the limit is a live setting, so callers rebuild this
+    command at point of use (_with_live_commands, root mode)."""
     return (
-        f"{_BIN['semgrep']} scan --config {SEMGREP_RULES_DIR} --metrics=off --disable-nosem --sarif --output "
+        f"{_BIN['semgrep']} scan --config {SEMGREP_RULES_DIR} --metrics=off --disable-nosem "
+        f"--timeout {int(workflow_config.SEMGREP_RULE_TIMEOUT_SECONDS)} --timeout-threshold 0 --sarif --output "
         f"agent-work/semgrep.sarif {excludes} ."
     )
 

@@ -21,6 +21,21 @@ pull request:
 4. L0: the tool's version line in `selftest`. L1: a fixture with known findings **and a clean twin**
    under `<image>/smoke/`, with expectations recorded from a real run (`RECORD=1`).
 
+## Shared license scripts
+
+`scripts/license-policy.mjs`, `scripts/notices.py` and `scripts/sbom_licenses.py` are the same bytes
+here and in ai-dev-workflow; each repository keeps its own `license-policy.json`. Both repositories
+commit the same `scripts/shared-scripts.sha256`, and CI (`scripts.yml` here) runs
+`sha256sum --strict -c scripts/shared-scripts.sha256`. To change a shared script:
+
+1. Edit it in one repository and run its checks (`node --test scripts/license-policy.test.mjs`,
+   `python3 scripts/sbom_licenses.py --selfcheck`, `python3 scripts/notices.py --selfcheck`).
+2. Regenerate the manifest:
+   `sha256sum scripts/license-policy.mjs scripts/notices.py scripts/sbom_licenses.py > scripts/shared-scripts.sha256`
+3. Copy the changed script and the manifest to the other repository unchanged, and open a pull
+   request in each. A policy-only change (`license-policy.json`) touches neither the scripts nor the
+   manifest.
+
 ## Versions
 
 Latest stable only, moved by Renovate after a 7-day cool-off; patch and minor automerge when L0 and

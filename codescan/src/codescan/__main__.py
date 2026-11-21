@@ -1,6 +1,6 @@
 """codescan CLI.
   codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                       [--severity-floor medium] [--badge FILE] [--sarif FILE] [--md FILE]
+                       [--severity-floor medium] [--semgrep-rule-timeout 30] [--badge FILE] [--sarif FILE] [--md FILE]
   codescan tools | version | selftest | smoke [dir] [--record]
   codescan badge <result.json> [--out FILE]
 Exit: 0 no gating finding, 1 gating findings, 2 a tool failed or was missing (the result is incomplete).
@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--tools")
     sc.add_argument("--policy")
     sc.add_argument("--severity-floor")
+    sc.add_argument("--semgrep-rule-timeout", type=int,
+                    help="semgrep's per-rule limit in seconds (default 30, or AIDW_SEMGREP_RULE_TIMEOUT_SECONDS)")
     sc.add_argument("--badge", help="also write the shields.io endpoint JSON here")
     sc.add_argument("--sarif", help="also write SARIF here")
     sc.add_argument("--md", help="also write the Markdown summary here")
@@ -100,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
         _write(json.dumps(_badge(json.loads(Path(args.result).read_text(encoding="utf-8")))) + "\n", args.out)
         return 0
 
+    # The tool table builds its commands at import, so the override goes in before it is imported.
+    if args.semgrep_rule_timeout is not None:
+        os.environ["AIDW_SEMGREP_RULE_TIMEOUT_SECONDS"] = str(args.semgrep_rule_timeout)
     from .scan import scan
     from .tools import TOOLS_BY_NAME
 
