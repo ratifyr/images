@@ -1,0 +1,67 @@
+# codescan as a GitHub Action: one `docker run` of the published image, no other dependency.
+# TODO(first release): the release job replaces the `image` default with ghcr.io/ratifyr/codescan@sha256:<digest>
+# so a workflow pinned to an action ref also pins the scanners and their databases.
+name: codescan
+description: Static code scan (semgrep with MIT rule packs, checkov, bandit, eslint-security, jscpd, lizard, interrogate, osv-scanner, gitleaks, scc, trivy, syft) with JSON, SARIF and Markdown output.
+author: Bancroftway Systems
+branding:
+  icon: shield
+  color: gray-dark
+inputs:
+  path:
+    description: Directory to scan, relative to the workspace.
+    default: "."
+  policy:
+    description: Optional scan-policy JSON (relative to the workspace); its scopes remove rule classes that do not apply. Secrets and critical findings are never removed.
+    default: ""
+  tools:
+    description: Optional comma-separated subset of tools.
+    default: ""
+  severity-floor:
+    description: Lowest severity that gates (low, medium, high, critical).
+    default: medium
+  fail-on-gating:
+    description: Fail the step on exit 1 (gating findings) or exit 2 (a tool failed, result incomplete).
+    default: "true"
+  image:
+    description: The codescan image to run.
+    default: ghcr.io/ratifyr/codescan:latest
+outputs:
+  json:
+    description: Path of the JSON result.
+    value: ${{ steps.scan.outputs.json }}
+  sarif:
+    description: Path of the SARIF file (upload with github/codeql-action/upload-sarif).
+    value: ${{ steps.scan.outputs.sarif }}
+  badge:
+    description: Path of the shields.io endpoint JSON (self-reported).
+    value: ${{ steps.scan.outputs.badge }}
+  exit-code:
+    description: 0 no gating finding, 1 gating findings, 2 a tool failed (result incomplete).
+    value: ${{ steps.scan.outputs.exit-code }}
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        IN_PATH: ${{ inputs.path }}
+        IN_POLICY: ${{ inputs.policy }}
+        IN_TOOLS: ${{ inputs.tools }}
+        IN_FLOOR: ${{ inputs.severity-floor }}
+        IN_FAIL: ${{ inputs.fail-on-gating }}
+        IN_IMAGE: ${{ inputs.image }}
+      run: |
+        set -uo pipefail
+        out="$RUNNER_TEMP/codescan"; mkdir -p "$out"; chmod 0777 "$out"
+        args=(scan "/src/$IN_PATH" --out /out/codescan.json --sarif /out/codescan.sarif --md /out/codescan.md
+              --badge /out/badge.json --severity-floor "$IN_FLOOR")
+        if [ -n "$IN_POLICY" ]; then args+=(--policy "/src/$IN_POLICY"); fi
+        if [ -n "$IN_TOOLS" ]; then args+=(--tools "$IN_TOOLS"); fi
+        docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" -v "$out:/out" "$IN_IMAGE" "${args[@]}"
+        code=$?
+        {
+          echo "json=$out/codescan.json"; echo "sarif=$out/codescan.sarif"; echo "badge=$out/badge.json"; echo "exit-code=$code"
+        } >> "$GITHUB_OUTPUT"
+        if [ -s "$out/codescan.md" ]; then cat "$out/codescan.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ "$IN_FAIL" = "true" ] && [ "$code" != "0" ]; then exit "$code"; fi

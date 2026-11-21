@@ -1,0 +1,17 @@
+{
+  "name": "codescan-node-toolchain",
+  "private": true,
+  "description": "codescan's Node scanners: the eslint-security toolchain (eslint + plugin-security + plugin-sonarjs with the config ratifyr's sandbox uses, copied from ai-dev-workflow agent/sandbox-image/lint at 2186fbb) and jscpd. Exact versions = what that sandbox image resolves today; package-lock.json pins every transitive package with its integrity hash.",
+  "dependencies": {
+    "eslint": "9.39.5",
+    "@eslint/js": "9.39.5",
+    "globals": "17.13.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.72.0",
+    "eslint-plugin-security": "4.2.0",
+    "eslint-plugin-sonarjs": "4.2.2",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "jscpd": "5.1.1"
+  }
+}

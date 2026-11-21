@@ -1,0 +1,172 @@
+{
+ "recorded_at": "2026-11-21T21:58:00Z",
+ "vuln": {
+  "gating_min": 1,
+  "tools": {
+   "bandit": {
+    "status": "ok",
+    "count": 7,
+    "rule_ids": [
+     "B102",
+     "B301",
+     "B324",
+     "B403",
+     "B404",
+     "B506",
+     "B602"
+    ]
+   },
+   "checkov": {
+    "status": "ok",
+    "count": 4,
+    "rule_ids": [
+     "CKV_DOCKER_2",
+     "CKV_DOCKER_3",
+     "CKV_DOCKER_4",
+     "CKV_DOCKER_7"
+    ]
+   },
+   "eslint-security": {
+    "status": "ok",
+    "count": 19,
+    "rule_ids": [
+     "security/detect-child-process",
+     "security/detect-eval-with-expression",
+     "security/detect-non-literal-fs-filename",
+     "security/detect-object-injection",
+     "sonarjs/code-eval"
+    ]
+   },
+   "gitleaks": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "github-pat"
+    ]
+   },
+   "interrogate": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "docstring-coverage-under-threshold"
+    ]
+   },
+   "jscpd": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "duplication-over-threshold"
+    ]
+   },
+   "lizard": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "high-cyclomatic-complexity"
+    ]
+   },
+   "osv-scanner": {
+    "status": "ok",
+    "count_min": 21,
+    "must_include": [
+     "CVE-2018-18074"
+    ]
+   },
+   "scc": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "semgrep": {
+    "status": "ok",
+    "count": 4,
+    "rule_ids": [
+     "opt.aidw.semgrep-rules.malicious-code-ruleset.dynamic_execution.javascript_typescript.javascript-dynamic-execution-eval-Function",
+     "opt.aidw.semgrep-rules.malicious-code-ruleset.dynamic_execution.python.python-dynamic-execution-eval"
+    ]
+   },
+   "syft": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "trivy": {
+    "status": "ok",
+    "count_min": 20,
+    "must_include": [
+     "DS-0001",
+     "DS-0002",
+     "DS-0026",
+     "DS-0029",
+     "github-pat",
+     "CVE-2018-18074"
+    ]
+   }
+  }
+ },
+ "clean": {
+  "gating": 0,
+  "tools": {
+   "bandit": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "checkov": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "eslint-security": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "gitleaks": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "interrogate": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "jscpd": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "lizard": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "osv-scanner": {
+    "status": "not_applicable",
+    "count": 0,
+    "rule_ids": []
+   },
+   "scc": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "semgrep": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "syft": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "trivy": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   }
+  }
+ }
+}

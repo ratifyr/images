@@ -1,0 +1,4 @@
+#!/bin/sh
+# codescan entrypoint: the CLI lives in the venv's site-packages; -I keeps the scanned tree's cwd and
+# PYTHON* env out of sys.path. POSIX sh so the chiselled base (no bash) runs it unchanged.
+exec /opt/ratifyr/codescan/venv/bin/python -I -m codescan "$@"

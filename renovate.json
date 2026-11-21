@@ -41,14 +41,32 @@
       "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
       "automerge": true,
       "pinDigests": true
+    },
+    {
+      "description": "codescan's Python venv (codescan/requirements.in, hash-pinned codescan/requirements.txt via uv pip compile) and Node toolchain (codescan/lint/package-lock.json): patch/minor automerge after L0+L1. Keep tools.lock.json's semgrep/checkov/bandit/lizard/interrogate/jscpd/eslint versions equal to these; the codescan selftest fails on a mismatch.",
+      "matchFileNames": ["codescan/**"],
+      "matchManagers": ["pip-compile", "npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "codescan majors (eslint 10.x is one the shared flat config has not been checked against) wait for a human after L0 + L1 + L1.5.",
+      "matchFileNames": ["codescan/**"],
+      "matchManagers": ["pip-compile", "npm"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
     }
   ],
+  "pip-compile": {
+    "managerFilePatterns": ["/^codescan/requirements\\.txt$/"]
+  },
   "customManagers": [
     {
       "customType": "regex",
-      "description": "tools.lock.json: version / datasource / package triple per tool (github-releases, pypi, npm).",
+      "description": "tools.lock.json: version / datasource / package triple per tool (github-releases, github-tags, pypi, npm): the scanners, chisel, chisel-wrapper and CPython (extract_version keeps CPython on the 3.12 line).",
       "managerFilePatterns": ["/^tools\\.lock\\.json$/"],
-      "matchStrings": ["\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"datasource\":\\s*\"(?<datasource>github-releases|pypi|npm)\",\\s*\"package\":\\s*\"(?<depName>[^\"]+)\"(?:,\\s*\"extract_version\":\\s*\"(?<extractVersion>[^\"]+)\")?"],
+      "matchStrings": ["\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"datasource\":\\s*\"(?<datasource>github-releases|github-tags|pypi|npm)\",\\s*\"package\":\\s*\"(?<depName>[^\"]+)\"(?:,\\s*\"extract_version\":\\s*\"(?<extractVersion>[^\"]+)\")?"],
       "versioningTemplate": "semver-coerced"
     },
     {
