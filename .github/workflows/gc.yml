@@ -1,0 +1,38 @@
+# Registry retention (design section G): daily :YYYY.MM.DD tags older than 30 days are deleted
+# unless a ratifyr lock references them; tree-*/sha tags older than 90 days are deleted; v* tags
+# and every *-sources:* artifact are never touched (GPLv2 section 3 / GPLv3 section 6: the source
+# must outlive the binary offer). The candidate list is printed before anything is deleted.
+name: gc
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  gc:
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: candidates (printed first)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          : > plan.txt
+          for img in scanbase codescan toolchain imagescan appscan; do
+            gh api --paginate "orgs/$OWNER/packages/container/$img/versions" 2>/dev/null \
+              | python3 scripts/gc-plan.py "$img" >> plan.txt || true
+          done
+          cat plan.txt; echo "---"; wc -l < plan.txt
+      - name: delete
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          while read -r img id rest; do
+            gh api -X DELETE "orgs/$OWNER/packages/container/$img/versions/$id" && echo "deleted $img $id ($rest)"
+          done < plan.txt

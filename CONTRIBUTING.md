@@ -1,0 +1,27 @@
+# Contributing
+
+Every commit carries a Developer Certificate of Origin sign-off (`git commit -s`); the DCO check
+enforces it. No CLA: this repository is MIT.
+
+## Adding or changing a tool
+
+A tool exists in exactly one image (`scripts/check-no-duplicate-tools.sh`). A new tool needs, in one
+pull request:
+
+1. A `tools.lock.json` entry: `version`, `datasource` and `package` (Renovate moves the version),
+   `url_template` and `checksums_url` for release binaries, `sha256` per architecture (run
+   `scripts/lock-refresh.py`), `license` (SPDX id), `license_url` and `license_sha256`, and a
+   `signature` block (`sigstore-bundle`, `cosign-keyless`, `npm-provenance`, `pypi-attestation` or
+   `none` with the reason). A tool whose upstream signs its releases must declare the signature;
+   `scripts/verify-upstream.sh` fails a declared signature that does not verify.
+2. The license classified by `license-policy.json`; a copyleft or proprietary license needs an
+   `exceptions` entry with the reason, the grant quote where one exists, and the date.
+3. The image's `tools.json` row and the install in its Dockerfile from the lock, with the upstream
+   LICENSE under `/licenses/<tool>/`.
+4. L0: the tool's version line in `selftest`. L1: a fixture with known findings **and a clean twin**
+   under `<image>/smoke/`, with expectations recorded from a real run (`RECORD=1`).
+
+## Versions
+
+Latest stable only, moved by Renovate after a 7-day cool-off; patch and minor automerge when L0 and
+L1 are green; majors wait for a human after L0, L1 and L1.5. Scanner databases rebuild daily.

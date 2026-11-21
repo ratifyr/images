@@ -1,0 +1,31 @@
+# Scanner data goes stale daily: scanbase and codescan rebuild every day even with no tool bump
+# (design section U). Each build gets a :YYYY.MM.DD tag; manifest.json inside records every DB version.
+name: daily-rebuild
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  scanbase:
+    uses: ./.github/workflows/release.yml
+    with:
+      image: scanbase
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+  codescan:
+    needs: scanbase
+    if: ${{ hashFiles('codescan/Dockerfile') != '' }}
+    uses: ./.github/workflows/release.yml
+    with:
+      image: codescan
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write

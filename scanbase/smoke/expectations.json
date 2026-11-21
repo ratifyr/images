@@ -1,0 +1,10 @@
+{
+  "recorded_at": "2026-11-21T15:41:56Z",
+  "trivy_vuln_min": 15,
+  "trivy_vuln_must_include": "CVE-2018-18074",
+  "trivy_clean": 0,
+  "grype_vuln_min": 14,
+  "grype_clean": 0,
+  "syft_vuln_packages": 5,
+  "syft_clean_packages": 1
+}

@@ -1,0 +1,9 @@
+{
+  "image": "scanbase",
+  "tools": [
+    {"name": "trivy",  "path": "/opt/ratifyr/tools/trivy/bin/trivy",   "data": "/opt/ratifyr/data/trivy"},
+    {"name": "syft",   "path": "/opt/ratifyr/tools/syft/bin/syft"},
+    {"name": "grype",  "path": "/opt/ratifyr/tools/grype/bin/grype",   "data": "/opt/ratifyr/data/grype"},
+    {"name": "cosign", "path": "/opt/ratifyr/tools/cosign/bin/cosign"}
+  ]
+}

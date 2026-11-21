@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "_doc": "One entry per tool. `version` is the only field Renovate moves (renovate.json customManagers match the version/datasource/package triple); scripts/lock-refresh.py re-resolves sha256 from the upstream checksum files and scripts/verify-upstream.sh verifies the declared signature before anything builds. Stable releases only.",
+  "tools": {
+    "trivy": {
+      "version": "0.74.0", "datasource": "github-releases", "package": "aquasecurity/trivy", "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_Linux-{arch_trivy}.tar.gz",
+      "arch_map": {"amd64": "64bit", "arm64": "ARM64"},
+      "checksums_url": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_checksums.txt",
+      "sha256": {"amd64": "2ae6fe3ee734b7fdf11335663e18c75ea12dccc76062f09f164a3b0f8be4371a", "arm64": "b94ce1976bbf3c15b514b605ee88be7c6d94a29be2302847ff01cb794d47aad5"},
+      "license": "Apache-2.0", "license_url": "https://raw.githubusercontent.com/aquasecurity/trivy/v{version}/LICENSE", "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "signature": {"type": "sigstore-bundle", "bundle_url": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_checksums.txt.sigstore.json", "identity_regexp": "^https://github.com/aquasecurity/trivy/", "issuer": "https://token.actions.githubusercontent.com"}
+    },
+    "syft": {
+      "version": "1.51.1", "datasource": "github-releases", "package": "anchore/syft", "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_linux_{arch}.tar.gz",
+      "checksums_url": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_checksums.txt",
+      "sha256": {"amd64": "8fcb33017a0dc1058298c923c436d19dfa68ae93968e0b423248542e3afb9fc3", "arm64": "a7fd2b784e6664acd44719270574f6cd8c6864fc2b1700bf9099bd1cccda7d7f"},
+      "license": "Apache-2.0", "license_url": "https://raw.githubusercontent.com/anchore/syft/v{version}/LICENSE", "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "signature": {"type": "cosign-keyless", "sig_url": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_checksums.txt.sig", "cert_url": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_checksums.txt.pem", "identity_regexp": "^https://github.com/anchore/syft/", "issuer": "https://token.actions.githubusercontent.com"}
+    },
+    "grype": {
+      "version": "0.122.1", "datasource": "github-releases", "package": "anchore/grype", "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_linux_{arch}.tar.gz",
+      "checksums_url": "https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_checksums.txt",
+      "sha256": {"amd64": "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538", "arm64": "819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da"},
+      "license": "Apache-2.0", "license_url": "https://raw.githubusercontent.com/anchore/grype/v{version}/LICENSE", "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "signature": {"type": "sigstore-bundle", "bundle_url": "https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_checksums.txt.sigstore.json", "identity_regexp": "^https://github.com/anchore/grype/", "issuer": "https://token.actions.githubusercontent.com"}
+    },
+    "cosign": {
+      "version": "3.1.4", "datasource": "github-releases", "package": "sigstore/cosign", "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign-linux-{arch}",
+      "checksums_url": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign_checksums.txt",
+      "sha256": {"amd64": "424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa", "arm64": "ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2"},
+      "license": "Apache-2.0", "license_url": "https://raw.githubusercontent.com/sigstore/cosign/v{version}/LICENSE", "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "signature": {"type": "sigstore-bundle", "bundle_url": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign_checksums.txt.sigstore.json", "identity_regexp": "^keyless@projectsigstore\\.iam\\.gserviceaccount\\.com$", "issuer": "https://accounts.google.com", "note": "cosign releases are signed by Sigstore's GCP release identity, not a GitHub workflow (observed 2026-11-20)"}
+    },
+    "gitleaks": {
+      "version": "8.30.1", "datasource": "github-releases", "package": "gitleaks/gitleaks", "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_linux_{arch_gitleaks}.tar.gz",
+      "arch_map": {"amd64": "x64", "arm64": "arm64"},
+      "checksums_url": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_checksums.txt",
+      "sha256": {"amd64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb", "arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"},
+      "license": "MIT", "license_url": "https://raw.githubusercontent.com/gitleaks/gitleaks/v{version}/LICENSE", "license_sha256": "e3884b252b3bfc045e55be43a34d1e80da070bc6f804ac95bf4660e97d62ebc6",
+      "signature": {"type": "none", "note": "upstream publishes checksums only (release assets checked 2026-11-20)"}
+    },
+    "scc": {
+      "version": "4.0.0", "datasource": "github-releases", "package": "boyter/scc", "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/boyter/scc/releases/download/v{version}/scc_Linux_{arch_scc}.tar.gz",
+      "arch_map": {"amd64": "x86_64", "arm64": "arm64"},
+      "checksums_url": "https://github.com/boyter/scc/releases/download/v{version}/checksums.txt",
+      "sha256": {"amd64": "b8535fb0714dd33c5434c24de181e4d1a632e6a1f869e1985bbd10ad8b838545", "arm64": "a73d5378017abb1d86da8c19a73ede2878c3f7369e9ea6987827cd710aa14657"},
+      "license": "MIT", "license_url": "https://raw.githubusercontent.com/boyter/scc/v{version}/LICENSE", "license_sha256": "394715fd981d15253bdc4677286abfce01da356040381a0d9de7701bd7c8069c",
+      "signature": {"type": "none", "note": "checksums only"}
+    },
+    "osv-scanner": {
+      "version": "2.0.2", "datasource": "github-releases", "package": "google/osv-scanner", "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_linux_{arch}",
+      "checksums_url": "https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_SHA256SUMS",
+      "sha256": {"amd64": null, "arm64": null},
+      "license": "Apache-2.0", "license_url": "https://raw.githubusercontent.com/google/osv-scanner/v{version}/LICENSE", "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "signature": {"type": "none", "note": "SHA256SUMS only; sha256 filled by scripts/lock-refresh.py when codescan is built"}
+    },
+    "semgrep":     {"version": "1.175.0", "datasource": "pypi", "package": "semgrep", "sha256": {"sdist": "e8b14c91558f765b9dd155a99b0071bfe64f61577cda8eb4964132155232c1af"}, "license": "LGPL-2.1-or-later", "license_sha256": null, "signature": {"type": "none", "note": "PyPI attestations: TODO check at lock-bump"}},
+    "checkov":     {"version": "3.3.16", "datasource": "pypi", "package": "checkov", "sha256": {"sdist": "6f7f611f45c765af9b6acd43e603a438153d86007d02dffa7903a1125f9b5089"}, "license": "Apache-2.0", "license_sha256": null, "signature": {"type": "none"}},
+    "bandit":      {"version": "1.9.4", "datasource": "pypi", "package": "bandit", "sha256": {"sdist": "b589e5de2afe70bd4d53fa0c1da6199f4085af666fde00e8a034f152a52cd628"}, "license": "Apache-2.0", "license_sha256": null, "signature": {"type": "none"}},
+    "lizard":      {"version": "1.24.0", "datasource": "pypi", "package": "lizard", "sha256": {"sdist": "2e88a7af9d23a98d3f4a30767134361bd4b7dde02c410209c6c72732a43bbb65"}, "license": "MIT", "license_sha256": null, "signature": {"type": "none"}},
+    "interrogate": {"version": "1.7.0", "datasource": "pypi", "package": "interrogate", "sha256": {"sdist": "a320d6ec644dfd887cc58247a345054fc4d9f981100c45184470068f4b3719b0"}, "license": "MIT", "license_sha256": null, "signature": {"type": "none", "note": "PyPI metadata carries no license field for 1.7.0; MIT per the repository LICENSE; verify at lock-bump"}},
+    "jscpd":       {"version": "5.1.1", "datasource": "npm", "package": "jscpd", "sha512": "sha512-1VG3wtT1aoHNS18ELNmzhQIbzDMdDAbfEI1c1d97Rc0qdukP4n/UCPyKfYoicDyB22AwGpRv5f96QbbExwh+3g==", "license": "MIT", "license_sha256": null, "signature": {"type": "npm-provenance"}},
+    "eslint":      {"version": "10.9.1", "datasource": "npm", "package": "eslint", "sha512": "sha512-9VaAkDURekixUQJy0oJYl2DcN6oKMfxay7XzaGYAWQwsb6qfKf+x76R2k1L8kb1boc+FyCAaTA9GmiKaaiaF+A==", "license": "MIT", "license_sha256": null, "signature": {"type": "none"}},
+    "dockle":      {"version": "0.4.15", "datasource": "github-releases", "package": "goodwithtech/dockle", "extract_version": "^v(?<version>.*)$", "sha256": {"amd64": null, "arm64": null}, "license": "Apache-2.0", "license_sha256": null, "signature": {"type": "none", "note": "imagescan image; sha filled when it is built"}},
+    "hadolint":    {"version": "2.15.1", "datasource": "github-releases", "package": "hadolint/hadolint", "extract_version": "^v(?<version>.*)$", "sha256": {"amd64": null, "arm64": null}, "license": "GPL-3.0-only", "license_sha256": null, "signature": {"type": "none", "note": "imagescan image; copyleft_process: runs as a separate program, source published per license-policy rule 4"}}
+  },
+  "rule_packs": {
+    "elttam-semgrep-rules":  {"datasource": "git-refs", "package": "https://github.com/elttam/semgrep-rules.git", "branch": "main", "currentDigest": "244268562cc92d33f54b8a60a187df5520f91b26", "subdirs": ["rules/generic", "rules/yaml"], "license": "MIT", "license_grep": "MIT", "license_sha256": "95dd948e1f028656671830bc15534102ade7394fe0fd251c9b6438839a34560f"},
+    "apiiro-malicious-code":  {"datasource": "git-refs", "package": "https://github.com/apiiro/malicious-code-ruleset.git", "branch": "main", "currentDigest": "a21246b666f34db899f0e33add7237ed70fab790", "subdirs": ["dynamic_execution", "obfuscation"], "license": "MIT", "license_grep": "MIT", "license_sha256": "57e70e13c88a1f58d0fa4b35df8fe438dd63627cb68ac9128d9ab610ae84cac0"}
+  },
+  "sdks": {
+    "_doc": "toolchain image (Phase 5): the two newest GA majors of each runtime, newest is default; a human PR adds a new major on its GA day and drops N-2. Filled when toolchain is built.",
+    "dotnet": [], "node": [], "python": []
+  }
+}

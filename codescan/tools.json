@@ -1,0 +1,19 @@
+{
+  "image": "codescan",
+  "tools": [
+    {"name": "trivy",  "from": "scanbase"},
+    {"name": "syft",   "from": "scanbase"},
+    {"name": "grype",  "from": "scanbase"},
+    {"name": "cosign", "from": "scanbase"},
+    {"name": "semgrep",     "path": "/opt/ratifyr/codescan/venv/bin/semgrep"},
+    {"name": "checkov",     "path": "/opt/ratifyr/codescan/venv/bin/checkov"},
+    {"name": "bandit",      "path": "/opt/ratifyr/codescan/venv/bin/bandit"},
+    {"name": "lizard",      "path": "/opt/ratifyr/codescan/venv/bin/lizard"},
+    {"name": "interrogate", "path": "/opt/ratifyr/codescan/venv/bin/interrogate"},
+    {"name": "jscpd",       "path": "/opt/ratifyr/codescan/node/bin/jscpd"},
+    {"name": "eslint",      "path": "/opt/ratifyr/codescan/node/bin/eslint"},
+    {"name": "osv-scanner", "path": "/opt/ratifyr/tools/osv-scanner/bin/osv-scanner", "data": "/opt/ratifyr/data/osv"},
+    {"name": "scc",         "path": "/opt/ratifyr/tools/scc/bin/scc"},
+    {"name": "gitleaks",    "path": "/opt/ratifyr/tools/gitleaks/bin/gitleaks"}
+  ]
+}

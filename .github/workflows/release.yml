@@ -1,0 +1,127 @@
+# Reusable image release: build from tools.lock.json -> L0 selftest -> L1 smoke -> imagescan
+# (placeholder until the imagescan image exists) -> SBOM + license policy -> push -> SLSA Build L2
+# provenance + cosign keyless signature. Tags: :YYYY.MM.DD, :vX.Y.Z (when given) and :latest on
+# ghcr and Docker Hub. Never claims SLSA L3 (GitHub-hosted runner, no isolated builder).
+name: release-image
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "directory and image name (scanbase, codescan, ...)"
+        required: true
+        type: string
+      version_tag:
+        description: "vX.Y.Z to apply; empty for a dated build only"
+        required: false
+        type: string
+        default: ""
+      push:
+        description: "push to the registries"
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+permissions: {}
+jobs:
+  build:
+    # workflow_call from this repository's own workflows only; a fork PR never reaches a push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: verify upstream signatures before building anything (D11)
+        run: scripts/verify-upstream.sh
+      - name: no tool installed twice
+        run: scripts/check-no-duplicate-tools.sh
+      - name: build (loaded locally) for the tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.image }}/Dockerfile
+          load: true
+          tags: ratifyr-${{ inputs.image }}:ci
+          provenance: false
+      - name: L0 selftest (offline, as the platform user)
+        run: docker run --rm --network none ratifyr-${{ inputs.image }}:ci selftest
+      - name: L1 smoke (fixtures with known findings and their clean twins)
+        run: docker run --rm --network none ratifyr-${{ inputs.image }}:ci smoke
+      - name: imagescan placeholder (the build's own trivy scans the image; advisory until the imagescan policy files exist)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock --entrypoint "" ratifyr-${{ inputs.image }}:ci \
+            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 ratifyr-${{ inputs.image }}:ci || echo "::warning::trivy found HIGH/CRITICAL (advisory until imagescan lands)"
+      - name: SBOM (SPDX) + license policy
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          image: ratifyr-${{ inputs.image }}:ci
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+      - run: node scripts/license-policy.mjs sbom.spdx.json
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.push
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.push && env.DOCKERHUB_USERNAME != ''
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: tags
+        id: tags
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGE: ${{ inputs.image }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          d="$(date -u +%Y.%m.%d)"
+          t="ghcr.io/$OWNER/$IMAGE:$d,ghcr.io/$OWNER/$IMAGE:latest"
+          [ -n "$VERSION_TAG" ] && t="$t,ghcr.io/$OWNER/$IMAGE:$VERSION_TAG"
+          if [ -n "$DOCKERHUB_USERNAME" ]; then
+            t="$t,docker.io/$DOCKERHUB_USERNAME/$IMAGE:$d,docker.io/$DOCKERHUB_USERNAME/$IMAGE:latest"
+            [ -n "$VERSION_TAG" ] && t="$t,docker.io/$DOCKERHUB_USERNAME/$IMAGE:$VERSION_TAG"
+          fi
+          echo "tags=$t" >> "$GITHUB_OUTPUT"
+      - name: push (multi-arch)
+        id: push
+        if: inputs.push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.image }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          provenance: false
+          sbom: false
+      - name: SLSA Build L2 provenance (keyless, GitHub-hosted runner)
+        if: inputs.push
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: cosign keyless sign
+        if: inputs.push
+        env:
+          REF: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REF"

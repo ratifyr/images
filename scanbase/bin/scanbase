@@ -1,0 +1,12 @@
+#!/bin/sh
+# scanbase CLI: version | tools | selftest | smoke [fixtures-dir] | <tool> [args...]
+# POSIX sh so the chiselled base (no bash) can run it unchanged.
+set -eu
+case "${1:-version}" in
+  version)  cat /opt/ratifyr/manifest.json ;;
+  tools)    cat /opt/ratifyr/tools.txt ;;
+  selftest) exec /opt/ratifyr/bin/selftest.sh ;;
+  smoke)    shift; exec /opt/ratifyr/bin/smoke.sh "${1:-/opt/ratifyr/smoke}" ;;
+  trivy|syft|grype|cosign) exec "$@" ;;
+  *) echo "usage: scanbase version|tools|selftest|smoke [dir]|trivy|syft|grype|cosign ..." >&2; exit 2 ;;
+esac
