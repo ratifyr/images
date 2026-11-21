@@ -20,6 +20,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_args:
+        description: "newline-separated KEY=value build arguments (bases.yml passes BASE=<registry>/base@<digest>)"
+        required: false
+        type: string
+        default: ""
     secrets:
       DOCKERHUB_USERNAME:
         required: false
@@ -55,12 +60,21 @@ jobs:
           file: ${{ inputs.image }}/Dockerfile
           load: true
           tags: ratifyr-${{ inputs.image }}:ci
+          build-args: ${{ inputs.build_args }}
           provenance: false
       - name: L0 selftest (offline, as the platform user)
-        run: docker run --rm --network none ratifyr-${{ inputs.image }}:ci selftest
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          # Shell-less images (the chiselled bases) are tested from outside by their own selftest.sh;
+          # tool images answer `selftest` themselves.
+          if [ -x "$IMAGE/selftest.sh" ]; then "$IMAGE/selftest.sh" "ratifyr-$IMAGE:ci"
+          else docker run --rm --network none "ratifyr-$IMAGE:ci" selftest; fi
       - name: L1 smoke (fixtures with known findings and their clean twins)
+        if: hashFiles(format('{0}/smoke/**', inputs.image)) != ''
         run: docker run --rm --network none ratifyr-${{ inputs.image }}:ci smoke
       - name: imagescan placeholder (the build's own trivy scans the image; advisory until the imagescan policy files exist)
+        if: ${{ !startsWith(inputs.image, 'base') }}
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock --entrypoint "" ratifyr-${{ inputs.image }}:ci \
             trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 ratifyr-${{ inputs.image }}:ci || echo "::warning::trivy found HIGH/CRITICAL (advisory until imagescan lands)"
@@ -111,6 +125,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.tags.outputs.tags }}
+          build-args: ${{ inputs.build_args }}
           provenance: false
           sbom: false
       - name: SLSA Build L2 provenance (keyless, GitHub-hosted runner)

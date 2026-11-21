@@ -16,7 +16,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY tools.lock.json /lock.json
-COPY scanbase/fetch.sh /fetch.sh
+COPY scripts/fetch.sh /fetch.sh
 RUN /fetch.sh "$TARGETARCH" trivy syft grype cosign
 
 # ---- data: vulnerability databases, SBOM of the tools, generated notices, manifest ----

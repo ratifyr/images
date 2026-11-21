@@ -1,0 +1,6 @@
+{
+  "image": "base-python",
+  "tools": [
+    {"name": "python", "path": "/usr/local/bin/python3.12", "version_from": "tools.lock.json cpython"}
+  ]
+}
