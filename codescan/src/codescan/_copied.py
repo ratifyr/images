@@ -1777,7 +1777,7 @@ def _build_jscpd_command(
         "printf '{}' > agent-work/jscpd-platform.json && "
         f"{_BIN['jscpd']} . --config agent-work/jscpd-platform.json --threshold {max_duplication_percent} "
         "--reporters json --output agent-work/jscpd --silent "
-        "--format 'typescript,tsx,javascript,jsx,c-sharp,python' "
+        "--format 'typescript,tsx,javascript,jsx,csharp,python' "
         f'--ignore "{ignores}"'
     )
 
