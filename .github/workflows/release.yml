@@ -73,11 +73,17 @@ jobs:
       - name: L1 smoke (fixtures with known findings and their clean twins)
         if: hashFiles(format('{0}/smoke/**', inputs.image)) != ''
         run: docker run --rm --network none ratifyr-${{ inputs.image }}:ci smoke
-      - name: imagescan placeholder (the build's own trivy scans the image; advisory until the imagescan policy files exist)
+      - name: imagescan placeholder (trivy scans the image; advisory until the imagescan policy files exist)
         if: ${{ !startsWith(inputs.image, 'base') }}
+        env:
+          IMAGE: ${{ inputs.image }}
+          OWNER: ${{ github.repository_owner }}
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock --entrypoint "" ratifyr-${{ inputs.image }}:ci \
-            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 ratifyr-${{ inputs.image }}:ci || echo "::warning::trivy found HIGH/CRITICAL (advisory until imagescan lands)"
+          # The image's own trivy where it has one (scanbase, codescan); the published scanbase otherwise (toolchain).
+          scanner="ratifyr-$IMAGE:ci"
+          docker run --rm --entrypoint "" "$scanner" sh -c 'command -v trivy' >/dev/null 2>&1 || scanner="ghcr.io/$OWNER/scanbase:latest"
+          docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoint "" "$scanner" \
+            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "ratifyr-$IMAGE:ci" || echo "::warning::trivy found HIGH/CRITICAL (advisory until imagescan lands)"
       - name: SBOM (SPDX) + license policy
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:

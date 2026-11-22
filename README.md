@@ -11,7 +11,7 @@ others receive it by `COPY --from` (`scripts/check-no-duplicate-tools.sh` enforc
 |---|---|---|
 | `scanbase` | trivy + DB, syft, grype + DB, cosign | built here |
 | `codescan` | `FROM scanbase` + semgrep (MIT packs), checkov, bandit, jscpd, eslint-security, osv-scanner + DB, scc, lizard, interrogate, gitleaks; `scan` CLI with JSON/SARIF/Markdown | next step |
-| `toolchain` | .NET, Node.js, Python (two newest GA majors each), gh, git, build tools | Phase 5 |
+| `toolchain` | .NET 11 + 10, Node.js 26 + 24, Python 3.15 + 3.14 (two newest GA majors each, newest default), uv, mise, gh, git, build-essential, Chromium's shared libraries; runtimes root-owned and read-only | built here |
 | `imagescan` | `FROM scanbase` + dockle, hadolint; `notices` generator; image policy files | Phase 9 |
 | `appscan` | ZAP, Lighthouse, route and UI probes | after 0.1.0 |
 
@@ -76,7 +76,18 @@ Every tool's update check and telemetry is switched off through environment vari
 the image (`TRIVY_SKIP_VERSION_CHECK`, `GRYPE_CHECK_FOR_APP_UPDATE`, `SYFT_CHECK_FOR_APP_UPDATE`,
 `DO_NOT_TRACK`, and so on); L0 asserts they are set. The only network the scanners use is the
 database download at build time, and at run time only when a caller explicitly turns the update
-flags back on.
+flags back on. `toolchain` also sets `MISE_DISABLE_UPDATE_WARNING=1`: without it every `mise --version`
+fetches `https://mise.jdx.dev/releases.tsv`.
+
+## SDKs in `toolchain`: two majors baked, the rest on demand
+
+The newest of each runtime is the default; a repository selects the other with its ecosystem's own
+file. .NET: both SDKs side by side in `/opt/dotnet`, `global.json` picks. Node.js: mise *system*
+installs under `/usr/local/share/mise` with system shims first on `PATH`; a session points
+`MISE_DATA_DIR` at a writable directory for versions it installs on demand and still resolves the
+baked ones (mise layers them natively; nothing is copied or hard-linked). Python: uv-managed installs
+in `/opt/ratifyr/python`, `python3.<minor>` and `python` (the newest) in `/usr/local/bin`; `python3`
+stays Ubuntu's own for platform scripts. `scripts/supported-toolchains.py` prints the table.
 
 ## Contributing
 

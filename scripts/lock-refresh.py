@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import sys
 import urllib.request
 
@@ -15,7 +16,7 @@ LOCK = pathlib.Path(__file__).resolve().parents[1] / "tools.lock.json"
 def asset_name(tool: dict, arch: str) -> str:
     amap = tool.get("arch_map", {})
     fmt = {"version": tool["version"], "arch": arch}
-    for key in ("arch_trivy", "arch_gitleaks", "arch_scc"):
+    for key in re.findall(r"\{(arch_\w+)\}", tool["url_template"]):  # {arch_trivy}, {arch_mise}, ...
         fmt[key] = amap.get(arch, arch)
     return tool["url_template"].format(**fmt).rsplit("/", 1)[1]
 
@@ -27,9 +28,12 @@ def main() -> int:
     for name, t in lock["tools"].items():
         if t.get("datasource") != "github-releases" or not t.get("checksums_url") or not t.get("url_template"):
             continue
+        if "{arch}" in t["checksums_url"]:  # one sha384 file per archive (chisel): not a sha256 list, refreshed by hand
+            continue
         with urllib.request.urlopen(t["checksums_url"].format(version=t["version"]), timeout=60) as r:
             sums = r.read().decode()
-        table = {line.split()[1].lstrip("*"): line.split()[0] for line in sums.splitlines() if len(line.split()) >= 2}
+        # "sha  name", "sha *name" (binary mode) or "sha  ./name" (mise)
+        table = {line.split()[1].lstrip("*").removeprefix("./"): line.split()[0] for line in sums.splitlines() if len(line.split()) >= 2}
         for arch in ("amd64", "arm64"):
             want = table.get(asset_name(t, arch))
             if want is None:

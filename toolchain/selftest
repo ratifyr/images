@@ -1,0 +1,136 @@
+#!/usr/bin/python3
+"""L0 selftest for the toolchain image (design section U): offline, as the platform user, under 2 minutes.
+
+  docker run --rm --network none <image> selftest
+
+- every SDK in the baked tools.lock.json `sdks` block is installed at its locked version, and the
+  newest of each runtime is the default (`dotnet --version`, `node --version`, `python --version`);
+  the older major is reachable the way a repository selects it (global.json, mise, uv)
+- uv, mise, gh and dotnet-ef answer with their locked versions
+- the baked runtimes are root-owned and the platform user can write into none of them; a session's
+  own mise data dir stays writable and still sees the baked Node versions
+- the telemetry/update-check keys are set; /licenses/ holds every component's license and the notices
+- every dpkg package keeps its copyright file; nothing world-writable; running as uid 10001
+Runs on Ubuntu's own python3 (the platform interpreter), stdlib only.
+"""
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+LOCK = json.loads(pathlib.Path("/opt/ratifyr/tools.lock.json").read_text(encoding="utf-8"))
+BAKED = ["/opt/dotnet", "/opt/dotnet-tools", "/usr/local/share/mise", "/opt/ratifyr", "/usr/local/bin", "/licenses", "/etc/mise", "/etc/dotnet"]
+TELEMETRY = {
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE": "true",
+    "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1", "npm_config_update_notifier": "false", "npm_config_fund": "false",
+    "YARN_ENABLE_TELEMETRY": "0", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "GH_NO_UPDATE_NOTIFIER": "1",
+    "MISE_DISABLE_UPDATE_WARNING": "1", "NEXT_TELEMETRY_DISABLED": "1", "NG_CLI_ANALYTICS": "false", "DO_NOT_TRACK": "1",
+}
+failed = False
+
+
+def report(ok: bool, what: str) -> None:
+    global failed
+    print(("ok   " if ok else "FAIL ") + what)
+    failed |= not ok
+
+
+def run(*cmd: str, cwd: str | None = None, env: dict | None = None) -> str:
+    try:
+        p = subprocess.run(cmd, cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True, timeout=120)
+        return (p.stdout + p.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"<{exc}>"
+
+
+def expect(what: str, out: str, want: str) -> None:
+    report(want in out, f"{what}: {want}" if want in out else f"{what}: expected {want}, got {out.splitlines()[:1]}")
+
+
+sdks = LOCK["sdks"]
+default = {rt: next(e for e in entries if e.get("default")) for rt, entries in sdks.items() if not rt.startswith("_")}
+
+# .NET: both SDKs listed, newest is what an unpinned directory gets, global.json selects the older
+listed = run("dotnet", "--list-sdks")
+for e in sdks["dotnet"]:
+    expect(f"dotnet SDK {e['major']} installed", listed, e["version"])
+expect("dotnet default", run("dotnet", "--version", cwd="/"), default["dotnet"]["version"])
+with tempfile.TemporaryDirectory() as d:
+    for e in sdks["dotnet"]:
+        pathlib.Path(d, "global.json").write_text(json.dumps({"sdk": {"version": e["version"], "rollForward": "disable"}}))
+        expect(f"global.json selects {e['major']}", run("dotnet", "--version", cwd=d), e["version"])
+
+# Node: mise system installs, the system shims and /etc/mise/config.toml make N the default; a project's
+# mise.toml selects N-1 with no download (offline), from a fresh writable session data dir
+with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as proj:
+    session = {"MISE_DATA_DIR": data, "MISE_CACHE_DIR": f"{data}/cache", "MISE_OFFLINE": "1"}
+    listed = run("mise", "ls", "node", env=session)
+    for e in sdks["node"]:
+        report(re.search(rf"\b{re.escape(e['version'])}\b.*system", listed) is not None, f"mise sees baked node {e['version']} (system)")
+    expect("node default", run("node", "--version", cwd="/", env=session), "v" + default["node"]["version"])
+    for e in sdks["node"]:
+        pathlib.Path(proj, "mise.toml").write_text(f'[tools]\nnode = "{e["major"]}"\n')
+        run("mise", "trust", proj, env=session)
+        expect(f"mise.toml selects node {e['major']}", run("node", "--version", cwd=proj, env=session), "v" + e["version"])
+    report(os.access(data, os.W_OK), "a session's own MISE_DATA_DIR stays writable")
+for e in sdks["node"]:  # the checked npm replaced the one each Node ships
+    d = f"/usr/local/share/mise/installs/node/{e['version']}"
+    alias = pathlib.Path(f"/usr/local/share/mise/installs/node/{e['major']}")  # else a session's mise install fails
+    report(alias.is_symlink() and alias.resolve() == pathlib.Path(d), f"mise runtime link node/{e['major']} -> {e['version']}")
+    expect(f"npm in node {e['major']}", run(f"{d}/bin/node", f"{d}/lib/node_modules/npm/bin/npm-cli.js", "--version"), LOCK["tools"]["npm"]["version"])
+
+# Python: both uv-managed installs, `python` is the newest, python3 stays Ubuntu's (platform scripts)
+found = run("uv", "python", "list", "--only-installed", "--offline")
+for e in sdks["python"]:
+    expect(f"uv sees python {e['major']}", found, e["version"])
+    expect(f"python{e['major']}", run(f"python{e['major']}", "--version"), e["version"])
+    expect(f"uv python find {e['major']}", run("uv", "python", "find", e["major"], "--offline"), "/opt/ratifyr/python/")
+expect("python default", run("python", "--version"), default["python"]["version"])
+with tempfile.TemporaryDirectory() as session:  # on-demand installs go to a writable dir; baked ones stay found
+    for e in sdks["python"]:
+        out = run("uv", "python", "find", e["major"], "--offline", env={"UV_PYTHON_INSTALL_DIR": session})
+        report(out.startswith(("/usr/local/bin/python", "/opt/ratifyr/python/")), f"session UV_PYTHON_INSTALL_DIR still finds baked {e['major']}: {out}")
+report(run("python3", "-c", "import sys; print(sys.executable)") == "/usr/bin/python3", "python3 is Ubuntu's /usr/bin/python3")
+
+# single tools at their locked versions
+tools = LOCK["tools"]
+expect("uv", run("uv", "--version"), tools["uv"]["version"])
+expect("mise", run("mise", "--version"), tools["mise"]["version"])
+expect("gh", run("gh", "--version"), tools["gh"]["version"])
+expect("dotnet-ef", run("dotnet-ef", "--version"), tools["dotnet-ef"]["version"])
+report(run("git", "--version").startswith("git version"), "git")
+report("Free Software Foundation" in run("cc", "--version") and run("make", "--version").startswith("GNU Make"), "build-essential (cc, make)")
+
+# ownership: root-owned, nothing the platform user can write
+for root in BAKED:
+    bad = [str(p) for p in [pathlib.Path(root), *pathlib.Path(root).rglob("*")]
+           if not p.is_symlink() and (p.stat().st_uid != 0 or os.access(p, os.W_OK))][:3]
+    report(not bad, f"{root} root-owned, read-only for uid {os.getuid()}" + (f": {bad}" if bad else ""))
+# /tmp is the session's scratch (HOME): this selftest's own uv and mise runs write there
+ww = subprocess.run(["find", "/", "-xdev", "-path", "/tmp", "-prune", "-o", "!", "-type", "l", "-perm", "-0002",
+                     "!", "(", "-type", "d", "-perm", "-1000", ")", "-print", "-quit"],
+                    capture_output=True, text=True).stdout.strip()  # stderr: directories uid 10001 cannot read
+report(ww == "", "nothing world-writable" + (f": {ww}" if ww else ""))
+report(os.getuid() == 10001, f"uid {os.getuid()}")
+
+# telemetry
+for k, v in TELEMETRY.items():
+    report(os.environ.get(k) == v, f"env {k}={os.environ.get(k)}" + ("" if os.environ.get(k) == v else f" (want {v})"))
+
+# licenses and notices
+lic = pathlib.Path("/licenses")
+need = ["LICENSE", "THIRD-PARTY-NOTICES.md", "uv/LICENSE-MIT", "uv/LICENSE-APACHE", "mise/LICENSE", "gh/LICENSE"]
+need += [f"dotnet-sdk-{e['major']}/LICENSE.txt" for e in sdks["dotnet"]] + [f"dotnet-sdk-{e['major']}/ThirdPartyNotices.txt" for e in sdks["dotnet"]]
+need += [f"node-{e['major']}/LICENSE" for e in sdks["node"]] + [f"python-{e['major']}/LICENSE.txt" for e in sdks["python"]]
+for n in need:
+    report((lic / n).is_file() and (lic / n).stat().st_size > 0, f"/licenses/{n}")
+status = pathlib.Path("/var/lib/dpkg/status").read_text(encoding="utf-8", errors="replace")
+pkgs = sorted(set(re.findall(r"^Package: (\S+)", status, re.MULTILINE)))
+missing = [p for p in pkgs if not pathlib.Path(f"/usr/share/doc/{p}/copyright").is_file()]
+report(not missing, f"{len(pkgs)} dpkg packages keep their copyright file" + (f"; missing: {missing[:5]}" if missing else ""))
+
+print("selftest FAILED" if failed else "selftest OK")
+sys.exit(1 if failed else 0)

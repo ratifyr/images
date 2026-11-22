@@ -1,0 +1,14 @@
+{
+  "image": "toolchain",
+  "_doc": "SDK matrices are named *-sdks: they are the build toolchains a repository selects (tools.lock.json sdks, N and N-1), distinct from the single runtime base-python/base-node carry for our own Python/Node code. git, build-essential, Ubuntu's python3 and the Chromium libraries are apt packages (the image digest is their pin).",
+  "tools": [
+    {"name": "dotnet-sdks", "path": "/opt/dotnet/dotnet",                     "version_from": "tools.lock.json sdks.dotnet"},
+    {"name": "node-sdks",   "path": "/usr/local/share/mise/installs/node",    "version_from": "tools.lock.json sdks.node"},
+    {"name": "python-sdks", "path": "/opt/ratifyr/python",                    "version_from": "tools.lock.json sdks.python"},
+    {"name": "dotnet-ef",   "path": "/opt/dotnet-tools/dotnet-ef",            "version_from": "tools.lock.json dotnet-ef"},
+    {"name": "uv",          "path": "/usr/local/bin/uv",                      "version_from": "tools.lock.json uv"},
+    {"name": "mise",        "path": "/usr/local/bin/mise",                    "version_from": "tools.lock.json mise"},
+    {"name": "gh",          "path": "/usr/local/bin/gh",                      "version_from": "tools.lock.json gh"},
+    {"name": "git",         "path": "/usr/bin/git",                           "version_from": "apt (ubuntu 24.04)"}
+  ]
+}

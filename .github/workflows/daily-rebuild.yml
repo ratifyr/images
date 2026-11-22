@@ -1,4 +1,5 @@
-# Scanner data goes stale daily: scanbase and codescan rebuild every day even with no tool bump
+# Scanner data goes stale daily: scanbase and codescan rebuild every day even with no tool bump; toolchain
+# rebuilds daily for Ubuntu security updates
 # (design section U). Each build gets a :YYYY.MM.DD tag; manifest.json inside records every DB version.
 name: daily-rebuild
 on:
@@ -23,6 +24,18 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       image: codescan
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+  # toolchain: apt packages are unpinned on purpose (the image digest is the pin), so the daily rebuild is
+  # what carries Ubuntu's security updates; SDK versions move only through tools.lock.json.
+  toolchain:
+    uses: ./.github/workflows/release.yml
+    with:
+      image: toolchain
     secrets: inherit
     permissions:
       contents: read

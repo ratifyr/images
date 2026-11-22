@@ -22,14 +22,32 @@ cid=$(docker create "$image")
 # An image without Python packages has no match and tar exits non-zero; that fails closed anyway (a
 # Python package left without its metadata keeps NOASSERTION and the gate fails it by name).
 docker export "$cid" | tar -x -C "$work/fs" --wildcards --no-same-owner '*.dist-info/*' || true
-"$py" -I - "$sbom" "$work/sbom.spdx.json" <<'EOF'
-import json, sys
+"$py" -I - "$sbom" "$work/sbom.spdx.json" "$here/../license-policy.json" <<'EOF'
+import json, re, sys
 sbom = json.load(open(sys.argv[1], encoding="utf-8"))
+policy = json.load(open(sys.argv[3], encoding="utf-8"))
+def paths(p):  # the file paths syft names in sourceInfo ("acquired package info from ...: /a, /b")
+    return [s.strip() for s in p.get("sourceInfo", "").split(": ", 1)[-1].split(",") if s.strip().startswith("/")]
+# Dependencies read out of a compiled binary's build metadata carry no license (the binary has none to
+# read): Go modules, and Rust crates from cargo-auditable data in a binary (not a Cargo.lock on disk).
 go = {p["SPDXID"] for p in sbom.get("packages", []) if "from go module information" in p.get("sourceInfo", "")}
-sbom["packages"] = [p for p in sbom["packages"] if p["SPDXID"] not in go]
-sbom["relationships"] = [r for r in sbom.get("relationships", []) if r.get("spdxElementId") not in go and r.get("relatedSpdxElement") not in go]
+rust = {p["SPDXID"] for p in sbom.get("packages", []) if "from rust cargo manifest" in p.get("sourceInfo", "")
+        and paths(p) and not any(re.search(r"Cargo\.(lock|toml)$", f) for f in paths(p))}
+# Components of a vendor distribution redistributed unmodified with the vendor's own license and third-party
+# notices (license-policy.json "distributions": the .NET SDK) are judged as that distribution, by path.
+dists = {}
+for d in policy.get("distributions", []):
+    if d["license"] not in policy["permissive"]:
+        sys.exit(f"image-license-gate: distribution {d['name']} declares {d['license']}, not a permissive license")
+    dists[d["name"]] = {p["SPDXID"] for p in sbom.get("packages", []) if paths(p) and all(f.startswith(d["path_prefix"]) for f in paths(p))}
+skip = go | rust | set().union(*dists.values())
+sbom["packages"] = [p for p in sbom["packages"] if p["SPDXID"] not in skip]
+sbom["relationships"] = [r for r in sbom.get("relationships", []) if r.get("spdxElementId") not in skip and r.get("relatedSpdxElement") not in skip]
 json.dump(sbom, open(sys.argv[2], "w", encoding="utf-8"))
-print(f"image-license-gate: {len(go)} Go modules from compiled binaries not judged here (licenses via the per-tool notices)")
+print(f"image-license-gate: {len(go)} Go modules and {len(rust)} Rust crates from compiled binaries not judged here (licenses via the per-tool notices)")
+for name, ids in dists.items():
+    if ids:
+        print(f"image-license-gate: {len(ids)} components inside the {name} judged as that distribution (license-policy.json distributions)")
 EOF
 "$py" "$here/sbom_licenses.py" "$work/sbom.spdx.json" "$work/fs"
 node "$here/license-policy.mjs" "$work/sbom.spdx.json"

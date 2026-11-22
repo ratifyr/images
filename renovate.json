@@ -43,6 +43,37 @@
       "pinDigests": true
     },
     {
+      "description": "toolchain SDKs (tools.lock.json sdks): each entry moves within its own major only (the regex versioning's compatibility group is the major), so N and N-1 never collapse onto one version; a new major is a human PR on its GA day. SDK changes never automerge (L0 + L1 + L1.5 and a human). The fetch checksums (sha512/sha256, python-build-standalone build) are updated in the same PR.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["dotnet-version"],
+      "versioning": "regex:^(?<compatibility>\\d+\\.\\d+)\\.(?<patch>\\d+)$",
+      "automerge": false,
+      "labels": ["lock-bump", "sdk", "needs-human"]
+    },
+    {
+      "description": "toolchain SDKs: Node.js stays on its major (26 and 24 are separate entries).",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["node-version"],
+      "versioning": "regex:^(?<compatibility>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
+      "automerge": false,
+      "labels": ["lock-bump", "sdk", "needs-human"]
+    },
+    {
+      "description": "toolchain SDKs: Python stays on its minor line (3.15 and 3.14 are separate entries).",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["python-version"],
+      "versioning": "regex:^(?<compatibility>\\d+\\.\\d+)\\.(?<patch>\\d+)$",
+      "automerge": false,
+      "labels": ["lock-bump", "sdk", "needs-human"]
+    },
+    {
+      "description": "dotnet-ef follows the newest SDK's major; its major moves with the SDK PR, by hand.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["nuget"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "codescan's Python venv (codescan/requirements.in, hash-pinned codescan/requirements.txt via uv pip compile) and Node toolchain (codescan/lint/package-lock.json): patch/minor automerge after L0+L1. Keep tools.lock.json's semgrep/checkov/bandit/lizard/interrogate/jscpd/eslint versions equal to these; the codescan selftest fails on a mismatch.",
       "matchFileNames": ["codescan/**"],
       "matchManagers": ["pip-compile", "npm"],
@@ -66,7 +97,7 @@
       "customType": "regex",
       "description": "tools.lock.json: version / datasource / package triple per tool (github-releases, github-tags, pypi, npm): the scanners, chisel, chisel-wrapper and CPython (extract_version keeps CPython on the 3.12 line).",
       "managerFilePatterns": ["/^tools\\.lock\\.json$/"],
-      "matchStrings": ["\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"datasource\":\\s*\"(?<datasource>github-releases|github-tags|pypi|npm)\",\\s*\"package\":\\s*\"(?<depName>[^\"]+)\"(?:,\\s*\"extract_version\":\\s*\"(?<extractVersion>[^\"]+)\")?"],
+      "matchStrings": ["\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"datasource\":\\s*\"(?<datasource>github-releases|github-tags|pypi|npm|nuget|dotnet-version|node-version|python-version)\",\\s*\"package\":\\s*\"(?<depName>[^\"]+)\"(?:,\\s*\"extract_version\":\\s*\"(?<extractVersion>[^\"]+)\")?"],
       "versioningTemplate": "semver-coerced"
     },
     {

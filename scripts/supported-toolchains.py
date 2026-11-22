@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""SUPPORTED-TOOLCHAINS.md from tools.lock.json's `sdks` block (toolchain image). Stub until the
-toolchain image lands: prints the policy paragraph (design section U, verbatim in ratifyr's README)
-and whatever the block holds."""
+"""SUPPORTED-TOOLCHAINS.md from tools.lock.json's `sdks` block (the toolchain image): the policy
+paragraph (design section U, verbatim in ratifyr's README) and one table row per baked SDK."""
 import json
 import pathlib
 import sys
@@ -15,9 +14,12 @@ out = [
     "available on demand. A repository selects its runtime with the file its ecosystem already uses (`global.json`, "
     "`.nvmrc`/`.node-version`/`engines`, `.python-version`/`requires-python`). Frameworks and their CLIs are not part of the image.",
     "",
+    "| Runtime | Major | Version | Default | Support | Added |",
+    "|---|---|---|---|---|---|",
 ]
-for rt, versions in lock["sdks"].items():
+for rt, entries in lock["sdks"].items():
     if rt.startswith("_"):
         continue
-    out.append(f"- **{rt}**: " + (", ".join(str(v) for v in versions) if versions else "(not built yet)"))
+    for e in entries:
+        out.append(f"| {rt} | {e['major']} | {e['version']} | {'yes' if e.get('default') else ''} | {e.get('support', '')} | {e.get('added', '')} |")
 sys.stdout.write("\n".join(out) + "\n")
