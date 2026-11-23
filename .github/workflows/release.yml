@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       image:
-        description: "directory and image name (scanbase, codescan, ...)"
+        description: "directory and image name (scanbase, codescan, imagescan, ...)"
         required: true
         type: string
       version_tag:
@@ -79,7 +79,8 @@ jobs:
           IMAGE: ${{ inputs.image }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          # The image's own trivy where it has one (scanbase, codescan); the published scanbase otherwise (toolchain).
+          # The image's own trivy where it has one (scanbase, codescan, imagescan); the published scanbase otherwise
+          # (toolchain). ratifyr's own release images use imagescan with their policy files (imagescan/policies/).
           scanner="ratifyr-$IMAGE:ci"
           docker run --rm --entrypoint "" "$scanner" sh -c 'command -v trivy' >/dev/null 2>&1 || scanner="ghcr.io/$OWNER/scanbase:latest"
           docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoint "" "$scanner" \

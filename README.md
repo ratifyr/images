@@ -10,9 +10,9 @@ others receive it by `COPY --from` (`scripts/check-no-duplicate-tools.sh` enforc
 | Image | Holds | Status |
 |---|---|---|
 | `scanbase` | trivy + DB, syft, grype + DB, cosign | built here |
-| `codescan` | `FROM scanbase` + semgrep (MIT packs), checkov, bandit, jscpd, eslint-security, osv-scanner + DB, scc, lizard, interrogate, gitleaks; `scan` CLI with JSON/SARIF/Markdown | next step |
+| `codescan` | `FROM scanbase` + semgrep (MIT packs), checkov, bandit, jscpd, eslint-security, osv-scanner + DB, scc, lizard, interrogate, gitleaks; `scan` CLI with JSON/SARIF/Markdown | built here |
 | `toolchain` | .NET 11 + 10, Node.js 26 + 24, Python 3.15 + 3.14 (two newest GA majors each, newest default), uv, mise, gh, git, build-essential, Chromium's shared libraries; runtimes root-owned and read-only | built here |
-| `imagescan` | `FROM scanbase` + dockle, hadolint; `notices` generator; image policy files | Phase 9 |
+| `imagescan` | `FROM scanbase` + dockle, hadolint; `scan` CLI (size, trivy, dockle, hadolint, SBOM) under a policy file; `notices` generator | built here |
 | `appscan` | ZAP, Lighthouse, route and UI probes | after 0.1.0 |
 
 ## Versions: "latest" means latest stable, moved by a robot
@@ -88,6 +88,66 @@ installs under `/usr/local/share/mise` with system shims first on `PATH`; a sess
 baked ones (mise layers them natively; nothing is copied or hard-linked). Python: uv-managed installs
 in `/opt/ratifyr/python`, `python3.<minor>` and `python` (the newest) in `/usr/local/bin`; `python3`
 stays Ubuntu's own for platform scripts. `scripts/supported-toolchains.py` prints the table.
+
+## `imagescan`: a release image's checks under one policy file
+
+```
+imagescan scan <image-ref|image.tar> --policy FILE [--sbom OUT] [--dockerfile FILE] [--format json|md] [--out FILE]
+imagescan notices <notices.py arguments>     # the shared THIRD-PARTY-NOTICES generator
+imagescan version | tools | selftest | selfcheck | smoke
+```
+
+Exit 0 when every check passed, 1 when a gating check failed, 2 when a check could not run (the result
+is incomplete). The checks, in order: **size** (the unpacked filesystem, the sum of the image's
+uncompressed layers, the same number as `docker history`) against `max_size_mb`; **trivy**
+(vulnerabilities, secrets and misconfigurations at the policy's severity floor, unfixed findings
+ignored, with the caller's per-image ignore file); **dockle**; **hadolint** (only with `--dockerfile`);
+and **sbom** (only with `--sbom`: SPDX JSON written with `.github/syft-image.yaml`, the release syft
+settings). The SBOM is not a gate here: the release's license step judges it with the shared
+`scripts/image-license-gate.sh`, which needs node and the Docker CLI on the runner. A `docker save`
+tar needs nothing else; an image reference is read from the daemon, so mount
+`/var/run/docker.sock` and run with access to it (`--user 0`, or `--group-add` the socket's group).
+Docker Scout is not bundled.
+
+Policy files (`imagescan/policies/{frontend,agent,sandbox}.json`, baked at
+`/opt/ratifyr/imagescan/policies/`) carry the ratifyr release decisions from its
+`scripts/security-checks/` (severities, timeouts, dockle's accepted `settings.py` and ignored
+DKL-DI-0005, a base image's own apt history). The sandbox policy also ignores DKL-DI-0001 ("avoid
+sudo"): the sandbox's launcher is sudo by design, and its selftest asserts sudo is the only setuid binary
+(ratifyr decision 12). It downloads trivy's Java DB at scan time for ZAP's jars. Unknown keys are refused.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `image` | yes | the policy's name |
+| `max_size_mb` | yes | unpacked size budget in MB (frontend 300, agent 350, sandbox 8000) |
+| `trivy.severity` | yes | comma list of UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL |
+| `trivy.timeout` | yes | trivy's `--timeout` |
+| `trivy.scanners` | no | default `vuln,secret,misconfig` |
+| `trivy.ignore_unfixed` | no | default true |
+| `trivy.ignorefile` | no | where the caller mounts the per-image ignore file; named but missing makes the result incomplete |
+| `trivy.java_db` | no | `skip` (default) or `download`: the Java DB is not baked; an image with Java archives needs `download` (network) or trivy cannot finish (incomplete) |
+| `dockle.timeout` | yes | dockle's `--timeout` |
+| `dockle.exit_level` | no | `info`, `warn` (default) or `fatal` |
+| `dockle.accept_files`, `dockle.ignore` | no | dockle's `--accept-file` and `--ignore` |
+| `hadolint.failure_threshold`, `hadolint.ignore` | no | used with `--dockerfile` |
+
+ratifyr's `release.yml` runs, per image (`NAME` = frontend, agent, sandbox; `IMAGESCAN` = the published
+digest; the ignore file from `python3 scripts/trivyignore.py for-image "$NAME" --out "trivyignore-$NAME.yaml"`):
+
+```
+mkdir -p out
+docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$PWD/trivyignore-$NAME.yaml:/policy/trivyignore-$NAME.yaml:ro" -v "$PWD:/src:ro" -v "$PWD/out:/out" \
+  "$IMAGESCAN" scan "ratifyr-$NAME:candidate" --policy "/opt/ratifyr/imagescan/policies/$NAME.json" \
+  --sbom "/out/sbom-$NAME.spdx.json" --format md --out "/out/imagescan-$NAME.md" \
+  $( [ "$NAME" = frontend ] && echo --dockerfile /src/Dockerfile ) $( [ "$NAME" = agent ] && echo --dockerfile /src/agent/Dockerfile )
+bash scripts/image-license-gate.sh "ratifyr-$NAME:candidate" "out/sbom-$NAME.spdx.json"
+```
+
+This replaces `scripts/security-checks/{trivy-image,dockle,image-size}.sh` and the per-image
+trivy/dockle/size steps. The sandbox gets no `--dockerfile` (hadolint cannot parse its Python
+heredoc). The L1 `smoke` builds a one-layer image tar with a known HIGH (lodash 4.17.20) and its
+clean twin (4.18.0) and checks the exit code and the failed checks against `smoke/expectations.json`.
 
 ## Contributing
 

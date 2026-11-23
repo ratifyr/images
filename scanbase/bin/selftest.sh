@@ -34,6 +34,10 @@ done
 [ "$(id -u)" = "10001" ] && ok "uid 10001" || bad "running as uid $(id -u)"
 ww="$(find /opt/ratifyr /licenses -perm -o+w 2>/dev/null | head -3)"
 [ -z "$ww" ] && ok "nothing world-writable" || bad "world-writable: $ww"
+# Every image built on scanbase (codescan, imagescan) runs this too: whatever it installs under these
+# trees must be root's and not group-writable (a tarball's uid 1001/501 used to survive into the image).
+nr="$(find /opt/ratifyr /licenses ! -type l \( ! -user 0 -o ! -group 0 -o -perm -g+w \) 2>/dev/null | head -3)"
+[ -z "$nr" ] && ok "root-owned, not group-writable" || bad "not root-owned or group-writable: $nr"
 cnt="$(find /opt/ratifyr/data -type f -perm /111 2>/dev/null | wc -l)"
 [ "$cnt" = "0" ] && ok "no executables under data/" || bad "$cnt executables under data/"
 

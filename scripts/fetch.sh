@@ -28,7 +28,9 @@ for t in "$@"; do
   echo "$want  $file" | sha256sum -c - >/dev/null || { echo "sha256 mismatch for $t"; exit 1; }
   mkdir -p "$out/$t/bin" "$lic/$t"
   case "$file" in
-    *.tar.gz) tar -xzf "$file" -C "$out/$t" && mv "$out/$t/$t" "$out/$t/bin/$t" ;;
+    # --no-same-owner: as root, tar keeps the archive's uid/gid (1001 for goreleaser builds, 501 for
+    # some) and every later COPY --from carries it; installed files are root's.
+    *.tar.gz) tar --no-same-owner -xzf "$file" -C "$out/$t" && mv "$out/$t/$t" "$out/$t/bin/$t" ;;
     *)        cp "$file" "$out/$t/bin/$t" ;;
   esac
   chmod 0755 "$out/$t/bin/$t"
@@ -52,16 +54,19 @@ for t in "$@"; do
   ident="$(jq -r ".tools[\"$t\"].signature.identity_regexp" "$lock")"; issuer="$(jq -r ".tools[\"$t\"].signature.issuer" "$lock")"
   if [ "$typ" = "sigstore-bundle" ]; then
     curl -fsSL --retry 3 -o "$sums.bundle" "$(jq -r ".tools[\"$t\"].signature.bundle_url" "$lock" | sed "s/{version}/$v/g")"
-    if ! out="$("$cosign" verify-blob --bundle "$sums.bundle" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$sums" 2>&1)"; then
-      echo "$t: upstream bundle did not verify:"; echo "$out" | tail -8; exit 1; fi
+    if ! msg="$("$cosign" verify-blob --bundle "$sums.bundle" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$sums" 2>&1)"; then
+      echo "$t: upstream bundle did not verify:"; echo "$msg" | tail -8; exit 1; fi
   else
     curl -fsSL --retry 3 -o "$sums.sig" "$(jq -r ".tools[\"$t\"].signature.sig_url" "$lock" | sed "s/{version}/$v/g")"
     curl -fsSL --retry 3 -o "$sums.pem" "$(jq -r ".tools[\"$t\"].signature.cert_url" "$lock" | sed "s/{version}/$v/g")"
-    if ! out="$("$cosign" verify-blob --signature "$sums.sig" --certificate "$sums.pem" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$sums" 2>&1)"; then
-      echo "$t: upstream signature did not verify:"; echo "$out" | tail -8; exit 1; fi
+    if ! msg="$("$cosign" verify-blob --signature "$sums.sig" --certificate "$sums.pem" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$sums" 2>&1)"; then
+      echo "$t: upstream signature did not verify:"; echo "$msg" | tail -8; exit 1; fi
   fi
   want="$(jq -r ".tools[\"$t\"].sha256[\"$arch\"]" "$lock")"
   grep -q "^$want " "$sums" || { echo "$t: lock sha256 not in the signed upstream checksums"; exit 1; }
   echo "   $t: upstream checksums signature verified ($ident)"
 done
 rm -rf /tmp/dl
+# Everything installed is root's and writable by root only (scanbase's selftest asserts it in every image).
+chown -R 0:0 "$out" "$lic"
+chmod -R go-w "$out" "$lic"
