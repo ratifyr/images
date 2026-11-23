@@ -19,7 +19,9 @@ set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 <image> <sbom.spdx.json>" >&2; exit 2; }
 image=$1 sbom=$2
 here="$(cd "$(dirname "$0")" && pwd)"
-py=${PYTHON:-python3}
+# PYTHON may be a command with arguments (`uv run --no-project python`): split into an array, never
+# word-split by the shell at each use.
+read -ra py <<< "${PYTHON:-python3}"
 work="$(mktemp -d)"
 cid=""
 trap '[ -n "$cid" ] && { docker rm "$cid" >/dev/null 2>&1 || true; }; rm -rf "$work"' EXIT
@@ -31,7 +33,7 @@ cid=$(docker create "$image")
 # An image without Python packages has no match and tar exits non-zero; that fails closed anyway (a
 # Python package left without its metadata keeps NOASSERTION and the gate fails it by name).
 docker export "$cid" | tar -x -C "$work/fs" --wildcards --no-same-owner '*.dist-info/*' || true
-"$py" -I - "$sbom" "$work/sbom.spdx.json" "$here/../license-policy.json" <<'EOF'
+"${py[@]}" -I - "$sbom" "$work/sbom.spdx.json" "$here/../license-policy.json" <<'EOF'
 import json, re, sys
 sbom = json.load(open(sys.argv[1], encoding="utf-8"))
 policy = json.load(open(sys.argv[3], encoding="utf-8"))
@@ -58,6 +60,6 @@ for name, ids in dists.items():
     if ids:
         print(f"image-license-gate: {len(ids)} components inside the {name} judged as that distribution (license-policy.json distributions)")
 EOF
-"$py" "$here/sbom_licenses.py" "$work/sbom.spdx.json" "$work/fs"
+"${py[@]}" "$here/sbom_licenses.py" "$work/sbom.spdx.json" "$work/fs"
 if [ -n "${SBOM_OUT:-}" ]; then cp "$work/sbom.spdx.json" "$SBOM_OUT"; fi
 node "$here/license-policy.mjs" "$work/sbom.spdx.json"

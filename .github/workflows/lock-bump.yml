@@ -25,7 +25,11 @@ jobs:
       - name: re-resolve sha256 from the upstream checksum files
         run: python3 scripts/lock-refresh.py
       - name: verify upstream signatures (D11)
-        run: scripts/verify-upstream.sh
+        env:
+          GH_TOKEN: ${{ github.token }} # gh attestation verify (uv, gh)
+        run: |
+          sudo apt-get -qq install -y minisign >/dev/null # mise's checksums
+          scripts/verify-upstream.sh
       - name: notices for changed entries
         # go-licenses / cargo about at the pinned source tag -> notices/<tool>-<version>.md; wired in the
         # next Phase 1b step once the per-tool THIRD-PARTY.md layout is agreed. The build already

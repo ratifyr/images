@@ -110,7 +110,7 @@
       "sha256": {"amd64": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91", "arm64": "74f2f5c6024d397481db228db8fc25eed420db192243f88438c118e7e013e585"},
       "license": "MIT OR Apache-2.0", "license_url": "https://raw.githubusercontent.com/astral-sh/uv/{version}/LICENSE-MIT", "license_sha256": "860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c",
       "license_apache_url": "https://raw.githubusercontent.com/astral-sh/uv/{version}/LICENSE-APACHE", "license_apache_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-      "signature": {"type": "github-attestation", "repo": "astral-sh/uv", "note": "toolchain image; sha256 from the per-asset .sha256 files on the release (2026-11-21); uv publishes GitHub build attestations, not yet verified by scripts/verify-upstream.sh. 0.13.9 (2026-11-17) is inside the 7-day cool-off."}
+      "signature": {"type": "github-attestation", "repo": "astral-sh/uv", "note": "toolchain image; sha256 from the per-asset .sha256 files on the release (2026-11-21); every pinned asset verified with `gh attestation verify --repo astral-sh/uv` by scripts/verify-upstream.sh. 0.13.9 (2026-11-17) is inside the 7-day cool-off."}
     },
     "mise": {
       "version": "2026.11.8", "datasource": "github-releases", "package": "jdx/mise", "extract_version": "^v(?<version>.*)$",
@@ -119,7 +119,7 @@
       "checksums_url": "https://github.com/jdx/mise/releases/download/v{version}/SHASUMS256.txt",
       "sha256": {"amd64": "d2d5a46f507bba772686e2c8f2316b3a4439dac49a37a30db5c0e7bb077c5431", "arm64": "b36da3c4892380325d44dee3678ba618de191254d8a4aed8011ee66b28a6cbd7"},
       "license": "MIT", "license_url": "https://raw.githubusercontent.com/jdx/mise/v{version}/LICENSE", "license_sha256": "4d22d6f9222adef0a45ef895bfdd6f71d6394b1784b1001a4bebb4298b8ddc69",
-      "signature": {"type": "minisign", "sig_url": "https://github.com/jdx/mise/releases/download/v{version}/SHASUMS256.txt.minisig", "note": "toolchain image; upstream also publishes packslip.sigstore.json; neither is verified by scripts/verify-upstream.sh yet. Releases inside the 7-day cool-off on 2026-11-21: 2026.11.9-2026.11.12."}
+      "signature": {"type": "minisign", "sig_url": "https://github.com/jdx/mise/releases/download/v{version}/SHASUMS256.txt.minisig", "public_key": "RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ", "key_source": "https://raw.githubusercontent.com/jdx/mise/main/minisign.pub (key id 64113EDF160FDEC2, recorded 2026-11-23)", "note": "toolchain image; SHASUMS256.txt verified with minisign by scripts/verify-upstream.sh (upstream also publishes packslip.sigstore.json). Releases inside the 7-day cool-off on 2026-11-21: 2026.11.9-2026.11.12."}
     },
     "gh": {
       "version": "2.104.0", "datasource": "github-releases", "package": "cli/cli", "extract_version": "^v(?<version>.*)$",
@@ -127,7 +127,7 @@
       "checksums_url": "https://github.com/cli/cli/releases/download/v{version}/gh_{version}_checksums.txt",
       "sha256": {"amd64": "98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e", "arm64": "cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3"},
       "license": "MIT", "license_url": "https://raw.githubusercontent.com/cli/cli/v{version}/LICENSE", "license_sha256": "6da4adc42392c8485e40b4251c7e332fc3352df1947c9ffade71dd60b14a7a4f",
-      "signature": {"type": "github-attestation", "repo": "cli/cli", "note": "toolchain image; GitHub build attestations, not yet verified by scripts/verify-upstream.sh. 2.105.0 (2026-11-18) is inside the 7-day cool-off."}
+      "signature": {"type": "github-attestation", "repo": "cli/cli", "note": "toolchain image; every pinned asset verified with `gh attestation verify --repo cli/cli` by scripts/verify-upstream.sh. 2.105.0 (2026-11-18) is inside the 7-day cool-off."}
     },
     "npm": {
       "version": "11.21.2", "datasource": "npm", "package": "npm",

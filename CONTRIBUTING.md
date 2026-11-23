@@ -23,15 +23,17 @@ pull request:
 
 ## Shared license scripts
 
-`scripts/license-policy.mjs`, `scripts/notices.py` and `scripts/sbom_licenses.py` are the same bytes
+`scripts/license-policy.mjs`, `scripts/notices.py`, `scripts/sbom_licenses.py`, `scripts/image-license-gate.sh`
+and `scripts/release-sources.py` are the same bytes
 here and in ai-dev-workflow; each repository keeps its own `license-policy.json`. Both repositories
 commit the same `scripts/shared-scripts.sha256`, and CI (`scripts.yml` here) runs
 `sha256sum --strict -c scripts/shared-scripts.sha256`. To change a shared script:
 
 1. Edit it in one repository and run its checks (`node --test scripts/license-policy.test.mjs`,
-   `python3 scripts/sbom_licenses.py --selfcheck`, `python3 scripts/notices.py --selfcheck`).
+   `python3 scripts/sbom_licenses.py --selfcheck`, `python3 scripts/notices.py --selfcheck`,
+   `python3 scripts/release-sources.py --selftest`).
 2. Regenerate the manifest:
-   `sha256sum scripts/license-policy.mjs scripts/notices.py scripts/sbom_licenses.py > scripts/shared-scripts.sha256`
+   `sha256sum scripts/image-license-gate.sh scripts/license-policy.mjs scripts/notices.py scripts/release-sources.py scripts/sbom_licenses.py > scripts/shared-scripts.sha256`
 3. Copy the changed script and the manifest to the other repository unchanged, and open a pull
    request in each. A policy-only change (`license-policy.json`) touches neither the scripts nor the
    manifest.

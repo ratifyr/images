@@ -60,15 +60,20 @@ hand; the preamble is the only hand-written part), and `/licenses/<tool>/` with 
 LICENSE and NOTICE. `license-policy.json` (this repository's own; the scripts that apply it are shared with ratifyr, see
 `CONTRIBUTING.md`) classifies every SPDX id:
 permissive ships with attribution; copyleft is allowed only as a separately executed program with an
-exceptions entry and its exact-version source published as `ghcr.io/ratifyr/<image>-sources:<tag>`;
+exceptions entry and its exact-version source published as `ghcr.io/ratifyr/<image>-sources:<tag>`
+(`release.yml` fetches it before the image is pushed with the shared `scripts/release-sources.py`, from
+the license-judged SBOM plus the copyleft release binaries syft cannot see inside, declared from the
+lock by `scripts/lock-components.py` -- hadolint; one unavailable archive fails the release);
 anything proprietary needs a quoted redistribution grant; unknown fails.
 
 ## Retention
 
 `v*` tags and every `*-sources:*` artifact are never deleted (the corresponding source must outlive
 the binary it belongs to). Daily `:YYYY.MM.DD` tags are deleted after 30 days unless a ratifyr lock
-references them; `tree-*` and bare-sha tags after 90 days; untagged versions after a day. `gc.yml`
-prints its candidate list before deleting anything.
+references them (`gc.yml` reads ratifyr's `.github/base-images.lock` and keeps every digest it pins;
+if the lock cannot be read, nothing is deleted); `tree-*` and bare-sha tags after 90 days; untagged
+versions after a day. `gc.yml` is a dry run by default: the daily schedule only prints the candidate
+list, and deleting needs a manual run with `delete: true`.
 
 ## Telemetry
 

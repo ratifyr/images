@@ -30,11 +30,11 @@ jobs:
           set -e
           if docker pull -q "ghcr.io/$OWNER/scanbase:latest"; then
             docker run --rm --entrypoint cat "ghcr.io/$OWNER/scanbase:latest" /opt/ratifyr/manifest.json > manifest.json
+            python3 scripts/drift-data.py manifest.json >> drift.txt
           else
-            echo '{}' > manifest.json
+            echo "scanbase:latest could not be pulled, so its DB age is unknown" >> drift.txt  # unknown is red
           fi
-          python3 scripts/drift-data.py manifest.json >> drift.txt
-          for img in scanbase codescan toolchain imagescan appscan; do
+          for img in base base-python base-node toolchain scanbase codescan imagescan appscan; do
             for tag in $(gh api "orgs/$OWNER/packages/container/$img/versions" --jq '.[].metadata.container.tags[]' 2>/dev/null | grep -E '^v[0-9]' || true); do
               oras manifest fetch "ghcr.io/$OWNER/$img-sources:$tag" >/dev/null 2>&1 || echo "$img:$tag has no -sources:$tag artifact" >> drift.txt
             done

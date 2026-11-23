@@ -21,6 +21,13 @@ jobs:
         run: sha256sum --strict -c scripts/shared-scripts.sha256
       - name: self-checks
         run: |
+          sudo apt-get -qq install -y minisign >/dev/null
           node --test scripts/license-policy.test.mjs
           python3 scripts/sbom_licenses.py --selfcheck
           python3 scripts/notices.py --selfcheck
+          python3 scripts/release-sources.py --selftest
+          python3 scripts/lock-components.py --selftest
+          python3 scripts/drift-pins.py --selftest
+          python3 scripts/drift-data.py --selftest
+          python3 scripts/gc-plan.py --selftest
+          bash scripts/verify-upstream.sh --selftest
