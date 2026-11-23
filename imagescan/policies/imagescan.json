@@ -1,0 +1,9 @@
+{
+  "image": "imagescan",
+  "max_size_mb": 6700,
+  "trivy": {"severity": "HIGH,CRITICAL", "timeout": "20m0s", "scanners": "vuln,secret,misconfig", "ignore_unfixed": true,
+            "ignorefile": "/policy/trivyignore-imagescan.yaml",
+            "skip_files": ["opt/ratifyr/imagescan/smoke/**", "opt/ratifyr/**/sbom.spdx.json"]},
+  "dockle": {"timeout": "5m0s", "exit_level": "warn"},
+  "hadolint": {"failure_threshold": "warning", "ignore": ["DL3008"]}
+}

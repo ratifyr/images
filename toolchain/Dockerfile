@@ -107,10 +107,9 @@ RUN --mount=type=bind,from=fetch,source=/nupkg,target=/nupkg \
 RUN --mount=type=bind,from=fetch,source=/pbs,target=/pbs \
     --mount=type=bind,source=tools.lock.json,target=/lock.json \
     set -eux; \
-    read -r -a vs <<< "$(python3 -c 'import json; print(" ".join(e["version"] for e in json.load(open("/lock.json"))["sdks"]["python"]))')"; \
     newest="$(python3 -c 'import json; print(next(e["major"] for e in json.load(open("/lock.json"))["sdks"]["python"] if e["default"]))')"; \
     UV_PYTHON_INSTALL_MIRROR=file:///pbs UV_PYTHON_BIN_DIR=/usr/local/bin UV_CACHE_DIR=/tmp/uvc UV_NO_PROGRESS=1 \
-      uv python install "${vs[@]}"; \
+      python3 -c 'import json, subprocess; subprocess.run(["uv", "python", "install", *(e["version"] for e in json.load(open("/lock.json"))["sdks"]["python"])], check=True)'; \
     ln -s "python$newest" /usr/local/bin/python; \
     for d in /opt/ratifyr/python/cpython-*.*.*-linux-*; do \
       m="$(basename "$d" | sed -E 's/^cpython-([0-9]+\.[0-9]+)\..*/\1/')"; \
@@ -135,7 +134,7 @@ RUN --mount=type=bind,source=tools.lock.json,target=/lock.json \
     # Registers the extracted installs and writes their runtime alias links (26, 26.13, lts, latest, ...)
     # as root, offline: without them every session's first `mise install` tries to write them into this
     # read-only directory and fails ("failed to rebuild runtime symlinks ... sudo not found").
-    MISE_OFFLINE=1 mise install --system $(python3 -c 'import json; print(" ".join("node@" + e["version"] for e in json.load(open("/lock.json"))["sdks"]["node"]))'); \
+    MISE_OFFLINE=1 python3 -c 'import json, subprocess; subprocess.run(["mise", "install", "--system", *("node@" + e["version"] for e in json.load(open("/lock.json"))["sdks"]["node"])], check=True)'; \
     mise reshim --system; \
     for b in node npm npx corepack; do ln -s "/usr/local/share/mise/installs/node/$n/bin/$b" "/usr/local/bin/$b"; done; \
     node --version; \

@@ -58,6 +58,9 @@ def policy_problems(p: dict) -> list[str]:
         out.append("dockle.exit_level: info, warn or fatal")
     if trivy.get("java_db", "skip") not in ("skip", "download"):
         out.append("trivy.java_db: skip or download")
+    skip = trivy.get("skip_files", [])
+    if not isinstance(skip, list) or not all(isinstance(s, str) and s.strip() for s in skip):
+        out.append("trivy.skip_files: a list of path globs")
     return out
 
 
@@ -179,6 +182,9 @@ def check_trivy(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
             "--timeout", t["timeout"], "--exit-code", "1", "--format", "json", "--output", str(out), "--skip-check-update"]
     argv += ["--ignore-unfixed"] if t.get("ignore_unfixed", True) else []
     argv += ["--ignorefile", ignore] if ignore else []
+    # Files that are not the image's software: a tool's own known-bad test fixtures, and the SBOM files an
+    # image ships about binaries trivy already scans directly (otherwise every finding counts twice).
+    argv += [a for f in t.get("skip_files", []) for a in ("--skip-files", f)]
     cache_flags, env = _trivy_cache(t, work)
     argv += cache_flags
     argv += ["--input", target] if is_tar else [target]
@@ -272,6 +278,8 @@ def selfcheck() -> None:
     assert any("unknown key" in p for p in policy_problems({**good, "max_size": 1}))
     assert any("severity" in p for p in policy_problems({**good, "trivy": {"severity": "HIGH,SEVERE", "timeout": "1m"}}))
     assert any("java_db" in p for p in policy_problems({**good, "trivy": {**good["trivy"], "java_db": "fetch"}}))
+    assert any("skip_files" in p for p in policy_problems({**good, "trivy": {**good["trivy"], "skip_files": "x/**"}}))
+    assert policy_problems({**good, "trivy": {**good["trivy"], "skip_files": ["opt/x/smoke/**"]}}) == []
     for f in sorted((HOME / "policies").glob("*.json")) if (HOME / "policies").is_dir() else []:
         assert policy_problems(json.loads(f.read_text(encoding="utf-8"))) == [], f
     with tempfile.TemporaryDirectory() as tmp:

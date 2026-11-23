@@ -1,0 +1,8 @@
+{
+  "image": "base-python",
+  "max_size_mb": 75,
+  "trivy": {"severity": "LOW,MEDIUM,HIGH,CRITICAL", "timeout": "5m0s", "scanners": "vuln,secret,misconfig", "ignore_unfixed": true,
+            "ignorefile": "/policy/trivyignore-base-python.yaml"},
+  "dockle": {"timeout": "1m30s", "exit_level": "warn"},
+  "hadolint": {"failure_threshold": "warning", "ignore": ["DL3008"]}
+}

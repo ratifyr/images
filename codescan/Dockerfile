@@ -22,12 +22,14 @@ RUN /fetch.sh "$TARGETARCH" gitleaks scc osv-scanner
 # ---- osv-scanner offline databases: one seed lockfile per ecosystem in scope (npm, NuGet, PyPI), as the
 # agent sandbox does -- osv-scanner downloads a database only for an ecosystem it finds a lockfile for ----
 FROM fetch AS osvdb
+# Inherited from fetch already; stated again so hadolint sees which shell this stage's RUNs use.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN set -eux; mkdir -p /seed /out/opt/ratifyr/data/osv; \
     printf '%s' '{"name":"seed","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"seed","version":"1.0.0","dependencies":{"lodash":"4.17.20"}},"node_modules/lodash":{"version":"4.17.20","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz"}}}' > /seed/package-lock.json; \
     printf '%s' '{"version":1,"dependencies":{".NETCoreApp,Version=v8.0":{"Newtonsoft.Json":{"type":"Direct","requested":"[13.0.1, )","resolved":"13.0.1","contentHash":"seed"}}}}' > /seed/packages.lock.json; \
     echo 'requests==2.31.0' > /seed/requirements.txt; \
-    ( cd /seed && /out/opt/ratifyr/tools/osv-scanner/bin/osv-scanner scan source --recursive --download-offline-databases \
-        --local-db-path /out/opt/ratifyr/data/osv --offline-vulnerabilities . || true ); \
+    ( /out/opt/ratifyr/tools/osv-scanner/bin/osv-scanner scan source --recursive --download-offline-databases \
+        --local-db-path /out/opt/ratifyr/data/osv --offline-vulnerabilities /seed || true ); \
     for e in npm NuGet PyPI; do test -s "/out/opt/ratifyr/data/osv/osv-scalibr/$e/all.zip" || { echo "OSV db missing for $e" >&2; exit 1; }; done; \
     date -u +%Y-%m-%dT%H:%M:%SZ > /out/opt/ratifyr/data/osv/DOWNLOADED_AT; \
     chmod -R a+rX,go-w,a-x+X /out/opt/ratifyr/data/osv
@@ -67,16 +69,16 @@ RUN set -eux; V=/opt/ratifyr/codescan/venv; python3 -m venv --copies "$V"; rm "$
     "$V/bin/pip" install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /requirements.txt; \
     mkdir -p /out/licenses; site="$("$V/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"; \
     for t in semgrep checkov bandit lizard interrogate; do \
-      d="$(ls -d "$site/$t"-*.dist-info)"; mkdir -p "/out/licenses/$t"; \
+      set -- "$site/$t"-*.dist-info; d="$1"; mkdir -p "/out/licenses/$t"; \
       find "$d" \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -type f -exec cp {} "/out/licenses/$t/" \; ; \
-      if [ -z "$(ls -A "/out/licenses/$t")" ]; then \
+      if [ -z "$(find "/out/licenses/$t" -mindepth 1 -print -quit)" ]; then \
         url="$(jq -r ".tools[\"$t\"].license_url // empty" /lock.json | sed "s/{version}/$(jq -r ".tools[\"$t\"].version" /lock.json)/g")"; \
         [ -n "$url" ] || { echo "no license file in $d and no license_url in the lock for $t" >&2; exit 1; }; \
         curl -fsSL --retry 3 -o "/out/licenses/$t/LICENSE" "$url"; \
         echo "$(jq -r ".tools[\"$t\"].license_sha256" /lock.json)  /out/licenses/$t/LICENSE" | sha256sum -c - >/dev/null \
           || { echo "LICENSE sha256 mismatch for $t" >&2; exit 1; }; \
       fi; \
-      [ -s "/out/licenses/$t/LICENSE" ] || cp "$(ls "/out/licenses/$t"/* | head -1)" "/out/licenses/$t/LICENSE"; \
+      [ -s "/out/licenses/$t/LICENSE" ] || { set -- "/out/licenses/$t"/*; cp "$1" "/out/licenses/$t/LICENSE"; }; \
     done; \
     find "$V" -name '__pycache__' -prune -exec rm -rf {} +
 COPY codescan/src/codescan /opt/ratifyr/codescan/codescan-src
@@ -97,7 +99,7 @@ RUN set -eux; npm ci --ignore-scripts --no-audit --no-fund --omit=dev; find node
     mkdir -p /out/licenses /opt/ratifyr/codescan/node/bin; cp /usr/local/bin/node /opt/ratifyr/codescan/node/bin/node; \
     for p in eslint eslint-plugin-security eslint-plugin-sonarjs typescript; do \
       mkdir -p "/out/licenses/$p"; find "node_modules/$p" -maxdepth 1 \( -iname 'LICEN[CS]E*' -o -iname 'NOTICE*' \) -type f -exec cp {} "/out/licenses/$p/" \; ; \
-      [ -s "/out/licenses/$p/LICENSE" ] || cp "$(ls "/out/licenses/$p"/* | head -1)" "/out/licenses/$p/LICENSE"; \
+      [ -s "/out/licenses/$p/LICENSE" ] || { set -- "/out/licenses/$p"/*; cp "$1" "/out/licenses/$p/LICENSE"; }; \
     done; \
     NODE_LICENSE_SHA256="$NODE_LICENSE_SHA256" node /licenses.mjs; \
     chmod -R a+rX,go-w /opt/ratifyr/codescan /out

@@ -21,6 +21,8 @@ RUN /fetch.sh "$TARGETARCH" trivy syft grype cosign
 
 # ---- data: vulnerability databases, SBOM of the tools, generated notices, manifest ----
 FROM fetch AS data
+# Inherited from fetch already; stated again so hadolint sees which shell this stage's RUNs use.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY scripts/notices.py /notices.py
 COPY scanbase/preamble.md /preamble.md
 ENV TRIVY_CACHE_DIR=/out/opt/ratifyr/data/trivy \

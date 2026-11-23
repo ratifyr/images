@@ -1,5 +1,5 @@
-# Reusable image release: build from tools.lock.json -> L0 selftest -> L1 smoke -> imagescan
-# (placeholder until the imagescan image exists) -> SBOM + license policy -> corresponding source
+# Reusable image release: build from tools.lock.json -> L0 selftest -> L1 smoke -> imagescan gate
+# (imagescan/policies/<image>.json + .trivyignore.yaml; blocks the push) -> SBOM + license policy -> corresponding source
 # (fetched before the push; pushed beside the image as <image>-sources:<tag>) -> push -> SLSA Build L2
 # provenance + cosign keyless signature. Tags: :YYYY.MM.DD, :vX.Y.Z (when given) and :latest on
 # ghcr and Docker Hub. Never claims SLSA L3 (GitHub-hosted runner, no isolated builder).
@@ -26,6 +26,11 @@ on:
         required: false
         type: string
         default: ""
+      bootstrap:
+        description: "first-ever release only: no imagescan image is published yet, so this image goes out without the imagescan gate (a warning says so)"
+        required: false
+        type: boolean
+        default: false
     secrets:
       DOCKERHUB_USERNAME:
         required: false
@@ -87,18 +92,30 @@ jobs:
           # Offline unless the image's smoke says it restores packages (<image>/smoke/NETWORKED: toolchain).
           net=none; [ -f "$IMAGE/smoke/NETWORKED" ] && net=bridge
           docker run --rm --network "$net" "ratifyr-$IMAGE:ci" smoke
-      - name: imagescan placeholder (trivy scans the image; advisory until the imagescan policy files exist)
-        if: ${{ !startsWith(inputs.image, 'base') }}
+      # Before the gate: the published imagescan is read from ghcr (private until the public flip).
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: accepted findings are current (schema, expiry, drift against tools.lock.json)
+        run: python3 scripts/trivyignore.py check
+      - name: imagescan gate (size budget, trivy with this image's accepted findings, dockle, hadolint)
+        if: ${{ !inputs.bootstrap }}
         env:
           IMAGE: ${{ inputs.image }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          # The image's own trivy where it has one (scanbase, codescan, imagescan); the published scanbase otherwise
-          # (toolchain). ratifyr's own release images use imagescan with their policy files (imagescan/policies/).
-          scanner="ratifyr-$IMAGE:ci"
-          docker run --rm --entrypoint "" "$scanner" sh -c 'command -v trivy' >/dev/null 2>&1 || scanner="ghcr.io/$OWNER/scanbase:latest"
-          docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoint "" "$scanner" \
-            trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "ratifyr-$IMAGE:ci" || echo "::warning::trivy found HIGH/CRITICAL (advisory until imagescan lands)"
+          # imagescan gates itself with this run's build; every other image with the published imagescan.
+          # The policy (imagescan/policies/<image>.json) and the accepted findings (.trivyignore.yaml) come
+          # from this checkout, so a change to either gates the run that makes it. Any failure blocks the push.
+          if [ "$IMAGE" = imagescan ]; then scanner="ratifyr-imagescan:ci"; else scanner="ghcr.io/$OWNER/imagescan:latest"; fi
+          IMAGESCAN="$scanner" bash scripts/imagescan-gate.sh "$IMAGE" "ratifyr-$IMAGE:ci" imagescan-out | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: bootstrap -- this image is NOT gated by imagescan
+        if: ${{ inputs.bootstrap }}
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: echo "::warning::bootstrap release -- $IMAGE published without the imagescan gate (no imagescan image exists yet); the next scheduled run gates it"
       - name: SBOM (SPDX) + license policy
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
@@ -125,12 +142,6 @@ jobs:
           python3 scripts/lock-components.py "$IMAGE" > lock-components.spdx.json
           python3 scripts/release-sources.py --policy license-policy.json --sbom sbom.filled.spdx.json \
             --sbom lock-components.spdx.json --out sources --cache "$HOME/.cache/ratifyr-sources" --artifact "$IMAGE-sources"
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: inputs.push
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.push && env.DOCKERHUB_USERNAME != ''
         env:

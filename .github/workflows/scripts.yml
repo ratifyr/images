@@ -3,10 +3,10 @@
 name: scripts
 on:
   pull_request:
-    paths: ["scripts/**", "license-policy.json", ".github/workflows/scripts.yml"]
+    paths: ["scripts/**", "license-policy.json", ".trivyignore.yaml", "SECURITY.md", "tools.lock.json", "imagescan/policies/**", ".github/workflows/scripts.yml"]
   push:
     branches: [main]
-    paths: ["scripts/**", "license-policy.json", ".github/workflows/scripts.yml"]
+    paths: ["scripts/**", "license-policy.json", ".trivyignore.yaml", "SECURITY.md", "tools.lock.json", "imagescan/policies/**", ".github/workflows/scripts.yml"]
 permissions: {}
 jobs:
   shared-scripts:
@@ -26,8 +26,13 @@ jobs:
           python3 scripts/sbom_licenses.py --selfcheck
           python3 scripts/notices.py --selfcheck
           python3 scripts/release-sources.py --selftest
+          python3 scripts/trivyignore.py --selftest
           python3 scripts/lock-components.py --selftest
           python3 scripts/drift-pins.py --selftest
           python3 scripts/drift-data.py --selftest
           python3 scripts/gc-plan.py --selftest
           bash scripts/verify-upstream.sh --selftest
+      - name: accepted image findings (schema, expiry, drift) and SECURITY.md's table are current
+        run: |
+          python3 scripts/trivyignore.py check
+          python3 scripts/trivyignore.py render --check

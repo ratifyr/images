@@ -141,6 +141,7 @@ sudo"): the sandbox's launcher is sudo by design, and its selftest asserts sudo 
 | `trivy.ignore_unfixed` | no | default true |
 | `trivy.ignorefile` | no | where the caller mounts the per-image ignore file; named but missing makes the result incomplete |
 | `trivy.java_db` | no | `skip` (default) or `download`: the Java DB is not baked; an image with Java archives needs `download` (network) or trivy cannot finish (incomplete) |
+| `trivy.skip_files` | no | path globs trivy's `--skip-files` leaves out: only files that are not the image's software -- a tool's own known-bad test fixtures, and SBOM files describing binaries trivy already scans directly |
 | `dockle.timeout` | yes | dockle's `--timeout` |
 | `dockle.exit_level` | no | `info`, `warn` (default) or `fatal` |
 | `dockle.accept_files`, `dockle.ignore` | no | dockle's `--accept-file` and `--ignore` |

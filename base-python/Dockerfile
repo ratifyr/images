@@ -17,7 +17,9 @@ RUN set -eu; \
     v="$(jq -r .tools.cpython.version /lock.json)"; want="$(jq -r .tools.cpython.sha256.all /lock.json)"; \
     curl -fsSL --retry 3 -o /tmp/py.tar.xz "https://www.python.org/ftp/python/$v/Python-$v.tar.xz"; \
     echo "$want  /tmp/py.tar.xz" | sha256sum -c - >/dev/null; \
-    mkdir /src; tar -xJf /tmp/py.tar.xz -C /src --strip-components=1; rm /tmp/py.tar.xz; cd /src; \
+    mkdir /src; tar -xJf /tmp/py.tar.xz -C /src --strip-components=1; rm /tmp/py.tar.xz
+WORKDIR /src
+RUN set -eu; \
     echo "$(jq -r .tools.cpython.license_sha256 /lock.json)  LICENSE" | sha256sum -c - >/dev/null; \
     ./configure --prefix=/usr/local --enable-shared --with-ensurepip=no LDFLAGS="-Wl,-rpath,/usr/local/lib" >/dev/null; \
     make -j"$(nproc)" >/dev/null; make install DESTDIR=/out >/dev/null; \

@@ -5,24 +5,32 @@ name: daily-rebuild
 on:
   schedule:
     - cron: "0 3 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: "first-ever release only: publish without the imagescan gate (no imagescan image exists yet)"
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   scanbase:
     uses: ./.github/workflows/release.yml
     with:
       image: scanbase
+      bootstrap: ${{ inputs.bootstrap == true }}
     secrets: inherit
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
+  # Gated by today's imagescan: its policy uses keys (trivy.skip_files) the CLI must know.
   codescan:
-    needs: scanbase
+    needs: [scanbase, imagescan]
     uses: ./.github/workflows/release.yml
     with:
       image: codescan
+      bootstrap: ${{ inputs.bootstrap == true }}
     secrets: inherit
     permissions:
       contents: read
@@ -35,6 +43,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       image: imagescan
+      bootstrap: ${{ inputs.bootstrap == true }}
     secrets: inherit
     permissions:
       contents: read
@@ -47,6 +56,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       image: toolchain
+      bootstrap: ${{ inputs.bootstrap == true }}
     secrets: inherit
     permissions:
       contents: read

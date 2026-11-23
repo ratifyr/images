@@ -17,13 +17,19 @@ on:
       - "scripts/notices.py"
   schedule:
     - cron: "0 2 * * 1"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: "first-ever release only: publish without the imagescan gate (no imagescan image exists yet)"
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   base:
     uses: ./.github/workflows/release.yml
     with:
       image: base
+      bootstrap: ${{ inputs.bootstrap == true }}
     secrets: inherit
     permissions:
       contents: read
@@ -36,6 +42,7 @@ jobs:
     with:
       image: base-python
       build_args: BASE=ghcr.io/${{ github.repository_owner }}/base@${{ needs.base.outputs.digest }}
+      bootstrap: ${{ inputs.bootstrap == true }}
     secrets: inherit
     permissions:
       contents: read
@@ -48,6 +55,7 @@ jobs:
     with:
       image: base-node
       build_args: BASE=ghcr.io/${{ github.repository_owner }}/base@${{ needs.base.outputs.digest }}
+      bootstrap: ${{ inputs.bootstrap == true }}
     secrets: inherit
     permissions:
       contents: read
