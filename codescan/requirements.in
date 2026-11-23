@@ -1,8 +1,11 @@
 # codescan's Python scanners at the tools.lock.json versions; requirements.txt is generated from this
 # file with hashes for every wheel (uv pip compile --universal --generate-hashes) and installed with
 # --require-hashes, so every transitive package is verified too.
-semgrep==1.175.0
+semgrep==1.185.0
 checkov==3.3.16
 bandit==1.9.4
 lizard==1.24.0
 interrogate==1.7.0
+# semgrep 1.185.0 requires pyjwt>=2.15 (PyJWT CVE-2026-102266..102273 fixed in 2.14.0); it still pins
+# mcp==1.29.0 (CVE-2026-115563, fixed in 1.30.0), so that one is a judged entry in ratifyr's
+# .trivyignore.yaml until semgrep moves its pin.

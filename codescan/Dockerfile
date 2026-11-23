@@ -28,7 +28,7 @@ RUN set -eux; mkdir -p /seed /out/opt/ratifyr/data/osv; \
     echo 'requests==2.31.0' > /seed/requirements.txt; \
     ( cd /seed && /out/opt/ratifyr/tools/osv-scanner/bin/osv-scanner scan source --recursive --download-offline-databases \
         --local-db-path /out/opt/ratifyr/data/osv --offline-vulnerabilities . || true ); \
-    for e in npm NuGet PyPI; do test -s "/out/opt/ratifyr/data/osv/osv-scanner/$e/all.zip" || { echo "OSV db missing for $e" >&2; exit 1; }; done; \
+    for e in npm NuGet PyPI; do test -s "/out/opt/ratifyr/data/osv/osv-scalibr/$e/all.zip" || { echo "OSV db missing for $e" >&2; exit 1; }; done; \
     date -u +%Y-%m-%dT%H:%M:%SZ > /out/opt/ratifyr/data/osv/DOWNLOADED_AT; \
     chmod -R a+rX,go-w,a-x+X /out/opt/ratifyr/data/osv
 

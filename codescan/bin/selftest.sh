@@ -31,7 +31,7 @@ while read -r tool ver; do
 done < "$C/tools.txt"
 
 for e in npm NuGet PyPI; do
-  [ -s "/opt/ratifyr/data/osv/osv-scanner/$e/all.zip" ] && ok "OSV $e database" || bad "OSV $e database missing"
+  [ -s "/opt/ratifyr/data/osv/osv-scalibr/$e/all.zip" ] && ok "OSV $e database" || bad "OSV $e database missing"
 done
 for sha in $(sed -n 's/.*"\([0-9a-f]\{40\}\)".*/\1/p' "$C/manifest.json"); do
   grep -q " $sha " "$C/semgrep-rules/MANIFEST" && ok "rule pack $sha" || bad "rule pack $sha not in MANIFEST"
