@@ -146,6 +146,9 @@ RUN --mount=type=bind,source=tools.lock.json,target=/lock.json \
 COPY LICENSE /licenses/LICENSE
 COPY tools.lock.json /opt/ratifyr/tools.lock.json
 COPY --chmod=0755 toolchain/selftest /opt/ratifyr/bin/selftest
+# L1 smoke (networked): `docker run <image> smoke` -- toolchain/smoke/smoke, cases in expectations.json
+COPY --chmod=0755 toolchain/smoke/smoke /opt/ratifyr/bin/smoke
+COPY toolchain/smoke/expectations.json /opt/ratifyr/toolchain/smoke/expectations.json
 
 # ---- notices: the whole image's SBOM -> THIRD-PARTY-NOTICES.md (syft is bind-mounted, never kept) ----
 FROM assembled AS notices

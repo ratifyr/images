@@ -1,0 +1,5 @@
+The toolchain smoke restores packages (NuGet for dotnet new/test, npm for create-next-app and next build,
+PyPI for pytest/fastapi), so it runs WITH network. release.yml and daily-rebuild.yml read this marker
+and drop `--network none` for this image's L1 smoke only. The SDKs themselves are never downloaded:
+global.json, `mise x node@<major>` and UV_PYTHON_DOWNLOADS=never select the baked ones, and the smoke
+fails when the version that ran is not the expected major.

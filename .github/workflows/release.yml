@@ -79,9 +79,14 @@ jobs:
           # tool images answer `selftest` themselves.
           if [ -x "$IMAGE/selftest.sh" ]; then "$IMAGE/selftest.sh" "ratifyr-$IMAGE:ci"
           else docker run --rm --network none "ratifyr-$IMAGE:ci" selftest; fi
-      - name: L1 smoke (fixtures with known findings and their clean twins)
+      - name: L1 smoke (fixtures with known findings and their clean twins; toolchain's SDK matrix)
         if: hashFiles(format('{0}/smoke/**', inputs.image)) != ''
-        run: docker run --rm --network none ratifyr-${{ inputs.image }}:ci smoke
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          # Offline unless the image's smoke says it restores packages (<image>/smoke/NETWORKED: toolchain).
+          net=none; [ -f "$IMAGE/smoke/NETWORKED" ] && net=bridge
+          docker run --rm --network "$net" "ratifyr-$IMAGE:ci" smoke
       - name: imagescan placeholder (trivy scans the image; advisory until the imagescan policy files exist)
         if: ${{ !startsWith(inputs.image, 'base') }}
         env:

@@ -94,6 +94,16 @@ baked ones (mise layers them natively; nothing is copied or hard-linked). Python
 in `/opt/ratifyr/python`, `python3.<minor>` and `python` (the newest) in `/usr/local/bin`; `python3`
 stays Ubuntu's own for platform scripts. `scripts/supported-toolchains.py` prints the table.
 
+`toolchain`'s L1 `smoke` is the SDK matrix: for every baked major it scaffolds, builds and tests the
+smallest real project (`dotnet new xunit` + `dotnet test` per SDK via `global.json`, `npm init` +
+`node --test` per Node via `mise x node@<major>`, `uv venv` + `pytest` per CPython), plus the cheapest
+real scaffold per ecosystem from ratifyr/stacks (`dotnet new webapi --use-controllers` + build, the
+FastAPI venv + TestClient test, `create-next-app` + `next build`). A case passes only when it succeeds
+**and** the version that ran has the expected major: `mise x node@22` silently runs the newest Node
+when 22 is not baked. **This smoke is networked** (NuGet, npm and PyPI restores; `smoke/NETWORKED`
+tells `release.yml` to drop `--network none` for it); the SDKs themselves are never downloaded.
+Cases live in `toolchain/smoke/expectations.json` and change in the same commit as an SDK add/drop.
+
 ## `imagescan`: a release image's checks under one policy file
 
 ```
