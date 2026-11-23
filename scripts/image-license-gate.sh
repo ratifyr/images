@@ -2,7 +2,7 @@
 # Usage: scripts/image-license-gate.sh <image> <sbom.spdx.json>
 # The release pipeline's license step: judge an image's SPDX SBOM against license-policy.json.
 #   0. A missing <sbom.spdx.json> is built first with syft (on PATH, or SYFT=<command>) and
-#      .github/syft-image.yaml -- the settings release.yml's sbom-action uses (packages and licenses,
+#      .github/syft-image.yaml -- the settings imagescan uses for the release SBOM (packages and licenses,
 #      no per-file records: syft's defaults ran out of memory on the sandbox).
 #   1. Go modules syft lists from a compiled binary's build info carry no license (a binary has none
 #      to read), so they are not judged here; their licenses come from the tool's own source at the
@@ -22,7 +22,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 py=${PYTHON:-python3}
 work="$(mktemp -d)"
 cid=""
-trap '[ -n "$cid" ] && docker rm "$cid" >/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "$cid" ] && { docker rm "$cid" >/dev/null 2>&1 || true; }; rm -rf "$work"' EXIT
 mkdir -p "$work/fs"
 if [ ! -s "$sbom" ]; then
   ${SYFT:-syft} "$image" -c "$here/../.github/syft-image.yaml" -q -o "spdx-json=$sbom"
