@@ -31,8 +31,10 @@ function classify(id) {
   return "unknown";
 }
 // SPDX expressions: ids separated by AND / OR (WITH stays attached to its id); OR = any alternative passes.
+// The separator is matched only from the start of a whitespace run: a match can only begin there, and
+// re-trying it from each position inside a long run was quadratic.
 function ids(expr) {
-  return expr.replace(/[()]/g, " ").split(/\s+(?:AND|OR)\s+/).map((s) => s.trim()).filter(Boolean);
+  return expr.replace(/[()]/g, " ").split(/(?<!\s)\s+(?:AND|OR)\s+/).map((s) => s.trim()).filter(Boolean);
 }
 const failures = [];
 const packages = sbom.packages ?? [];

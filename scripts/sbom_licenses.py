@@ -122,6 +122,12 @@ def drop_nested_manifests(sbom: dict) -> list[str]:
     return dropped
 
 
+def _override_matches(o: dict, p: dict, purl: str) -> bool:
+    version, rng = p.get("versionInfo", ""), o.get("version_range", "*")
+    return (o["name"] == p.get("name") and purl.startswith(o.get("purl_prefix", ""))
+            and (rng in ("*", version) or (rng.endswith("*") and version.startswith(rng[:-1]))))
+
+
 def fill(sbom: dict, tree: pathlib.Path, overrides: list[dict]) -> list[str]:
     dists = dist_infos(tree)
     changed = []
@@ -139,10 +145,13 @@ def fill(sbom: dict, tree: pathlib.Path, overrides: list[dict]) -> list[str]:
         if purl.startswith("pkg:pypi/") and (new in ("NOASSERTION", "NONE") or "LicenseRef-" in new):
             d = dists.get((_key(p.get("name", "")), p.get("versionInfo", "")))
             new = (from_metadata(d) if d else None) or new
-        if new in ("NOASSERTION", "NONE"):
-            o = next((o for o in overrides if o["name"] == p.get("name")), None)
-            if o:
-                new = o["license"]
+        # An override (each with its evidence) applies where syft found no license, where only free text
+        # it could not map is left (a LicenseRef), or where the entry says syft's reading is wrong
+        # ("replace": true -- e.g. an archive whose expression unions the texts of components listed
+        # separately). "purl_prefix" and "version_range" pin it to one ecosystem and version.
+        o = next((o for o in overrides if _override_matches(o, p, purl)), None)
+        if o and (new in ("NOASSERTION", "NONE") or "LicenseRef-" in new or o.get("replace")):
+            new = o["license"]
         if new != current:
             p["licenseDeclared"], p["licenseConcluded"] = new, "NOASSERTION"
             changed.append(f"{p.get('name')}@{p.get('versionInfo')}: {current} -> {new}")
@@ -182,6 +191,19 @@ def selfcheck() -> None:
         got = {p["name"]: p["licenseDeclared"] for p in sbom["packages"]}
         assert got == {"a": "Apache-2.0 OR MIT", "b": "BSD-3-Clause", "c": "MIT", "d": "MIT", "e": "PSF-2.0",
                        "f": "BSD-2-Clause", "g": "MIT", "h": "LicenseRef-Odd", "i": "BSD-3-Clause"}, got
+    # Pinned overrides: ecosystem and version must match; free text and "replace" are overridden too.
+    jar = lambda n, v, lic, purl=None: {"name": n, "versionInfo": v, "licenseDeclared": lic,
+                                        "externalRefs": [{"referenceType": "purl", "referenceLocator": purl or f"pkg:maven/g/{n}@{v}"}]}
+    sbom = {"packages": [jar("xom", "1.3.9", "NOASSERTION"), jar("xom", "1.4.0", "NOASSERTION"),
+                         jar("xom", "1.3.9", "NOASSERTION", "pkg:npm/xom@1.3.9"), jar("swingx", "1.6", "LicenseRef-Lesser-GPL"),
+                         jar("addon", "7", "Apache-2.0 AND LGPL-2.0-only"), jar("kept", "1", "Apache-2.0 AND LGPL-2.0-only")]}
+    pin = {"purl_prefix": "pkg:maven/", "evidence": "pom"}
+    fill(sbom, pathlib.Path("."), [{"name": "xom", "version_range": "1.3.9", "license": "LGPL-2.1-only", **pin},
+                                   {"name": "swingx", "version_range": "1.*", "license": "LGPL-2.1-or-later", **pin},
+                                   {"name": "addon", "license": "Apache-2.0", "replace": True, **pin},
+                                   {"name": "kept", "license": "MIT", **pin}])
+    assert [p["licenseDeclared"] for p in sbom["packages"]] == [
+        "LGPL-2.1-only", "NOASSERTION", "NOASSERTION", "LGPL-2.1-or-later", "Apache-2.0", "Apache-2.0 AND LGPL-2.0-only"], sbom
     info = "acquired package info from installed node module manifest file: /node_modules/"
     npm = lambda i, path: {"SPDXID": i, "name": i, "sourceInfo": info + path,
                            "externalRefs": [{"referenceType": "purl", "referenceLocator": f"pkg:npm/{i}"}]}

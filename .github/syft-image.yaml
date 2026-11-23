@@ -1,0 +1,13 @@
+# syft settings for the release images' SBOMs: release.yml's sbom-action (`config:`) and
+# scripts/image-license-gate.sh when it builds the SBOM itself. With syft's defaults the sandbox
+# (about 10 GB, over a million files) ran syft out of memory (exit 137 at a 10 GB limit): it records
+# metadata and two digests for every file a package owns. The license gate and the sources job read
+# packages, their licenses and where they were found -- never per-file records -- so those are off.
+file:
+  metadata:
+    selection: none
+    digests: []
+  content:
+    globs: []
+  executable:
+    globs: []

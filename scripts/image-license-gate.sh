@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: scripts/image-license-gate.sh <image> <sbom.spdx.json>
 # The release pipeline's license step: judge an image's SPDX SBOM against license-policy.json.
+#   0. A missing <sbom.spdx.json> is built first with syft (on PATH, or SYFT=<command>) and
+#      .github/syft-image.yaml -- the settings release.yml's sbom-action uses (packages and licenses,
+#      no per-file records: syft's defaults ran out of memory on the sandbox).
 #   1. Go modules syft lists from a compiled binary's build info carry no license (a binary has none
 #      to read), so they are not judged here; their licenses come from the tool's own source at the
 #      pinned tag (the per-tool notices step in lock-bump.yml). The count is printed.
@@ -8,7 +11,10 @@
 #      metadata (scripts/sbom_licenses.py, shared with ai-dev-workflow); only those directories are
 #      extracted from the image.
 #   3. scripts/license-policy.mjs (shared) fails any package the policy does not allow, by name.
-# Needs docker, GNU tar, python3 and node on PATH (PYTHON overrides python3). The SBOM is not modified.
+# Needs docker, GNU tar, python3 and node on PATH (PYTHON overrides python3). The SBOM is not modified;
+# SBOM_OUT=<file> keeps the judged copy (release.yml's sources job reads its filled licenses).
+# Shared byte-for-byte with ratifyr/images (scripts/shared-scripts.sha256 in both repositories): change
+# both copies together.
 set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 <image> <sbom.spdx.json>" >&2; exit 2; }
 image=$1 sbom=$2
@@ -18,6 +24,9 @@ work="$(mktemp -d)"
 cid=""
 trap '[ -n "$cid" ] && docker rm "$cid" >/dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/fs"
+if [ ! -s "$sbom" ]; then
+  ${SYFT:-syft} "$image" -c "$here/../.github/syft-image.yaml" -q -o "spdx-json=$sbom"
+fi
 cid=$(docker create "$image")
 # An image without Python packages has no match and tar exits non-zero; that fails closed anyway (a
 # Python package left without its metadata keeps NOASSERTION and the gate fails it by name).
@@ -50,4 +59,5 @@ for name, ids in dists.items():
         print(f"image-license-gate: {len(ids)} components inside the {name} judged as that distribution (license-policy.json distributions)")
 EOF
 "$py" "$here/sbom_licenses.py" "$work/sbom.spdx.json" "$work/fs"
+if [ -n "${SBOM_OUT:-}" ]; then cp "$work/sbom.spdx.json" "$SBOM_OUT"; fi
 node "$here/license-policy.mjs" "$work/sbom.spdx.json"
