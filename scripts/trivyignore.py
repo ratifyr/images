@@ -73,6 +73,17 @@ def pinned(root: pathlib.Path, pin: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _missing_fields(e: dict) -> list[str]:
+    """The required fields this entry lacks or leaves blank, judged_against included: that one must
+    be a non-empty list of {tool, version, pin} mappings, each a non-empty string."""
+    missing = [k for k in REQUIRED if not isinstance(e.get(k), str) or not e[k].strip()]
+    tools = e.get("judged_against")
+    if not isinstance(tools, list) or not tools or not all(
+            isinstance(j, dict) and all(isinstance(j.get(k), str) and j[k] for k in ("tool", "version", "pin")) for j in tools):
+        missing.append("judged_against")
+    return missing
+
+
 def problems(root: pathlib.Path, today: dt.date) -> list[str]:
     """Every reason the ignore file is not acceptable today: missing fields, an expired or over-long expiry, no
     paths or purls, a duplicate id, or a judged-against pin that no longer names the version. Empty when it is
@@ -81,11 +92,8 @@ def problems(root: pathlib.Path, today: dt.date) -> list[str]:
     seen: set[str] = set()
     for e in load(root):
         name = e.get("id", "?")
-        missing = [k for k in REQUIRED if not isinstance(e.get(k), str) or not e[k].strip()]
+        missing = _missing_fields(e)
         tools = e.get("judged_against")
-        if not isinstance(tools, list) or not tools or not all(
-                isinstance(j, dict) and all(isinstance(j.get(k), str) and j[k] for k in ("tool", "version", "pin")) for j in tools):
-            missing.append("judged_against")
         if missing:
             found.append(f"{name}: missing {', '.join(missing)}")
             continue
@@ -215,43 +223,50 @@ def _selftest() -> None:
         doc = f"# S\n\n{START}\nold\n{END}\n\nafter\n"
         new = rendered(root, doc)
         assert "| CVE-2026-1 | osv-scanner (Go stdlib) |" in new and new.endswith(f"{END}\n\nafter\n") and "old" not in new
-        assert rendered(root, new) == new, "render is idempotent"
-        v = vex(load(root), ["pkg:oci/ratifyr-sandbox@sha256%3Aab"], "urn:x", "2026-11-21T00:00:00Z")
-        st = v["statements"][0]
-        assert v["@context"].endswith("v0.2.0") and st["status"] == "affected" and "2027-02-19" in st["action_statement"]
-        write({**entry, "vex_status": "not_affected", "justification": "vulnerable_code_not_in_execute_path"})
-        st = vex(load(root), ["p"], "urn:x", "t")["statements"][0]
-        assert st["justification"] == "vulnerable_code_not_in_execute_path" and "action_statement" not in st
-        write({**entry, "images": ["sandbox"]})
-        assert len(vex(load(root), ["p"], "urn:x", "t", "sandbox")["statements"]) == 1
-        assert vex(load(root), ["p"], "urn:x", "t", "frontend")["statements"] == [], "only the images that carry it"
-        write({**entry, "images": ["desktop"]})
-        assert any("images must be" in p for p in problems(root, today))
-        (root / "Dockerfile").write_text("ARG OSV_SCANNER_VERSION=2.0.2\n", encoding="utf-8")
-        write({k: v for k, v in entry.items() if k != "paths"})
-        assert any("needs paths or purls" in p for p in problems(root, today))
-        write({**entry, "paths": [""]})
-        assert any("needs paths or purls" in p for p in problems(root, today))
-        write({**{k: v for k, v in entry.items() if k != "paths"}, "purls": ["pkg:deb/ubuntu/linux-libc-dev"]})
-        assert problems(root, today) == [], problems(root, today)
-        # A sandbox-only entry never reaches the agent's or the frontend's ignore file; one for every
-        # image reaches all three; only trivy's own keys are written.
-        write({**entry, "images": ["sandbox"]}, {**entry, "id": "CVE-2026-2"})
-        sandbox, agent = for_image(load(root), "sandbox"), for_image(load(root), "agent")
-        assert [v["id"] for v in sandbox["vulnerabilities"]] == ["CVE-2026-1", "CVE-2026-2"], sandbox
-        assert [v["id"] for v in agent["vulnerabilities"]] == ["CVE-2026-2"], agent
-        assert set(agent["vulnerabilities"][0]) == {"id", "paths", "statement", "expired_at"}, agent
-        # A component copied from an images-repo image is pinned by that image's digest.
-        (root / "base-images.lock").write_text("CODESCAN_IMAGE=ghcr.io/ratifyr/codescan@sha256:" + "0" * 64 + "\n", encoding="utf-8")
-        ref = "ghcr.io/ratifyr/codescan@sha256:" + "0" * 64
-        write({**entry, "judged_against": [{"tool": "osv-scanner", "tool_version": "2.7.1", "version": ref,
-                                            "pin": "base-images.lock:CODESCAN_IMAGE"}]})
-        assert problems(root, today) == [], problems(root, today)
-        assert "osv-scanner 2.7.1" in table(load(root))
-        (root / "base-images.lock").write_text("CODESCAN_IMAGE=ghcr.io/ratifyr/codescan@sha256:" + "1" * 64 + "\n", encoding="utf-8")
-        assert any("drift" in p for p in problems(root, today)), "a new codescan digest needs a re-judge"
-        _selftest_json_pin(root, entry, today)
+        _selftest_vex_images_and_pins(entry, new, root, today, write)
     print("trivyignore self-check: ok")
+
+
+def _selftest_vex_images_and_pins(entry, new, root, today, write) -> None:
+    """Self-check, continued from _selftest: render is idempotent, the VEX statements (affected and
+    not_affected, per image), the images and paths-or-purls rules, the per-image ignore files, and a
+    codescan-pinned judgment drifting when the digest moves."""
+    assert rendered(root, new) == new, "render is idempotent"
+    v = vex(load(root), ["pkg:oci/ratifyr-sandbox@sha256%3Aab"], "urn:x", "2026-11-21T00:00:00Z")
+    st = v["statements"][0]
+    assert v["@context"].endswith("v0.2.0") and st["status"] == "affected" and "2027-02-19" in st["action_statement"]
+    write({**entry, "vex_status": "not_affected", "justification": "vulnerable_code_not_in_execute_path"})
+    st = vex(load(root), ["p"], "urn:x", "t")["statements"][0]
+    assert st["justification"] == "vulnerable_code_not_in_execute_path" and "action_statement" not in st
+    write({**entry, "images": ["sandbox"]})
+    assert len(vex(load(root), ["p"], "urn:x", "t", "sandbox")["statements"]) == 1
+    assert vex(load(root), ["p"], "urn:x", "t", "frontend")["statements"] == [], "only the images that carry it"
+    write({**entry, "images": ["desktop"]})
+    assert any("images must be" in p for p in problems(root, today))
+    (root / "Dockerfile").write_text("ARG OSV_SCANNER_VERSION=2.0.2\n", encoding="utf-8")
+    write({k: v for k, v in entry.items() if k != "paths"})
+    assert any("needs paths or purls" in p for p in problems(root, today))
+    write({**entry, "paths": [""]})
+    assert any("needs paths or purls" in p for p in problems(root, today))
+    write({**{k: v for k, v in entry.items() if k != "paths"}, "purls": ["pkg:deb/ubuntu/linux-libc-dev"]})
+    assert problems(root, today) == [], problems(root, today)
+    # A sandbox-only entry never reaches the agent's or the frontend's ignore file; one for every
+    # image reaches all three; only trivy's own keys are written.
+    write({**entry, "images": ["sandbox"]}, {**entry, "id": "CVE-2026-2"})
+    sandbox, agent = for_image(load(root), "sandbox"), for_image(load(root), "agent")
+    assert [v["id"] for v in sandbox["vulnerabilities"]] == ["CVE-2026-1", "CVE-2026-2"], sandbox
+    assert [v["id"] for v in agent["vulnerabilities"]] == ["CVE-2026-2"], agent
+    assert set(agent["vulnerabilities"][0]) == {"id", "paths", "statement", "expired_at"}, agent
+    # A component copied from an images-repo image is pinned by that image's digest.
+    (root / "base-images.lock").write_text("CODESCAN_IMAGE=ghcr.io/ratifyr/codescan@sha256:" + "0" * 64 + "\n", encoding="utf-8")
+    ref = "ghcr.io/ratifyr/codescan@sha256:" + "0" * 64
+    write({**entry, "judged_against": [{"tool": "osv-scanner", "tool_version": "2.7.1", "version": ref,
+                                        "pin": "base-images.lock:CODESCAN_IMAGE"}]})
+    assert problems(root, today) == [], problems(root, today)
+    assert "osv-scanner 2.7.1" in table(load(root))
+    (root / "base-images.lock").write_text("CODESCAN_IMAGE=ghcr.io/ratifyr/codescan@sha256:" + "1" * 64 + "\n", encoding="utf-8")
+    assert any("drift" in p for p in problems(root, today)), "a new codescan digest needs a re-judge"
+    _selftest_json_pin(root, entry, today)
 
 
 def _selftest_json_pin(root: pathlib.Path, entry: dict, today: dt.date) -> None:
@@ -275,6 +290,37 @@ def _selftest_json_pin(root: pathlib.Path, entry: dict, today: dt.date) -> None:
     assert pinned(root, "tools.lock.json:sdks.python.1.version") is None
 
 
+def _cmd_render(argv: list[str]) -> int:
+    """`render [--check]`: rewrites SECURITY.md's accepted-findings table, or with --check only
+    reports whether it is stale (exit 1) or current (exit 0)."""
+    path = ROOT / "SECURITY.md"
+    doc = path.read_text(encoding="utf-8")
+    new = rendered(ROOT, doc)
+    if "--check" in argv:
+        if new != doc:
+            print("::error file=SECURITY.md::the accepted-findings table is stale: run python3 scripts/trivyignore.py render")
+            return 1
+        print("trivyignore: SECURITY.md table is current")
+        return 0
+    path.write_text(new, encoding="utf-8", newline="")
+    return 0
+
+
+def _cmd_vex(argv: list[str]) -> int:
+    """`vex [--product P]... [--id URL] [--image NAME] [--out FILE]`: writes the OpenVEX document
+    for the accepted findings to FILE, or to stdout without --out."""
+    products = [argv[i + 1] for i, a in enumerate(argv) if a == "--product"]
+    doc_id = argv[argv.index("--id") + 1] if "--id" in argv else "https://github.com/ratifyr/ratifyr/vex"
+    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    image = argv[argv.index("--image") + 1] if "--image" in argv else None
+    out = json.dumps(vex(load(ROOT), products, doc_id, now, image), indent=2) + "\n"
+    if "--out" in argv:
+        pathlib.Path(argv[argv.index("--out") + 1]).write_text(out, encoding="utf-8")
+    else:
+        sys.stdout.write(out)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     """CLI: check (default), render [--check], vex, for-image NAME, or --selftest; returns the exit code."""
     if argv[:1] == ["--selftest"]:
@@ -288,32 +334,13 @@ def main(argv: list[str]) -> int:
         print(f"trivyignore: {len(load(ROOT))} accepted findings, {len(found)} problems")
         return 1 if found else 0
     if cmd == "render":
-        path = ROOT / "SECURITY.md"
-        doc = path.read_text(encoding="utf-8")
-        new = rendered(ROOT, doc)
-        if "--check" in argv:
-            if new != doc:
-                print("::error file=SECURITY.md::the accepted-findings table is stale: run python3 scripts/trivyignore.py render")
-                return 1
-            print("trivyignore: SECURITY.md table is current")
-            return 0
-        path.write_text(new, encoding="utf-8", newline="")
-        return 0
+        return _cmd_render(argv)
     if cmd == "for-image":
         out = json.dumps(for_image(load(ROOT), argv[1]), indent=2) + "\n"
         pathlib.Path(argv[argv.index("--out") + 1]).write_text(out, encoding="utf-8")
         return 0
     if cmd == "vex":
-        products = [argv[i + 1] for i, a in enumerate(argv) if a == "--product"]
-        doc_id = argv[argv.index("--id") + 1] if "--id" in argv else "https://github.com/ratifyr/ratifyr/vex"
-        now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        image = argv[argv.index("--image") + 1] if "--image" in argv else None
-        out = json.dumps(vex(load(ROOT), products, doc_id, now, image), indent=2) + "\n"
-        if "--out" in argv:
-            pathlib.Path(argv[argv.index("--out") + 1]).write_text(out, encoding="utf-8")
-        else:
-            sys.stdout.write(out)
-        return 0
+        return _cmd_vex(argv)
     print(__doc__)
     return 2
 
