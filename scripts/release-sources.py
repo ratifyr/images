@@ -57,6 +57,7 @@ _HTTPS_ONLY = _https_only_opener()
 
 
 def http_get(url: str) -> bytes:
+    """Fetches an https URL through the https-only opener; any other scheme raises ValueError."""
     if urllib.parse.urlsplit(url).scheme != "https":
         raise ValueError(f"refusing a non-https source URL: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -76,14 +77,17 @@ def parse_purl(purl: str) -> dict:
 
 
 def _ids(expr: str) -> list[str]:
+    """The license ids in an SPDX expression, with AND, OR and parentheses removed."""
     return [s.strip() for s in re.split(r"\s+(?:AND|OR)\s+", expr.replace("(", " ").replace(")", " ")) if s.strip()]
 
 
 def _match(pattern: str, value: str) -> bool:
+    """Whether `value` matches `pattern`: an exact match, `*`, or a trailing-`*` prefix."""
     return pattern in ("*", value) or (pattern.endswith("*") and value.startswith(pattern[:-1]))
 
 
 def exception_for(pkg: dict, policy: dict) -> dict | None:
+    """The policy exception that applies to a package (by purl prefix or name, and version range), or None."""
     purl = purl_of(pkg)
     return next((e for e in policy.get("exceptions", [])
                  if (purl.startswith(e["purl_prefix"]) if e.get("purl_prefix") else _match(e["name"], pkg.get("name", "")))
@@ -91,6 +95,8 @@ def exception_for(pkg: dict, policy: dict) -> dict | None:
 
 
 def needs_source(pkg: dict, policy: dict) -> bool:
+    """Whether a package's license makes it a copyleft_process component whose source the release must publish
+    (a permissive OR choice does not)."""
     expr = pkg.get("licenseConcluded") if pkg.get("licenseConcluded") not in (None, "", "NOASSERTION") else pkg.get("licenseDeclared")
     if not expr or expr in ("NOASSERTION", "NONE"):
         return False
@@ -104,10 +110,12 @@ def needs_source(pkg: dict, policy: dict) -> bool:
 
 
 def purl_of(pkg: dict) -> str:
+    """A package's purl from its SPDX external references, or empty."""
     return next((r["referenceLocator"] for r in pkg.get("externalRefs", []) if r.get("referenceType") == "purl"), "")
 
 
 def _go_escape(path: str) -> str:
+    """A Go module path escaped for the module proxy (each capital letter becomes `!` plus its lower case)."""
     return re.sub(r"[A-Z]", lambda m: "!" + m.group(0).lower(), path)
 
 
@@ -151,6 +159,8 @@ def plan(p: dict, get_json, source_urls: list[str] | None = None) -> list[tuple[
 
 
 def _verify(data: bytes, expected: str | None) -> None:
+    """Raises when downloaded bytes do not match the expected `algo:digest` (sha512b64 or any hashlib name);
+    no expectation passes."""
     if not expected:
         return
     algo, _, want = expected.partition(":")
@@ -162,6 +172,9 @@ def _verify(data: bytes, expected: str | None) -> None:
 
 def collect(sboms: list[dict], policy: dict, out: pathlib.Path, cache: pathlib.Path | None,
             fetch=http_get, get_json=None, artifact: str = "ratifyr-sources") -> tuple[list[tuple], list[str]]:
+    """Selects every package across the SBOMs that needs its source published, fetches each archive once into
+    `out` (through `cache`), and returns the SOURCES.md rows and the components whose source could not be
+    fetched."""
     get_json = get_json or (lambda url: json.loads(fetch(url)))
     selected: dict[tuple, tuple[dict, str]] = {}
     for sbom in sboms:
@@ -209,6 +222,9 @@ def collect(sboms: list[dict], policy: dict, out: pathlib.Path, cache: pathlib.P
 
 
 def _selftest() -> None:
+    """Self-check against a fixture SBOM and policy with faked fetches: selection, deb, PyPI, npm, Go and
+    Temurin sources, one fetch for a shared URL, checksum mismatches, unavailable sources and https-only
+    fetching."""
     TEMURIN = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13%2B9/OpenJDK21U-jdk-sources_21.0.13_9.tar.gz"
     policy = {"permissive": ["MIT", "Apache-2.0"], "copyleft_process": ["GPL-2.0-only", "LGPL-2.1-only", "LGPL-3.0-or-later"],
               "self": ["ratifyr"], "exceptions": [
@@ -225,6 +241,7 @@ def _selftest() -> None:
                   {"name": "jrt-fs", "purl_prefix": "pkg:maven/jrt-fs/", "version_range": "21.0.13", "class": "copyleft_process",
                    "source_urls": [TEMURIN]}]}
     def pkg(name, purl, lic):
+        """A minimal SPDX package entry with the given name, purl and declared license."""
         return {"name": name, "versionInfo": urllib.parse.unquote(purl.split("@")[1].split("?")[0]), "licenseDeclared": lic,
                                        "externalRefs": [{"referenceType": "purl", "referenceLocator": purl}]}
     sbom = {"packages": [
@@ -254,12 +271,14 @@ def _selftest() -> None:
     calls: list[str] = []
 
     def fetch(url: str) -> bytes:
+        """Stub fetch: records the URL and serves the fixture bytes, or fails as a 404."""
         calls.append(url)
         if url not in blobs:
             raise OSError("404")
         return blobs[url]
 
     def get_json(url: str):
+        """Stub for the Launchpad API: answers the archive and source-file lookups the fixture needs."""
         if "source_name=bash" in url:
             return {"entries": [{"self_link": "https://lp/api/bash"}]}
         if "source_name=glibc" in url and "version=2.39-0ubuntu8" in url:
@@ -322,10 +341,13 @@ def _selftest() -> None:
 
 
 def main(argv: list[str]) -> int:
+    """Command line: --selftest, or --policy/--sbom/--out (and optional --cache, --artifact) to fetch and
+    record every source; exits 1 when any is unavailable."""
     if argv[:1] == ["--selftest"]:
         _selftest()
         return 0
     def opt(name):
+        """Every value given for one option."""
         return [argv[i + 1] for i, a in enumerate(argv) if a == name]
     if not (opt("--policy") and opt("--sbom") and opt("--out")):
         print(__doc__)

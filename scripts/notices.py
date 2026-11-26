@@ -28,6 +28,7 @@ def sbom_root(sbom: dict) -> str | None:
 
 
 def load_components(sbom: dict, self_names: frozenset[str] = frozenset()) -> list[dict]:
+    """The SBOM's packages as {name, version, license}, skipping the document root and the product's own packages."""
     root = sbom_root(sbom)
     out = []
     for p in sbom.get("packages", []):
@@ -58,6 +59,8 @@ def tool_texts(licenses_dir: pathlib.Path) -> dict[str, dict]:
 
 
 def render(components: list[dict], texts: dict[str, dict], preamble: str) -> str:
+    """The notices Markdown: header, preamble, the component table and an appendix holding each distinct
+    license or notice text once."""
     lines = [
         "# Third-party notices",
         "",
@@ -92,6 +95,7 @@ def render(components: list[dict], texts: dict[str, dict], preamble: str) -> str
 
 
 def selfcheck() -> None:
+    """Self-check on a scratch SBOM and license tree: identical texts are printed once and notices are kept."""
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
         (root / "a").mkdir()
@@ -123,6 +127,7 @@ def selfcheck() -> None:
 
 
 def main() -> int:
+    """CLI: renders the notices from --sbom, --licenses and --preamble into --out, or runs --selfcheck."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--sbom")
     ap.add_argument("--licenses")

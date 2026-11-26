@@ -65,7 +65,8 @@ for (const p of packages) {
     return Boolean(exc && exc.class === "proprietary-granted"); // forbidden or unknown needs an explicit grant
   });
   const ok = isOr ? verdicts.some(Boolean) : verdicts.every(Boolean);
-  if (!ok) failures.push(`${name}@${version}: ${expr} (${list.map((id) => `${id}=${classify(id)}`).join(", ")})${exc ? " [exception class mismatch]" : ""}`);
+  const classes = list.map((id) => id + "=" + classify(id)).join(", ");
+  if (!ok) failures.push(`${name}@${version}: ${expr} (${classes})${exc ? " [exception class mismatch]" : ""}`);
 }
 console.log(`${packages.length} packages checked, ${failures.length} failing`);
 for (const f of failures) console.log("FAIL " + f);

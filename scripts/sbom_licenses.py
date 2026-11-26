@@ -50,6 +50,8 @@ SPDX_LIKE = re.compile(r"^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$")
 
 
 def _key(text: str) -> str:
+    """The text lowercased with every run of other characters turned into one hyphen, trimmed: the lookup key
+    for NORMALIZE and package names."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
@@ -60,6 +62,7 @@ def normalize(expr: str) -> str:
 
 
 def _bsd_variant(dist: pathlib.Path) -> str:
+    """BSD-3-Clause when the package's license files carry the no-endorsement clause, else BSD-2-Clause."""
     texts = " ".join(p.read_text(encoding="utf-8", errors="replace") for p in dist.rglob("*")
                      if p.is_file() and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING")))
     # The third clause is the no-endorsement one, worded "Neither the name of ..." or "The names of
@@ -68,6 +71,8 @@ def _bsd_variant(dist: pathlib.Path) -> str:
 
 
 def from_metadata(dist: pathlib.Path) -> str | None:
+    """The SPDX license a dist-info's METADATA declares: License-Expression, else a short recognisable License
+    field, else the license trove classifiers joined with OR; None when none of them says."""
     meta = (dist / "METADATA").read_text(encoding="utf-8", errors="replace") if (dist / "METADATA").exists() else ""
     head = meta.split("\n\n", 1)[0]
     fields = [(k.strip(), v.strip()) for k, _, v in (line.partition(":") for line in head.splitlines()) if v]
@@ -88,6 +93,7 @@ def from_metadata(dist: pathlib.Path) -> str | None:
 
 
 def dist_infos(tree: pathlib.Path) -> dict[tuple[str, str], pathlib.Path]:
+    """Every *.dist-info directory under the tree with a name and version, keyed by (normalised name, version)."""
     out = {}
     # Anywhere in the tree: the repository's agent/.venv, or an image filesystem's venvs and
     # dist-packages (scripts/image-license-gate.sh extracts only the *.dist-info directories).
@@ -101,6 +107,7 @@ def dist_infos(tree: pathlib.Path) -> dict[tuple[str, str], pathlib.Path]:
 
 
 def _purl(p: dict) -> str:
+    """The package's purl from its external references, or an empty string."""
     return next((r.get("referenceLocator", "") for r in p.get("externalRefs", []) if r.get("referenceType") == "purl"), "")
 
 
@@ -123,12 +130,17 @@ def drop_nested_manifests(sbom: dict) -> list[str]:
 
 
 def _override_matches(o: dict, p: dict, purl: str) -> bool:
+    """Whether a license override applies to this package: same name, the purl prefix it pins, and its version
+    range (exact, a trailing-star prefix, or any)."""
     version, rng = p.get("versionInfo", ""), o.get("version_range", "*")
     return (o["name"] == p.get("name") and purl.startswith(o.get("purl_prefix", ""))
             and (rng in ("*", version) or (rng.endswith("*") and version.startswith(rng[:-1]))))
 
 
 def fill(sbom: dict, tree: pathlib.Path, overrides: list[dict]) -> list[str]:
+    """Rewrites each package's license to SPDX: known spellings normalised, a Python package's free text
+    replaced from its own metadata, then a matching override where nothing usable is left or the override says
+    replace. Returns one line per change."""
     dists = dist_infos(tree)
     changed = []
     for p in sbom.get("packages", []):
@@ -159,6 +171,8 @@ def fill(sbom: dict, tree: pathlib.Path, overrides: list[dict]) -> list[str]:
 
 
 def selfcheck() -> None:
+    """Self-check: normalisation, metadata and classifier reading with the BSD variant, pinned and replacing
+    overrides, and dropping nested npm manifests with their relationships."""
     assert normalize("LicenseRef-MIT-License") == "MIT" and normalize("LicenseRef-Apache-2") == "Apache-2.0"
     assert normalize("LicenseRef-MIT-License--Apache-License--Version-2.0") == "MIT OR Apache-2.0"
     assert normalize("LicenseRef-Something-Odd") == "LicenseRef-Something-Odd", "unknown text stays, so the gate fails it"
@@ -217,6 +231,9 @@ def selfcheck() -> None:
 
 
 def main() -> int:
+    """--selfcheck runs the self-check; otherwise rewrites the SBOM given in place (nested npm manifests
+    dropped, licenses filled from the tree's dist-info and the policy's overrides), printing each change.
+    Returns 2 on wrong arguments."""
     if sys.argv[1:] == ["--selfcheck"]:
         selfcheck()
         return 0

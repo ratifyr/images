@@ -44,10 +44,12 @@ JUSTIFICATIONS = {"component_not_present", "vulnerable_code_not_present", "vulne
 
 
 def load(root: pathlib.Path) -> list[dict]:
+    """The accepted-findings list from the root's .trivyignore.yaml (JSON, which YAML parsers read too)."""
     return json.loads((root / ".trivyignore.yaml").read_text(encoding="utf-8"))["vulnerabilities"]
 
 
 def _expiry(entry: dict) -> dt.date:
+    """An entry's expiry as a UTC date."""
     return dt.datetime.fromisoformat(entry["expired_at"].replace("Z", "+00:00")).date()
 
 
@@ -72,6 +74,9 @@ def pinned(root: pathlib.Path, pin: str) -> str | None:
 
 
 def problems(root: pathlib.Path, today: dt.date) -> list[str]:
+    """Every reason the ignore file is not acceptable today: missing fields, an expired or over-long expiry, no
+    paths or purls, a duplicate id, or a judged-against pin that no longer names the version. Empty when it is
+    fine."""
     found: list[str] = []
     seen: set[str] = set()
     for e in load(root):
@@ -130,6 +135,7 @@ def _pin_problems(root: pathlib.Path, tools: list[dict]) -> list[str]:
 
 
 def table(entries: list[dict]) -> str:
+    """The SECURITY.md Markdown table of accepted findings, sorted by component then id."""
     rows = ["| Finding | Component | Reason | Judged against | Expires |", "|---|---|---|---|---|"]
     for e in sorted(entries, key=lambda e: (e["package"], e["id"])):
         reason = e["statement"].replace("|", "\\|").replace("\n", " ")
@@ -139,6 +145,8 @@ def table(entries: list[dict]) -> str:
 
 
 def rendered(root: pathlib.Path, doc: str) -> str:
+    """SECURITY.md text with the block between the START and END markers replaced by the current table; exits
+    when the markers are missing."""
     head, sep, rest = doc.partition(START)
     _, sep2, tail = rest.partition(END)
     if not (sep and sep2):
@@ -154,6 +162,8 @@ def for_image(entries: list[dict], image: str) -> dict:
 
 
 def vex(entries: list[dict], products: list[str], doc_id: str, now: str, image: str | None = None) -> dict:
+    """An OpenVEX document with one statement per accepted finding (only those for `image` when given), status
+    affected or not_affected with its justification."""
     statements = []
     for e in entries:
         if image and image not in e.get("images", IMAGES):
@@ -170,6 +180,8 @@ def vex(entries: list[dict], products: list[str], doc_id: str, now: str, image: 
 
 
 def _selftest() -> None:
+    """Self-check: check, render, vex and for-image on a temporary root, including an expired entry, a missing
+    pin, a sandbox-only entry and a JSON dotted-path pin."""
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         (root / "Dockerfile").write_text("ARG OSV_SCANNER_VERSION=2.0.2\n", encoding="utf-8")
@@ -178,6 +190,7 @@ def _selftest() -> None:
                  "judged_against": [{"tool": "osv-scanner", "version": "2.0.2", "pin": "Dockerfile:OSV_SCANNER_VERSION"}],
                  "judged_on": "2026-11-21", "expired_at": "2027-02-19T00:00:00Z"}
         def write(*es: dict) -> None:
+            """Writes the given entries as the temporary root's ignore file."""
             (root / ".trivyignore.yaml").write_text(json.dumps({"vulnerabilities": list(es)}), encoding="utf-8")
         today = dt.date(2026, 11, 21)
         write(entry)
@@ -244,6 +257,7 @@ def _selftest() -> None:
 def _selftest_json_pin(root: pathlib.Path, entry: dict, today: dt.date) -> None:
     """ratifyr/images pins a tool by a dotted key path in tools.lock.json; entries are per image there too."""
     def write(e: dict) -> None:
+        """Writes one entry as the temporary root's ignore file."""
         (root / ".trivyignore.yaml").write_text(json.dumps({"vulnerabilities": [e]}), encoding="utf-8")
 
     (root / "tools.lock.json").write_text(json.dumps({"tools": {"gitleaks": {"version": "8.30.1"}}}), encoding="utf-8")
@@ -262,6 +276,7 @@ def _selftest_json_pin(root: pathlib.Path, entry: dict, today: dt.date) -> None:
 
 
 def main(argv: list[str]) -> int:
+    """CLI: check (default), render [--check], vex, for-image NAME, or --selftest; returns the exit code."""
     if argv[:1] == ["--selftest"]:
         _selftest()
         return 0
