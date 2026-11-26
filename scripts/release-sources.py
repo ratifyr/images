@@ -119,6 +119,36 @@ def _go_escape(path: str) -> str:
     return re.sub(r"[A-Z]", lambda m: "!" + m.group(0).lower(), path)
 
 
+def _deb_sources(p: dict, name: str, version: str, get_json) -> list[tuple[str, str, str | None]]:
+    """A Debian/Ubuntu package's source files (the upstream source package's, by Launchpad), no digest."""
+    src, _, srcver = p["qualifiers"].get("upstream", name).partition("@")
+    api = ("https://api.launchpad.net/1.0/ubuntu/+archive/primary?ws.op=getPublishedSources&exact_match=true"
+           f"&source_name={urllib.parse.quote(src)}&version={urllib.parse.quote(srcver or version)}")
+    entries = get_json(api).get("entries", [])
+    if not entries:
+        raise LookupError(f"Launchpad has no source {src} {srcver or version}")
+    urls = get_json(entries[0]["self_link"] + "?ws.op=sourceFileUrls")
+    return [(u, urllib.parse.unquote(u.rsplit("/", 1)[-1]), None) for u in urls]
+
+
+def _pypi_sources(name: str, version: str, get_json) -> list[tuple[str, str, str | None]]:
+    """A PyPI release's sdist with its sha256; LookupError when the release has none."""
+    meta = get_json(f"https://pypi.org/pypi/{urllib.parse.quote(name)}/{urllib.parse.quote(version)}/json")
+    sdist = next((u for u in meta.get("urls", []) if u.get("packagetype") == "sdist"), None)
+    if not sdist:
+        raise LookupError(f"PyPI has no sdist for {name} {version}")
+    return [(sdist["url"], sdist["filename"], "sha256:" + sdist["digests"]["sha256"])]
+
+
+def _npm_sources(p: dict, name: str, version: str, get_json) -> list[tuple[str, str, str | None]]:
+    """An npm version's registry tarball, with its sha512 integrity when the registry gives one."""
+    full = f"{p['namespace']}/{name}" if p["namespace"] else name
+    dist = get_json(f"https://registry.npmjs.org/{full.replace('/', '%2F')}/{urllib.parse.quote(version)}")["dist"]
+    integrity = dist.get("integrity", "")
+    return [(dist["tarball"], dist["tarball"].rsplit("/", 1)[-1],
+             "sha512b64:" + integrity.split("-", 1)[1] if integrity.startswith("sha512-") else None)]
+
+
 def plan(p: dict, get_json, source_urls: list[str] | None = None) -> list[tuple[str, str, str | None]]:
     """(url, file name, expected digest "algo:hex-or-b64" or None) for one component's source."""
     name, version = p["name"], p["version"]
@@ -126,26 +156,11 @@ def plan(p: dict, get_json, source_urls: list[str] | None = None) -> list[tuple[
         urls = [u.format(name=name, version=version) for u in source_urls]
         return [(u, f"{name}-{version}-{u.rsplit('/', 1)[-1]}", None) for u in urls]
     if p["type"] == "deb":
-        src, _, srcver = p["qualifiers"].get("upstream", name).partition("@")
-        api = ("https://api.launchpad.net/1.0/ubuntu/+archive/primary?ws.op=getPublishedSources&exact_match=true"
-               f"&source_name={urllib.parse.quote(src)}&version={urllib.parse.quote(srcver or version)}")
-        entries = get_json(api).get("entries", [])
-        if not entries:
-            raise LookupError(f"Launchpad has no source {src} {srcver or version}")
-        urls = get_json(entries[0]["self_link"] + "?ws.op=sourceFileUrls")
-        return [(u, urllib.parse.unquote(u.rsplit("/", 1)[-1]), None) for u in urls]
+        return _deb_sources(p, name, version, get_json)
     if p["type"] == "pypi":
-        meta = get_json(f"https://pypi.org/pypi/{urllib.parse.quote(name)}/{urllib.parse.quote(version)}/json")
-        sdist = next((u for u in meta.get("urls", []) if u.get("packagetype") == "sdist"), None)
-        if not sdist:
-            raise LookupError(f"PyPI has no sdist for {name} {version}")
-        return [(sdist["url"], sdist["filename"], "sha256:" + sdist["digests"]["sha256"])]
+        return _pypi_sources(name, version, get_json)
     if p["type"] == "npm":
-        full = f"{p['namespace']}/{name}" if p["namespace"] else name
-        dist = get_json(f"https://registry.npmjs.org/{full.replace('/', '%2F')}/{urllib.parse.quote(version)}")["dist"]
-        integrity = dist.get("integrity", "")
-        return [(dist["tarball"], dist["tarball"].rsplit("/", 1)[-1],
-                 "sha512b64:" + integrity.split("-", 1)[1] if integrity.startswith("sha512-") else None)]
+        return _npm_sources(p, name, version, get_json)
     if p["type"] == "golang":
         module = f"{p['namespace']}/{name}" if p["namespace"] else name
         return [(f"https://proxy.golang.org/{_go_escape(module)}/@v/{_go_escape(version)}.zip",
@@ -170,12 +185,10 @@ def _verify(data: bytes, expected: str | None) -> None:
         raise ValueError(f"checksum mismatch ({algo})")
 
 
-def collect(sboms: list[dict], policy: dict, out: pathlib.Path, cache: pathlib.Path | None,
-            fetch=http_get, get_json=None, artifact: str = "ratifyr-sources") -> tuple[list[tuple], list[str]]:
-    """Selects every package across the SBOMs that needs its source published, fetches each archive once into
-    `out` (through `cache`), and returns the SOURCES.md rows and the components whose source could not be
-    fetched."""
-    get_json = get_json or (lambda url: json.loads(fetch(url)))
+def _select(sboms: list[dict], policy: dict) -> dict[tuple, tuple[dict, str]]:
+    """Every package across the SBOMs that needs its source published (not the product itself), once per
+    (purl type, upstream source or name, version): its parsed purl, license expression and any source URLs
+    its policy exception names."""
     selected: dict[tuple, tuple[dict, str]] = {}
     for sbom in sboms:
         for pkg in sbom.get("packages", []):
@@ -186,6 +199,33 @@ def collect(sboms: list[dict], policy: dict, out: pathlib.Path, cache: pathlib.P
             key = (p["type"], p["qualifiers"].get("upstream", p["name"]) if p["type"] == "deb" else p["namespace"] + "/" + p["name"], p["version"])
             expr = pkg.get("licenseConcluded") if pkg.get("licenseConcluded") not in (None, "", "NOASSERTION") else pkg.get("licenseDeclared")
             selected.setdefault(key, (p, expr, (exception_for(pkg, policy) or {}).get("source_urls")))
+    return selected
+
+
+def _store_archive(url: str, fname: str, expected: str | None, out: pathlib.Path, cache: pathlib.Path | None, fetch) -> bytes:
+    """Fetches one archive (from `cache` when it holds it), checks its digest, writes it into `out` as `fname`,
+    keeps a cached copy, and returns its bytes."""
+    cached = cache / fname if cache else None
+    if cached and cached.exists():
+        data = cached.read_bytes()
+    else:
+        data = fetch(url)
+    _verify(data, expected)
+    (out / fname).write_bytes(data)
+    if cache:
+        cache.mkdir(parents=True, exist_ok=True)
+        if not cached.exists():
+            cached.write_bytes(data)
+    return data
+
+
+def collect(sboms: list[dict], policy: dict, out: pathlib.Path, cache: pathlib.Path | None,
+            fetch=http_get, get_json=None, artifact: str = "ratifyr-sources") -> tuple[list[tuple], list[str]]:
+    """Selects every package across the SBOMs that needs its source published, fetches each archive once into
+    `out` (through `cache`), and returns the SOURCES.md rows and the components whose source could not be
+    fetched."""
+    get_json = get_json or (lambda url: json.loads(fetch(url)))
+    selected = _select(sboms, policy)
     out.mkdir(parents=True, exist_ok=True)
     rows, failures = [], []
     stored: dict[str, tuple[str, str]] = {}  # url -> (file, sha256): one archive several components share
@@ -196,17 +236,7 @@ def collect(sboms: list[dict], policy: dict, out: pathlib.Path, cache: pathlib.P
                     rows.append((f"{kind}:{ident.strip('/')}", version, expr) + stored[url])
                     continue
                 fname = f"{kind}-{fname}"
-                cached = cache / fname if cache else None
-                if cached and cached.exists():
-                    data = cached.read_bytes()
-                else:
-                    data = fetch(url)
-                _verify(data, expected)
-                (out / fname).write_bytes(data)
-                if cache:
-                    cache.mkdir(parents=True, exist_ok=True)
-                    if not cached.exists():
-                        cached.write_bytes(data)
+                data = _store_archive(url, fname, expected, out, cache, fetch)
                 stored[url] = (fname, hashlib.sha256(data).hexdigest())
                 rows.append((f"{kind}:{ident.strip('/')}", version, expr) + stored[url])
         except Exception as exc:  # noqa: BLE001 -- every failure is listed, then the run fails
@@ -297,19 +327,7 @@ def _selftest() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         out, cache = pathlib.Path(tmp, "out"), pathlib.Path(tmp, "cache")
         rows, failures = collect([sbom], policy, out, cache, fetch, get_json)
-        files = {r[3] for r in rows}
-        assert files == {"deb-bash.dsc", "deb-bash.orig.tar.gz", "deb-glibc.dsc", "pypi-chardet-5.2.0.tar.gz",
-                         "npm-sharp-libvips-linux-x64-1.3.4-v1.3.4.tar.gz",  # the upstream tag, not the binary package
-                         "maven-javahelp-2.0.05-javahelp-2.0.05-sources.jar",  # Central's sources jar, real groupId
-                         "generic-openjdk-21.0.13+9-LTS-OpenJDK21U-jdk-sources_21.0.13_9.tar.gz"}, files
-        assert sum(1 for r in rows if r[0] == "deb:glibc") == 1, "one source package for libc6 and libc-bin"
-        # The JRE and the jar inside it: two rows, one stored archive, fetched once.
-        temurin_rows = [r for r in rows if r[0] in ("generic:oracle/openjdk", "maven:jrt-fs/jrt-fs")]
-        assert len(temurin_rows) == 2 and len({r[3] for r in temurin_rows}) == 1, temurin_rows
-        assert calls.count(TEMURIN) == 1 and len(list(out.glob("*OpenJDK21U*"))) == 1, calls
-        assert failures == ["pypi:missing 1.0: PyPI has no sdist for missing 1.0"], failures
-        md = (out / "SOURCES.md").read_text(encoding="utf-8")
-        assert f"| pypi:chardet | 5.2.0 | LGPL-2.1-only | pypi-chardet-5.2.0.tar.gz | {hashlib.sha256(b'sdist').hexdigest()} |" in md
+        md = _selftest_first_run(rows, failures, calls, out, TEMURIN)
         # The cache answers the second run: no archive is fetched again.
         calls.clear()
         shutil.rmtree(out)
@@ -323,6 +341,33 @@ def _selftest() -> None:
         shutil.rmtree(cache)
         _, failures = collect([sbom], policy, pathlib.Path(tmp, "out2"), None, fetch, get_json)
         assert any("chardet" in f and "checksum mismatch" in f for f in failures), failures
+    _selftest_https_only()
+    print("release-sources self-check: ok")
+
+
+def _selftest_first_run(rows: list[tuple], failures: list[str], calls: list[str], out: pathlib.Path, temurin: str) -> str:
+    """Self-check of the first collect run: the archives stored, one source package for libc6 and libc-bin, the
+    JRE and its jar sharing one archive fetched once, the missing sdist listed, and the SOURCES.md row; returns
+    SOURCES.md's text."""
+    files = {r[3] for r in rows}
+    assert files == {"deb-bash.dsc", "deb-bash.orig.tar.gz", "deb-glibc.dsc", "pypi-chardet-5.2.0.tar.gz",
+                     "npm-sharp-libvips-linux-x64-1.3.4-v1.3.4.tar.gz",  # the upstream tag, not the binary package
+                     "maven-javahelp-2.0.05-javahelp-2.0.05-sources.jar",  # Central's sources jar, real groupId
+                     "generic-openjdk-21.0.13+9-LTS-OpenJDK21U-jdk-sources_21.0.13_9.tar.gz"}, files
+    assert sum(1 for r in rows if r[0] == "deb:glibc") == 1, "one source package for libc6 and libc-bin"
+    # The JRE and the jar inside it: two rows, one stored archive, fetched once.
+    temurin_rows = [r for r in rows if r[0] in ("generic:oracle/openjdk", "maven:jrt-fs/jrt-fs")]
+    assert len(temurin_rows) == 2 and len({r[3] for r in temurin_rows}) == 1, temurin_rows
+    assert calls.count(temurin) == 1 and len(list(out.glob("*OpenJDK21U*"))) == 1, calls
+    assert failures == ["pypi:missing 1.0: PyPI has no sdist for missing 1.0"], failures
+    md = (out / "SOURCES.md").read_text(encoding="utf-8")
+    assert f"| pypi:chardet | 5.2.0 | LGPL-2.1-only | pypi-chardet-5.2.0.tar.gz | {hashlib.sha256(b'sdist').hexdigest()} |" in md
+    return md
+
+
+def _selftest_https_only() -> None:
+    """Self-check that fetching is https only, redirects included, and of purl namespace decoding and Go
+    module-path escaping."""
     # https only, redirects included: the opener has no handler for any other scheme.
     for url in ("http://example.invalid/a.tar.gz", "file:///etc/passwd", "ftp://example.invalid/a"):
         try:
@@ -337,7 +382,6 @@ def _selftest() -> None:
         assert "unknown url type" in str(exc.reason), exc
     assert parse_purl("pkg:npm/%40scope/pkg@1.0.0")["namespace"] == "@scope"
     assert _go_escape("github.com/BurntSushi/toml") == "github.com/!burnt!sushi/toml"
-    print("release-sources self-check: ok")
 
 
 def main(argv: list[str]) -> int:

@@ -79,6 +79,15 @@ def from_metadata(dist: pathlib.Path) -> str | None:
     for k, v in fields:
         if k == "License-Expression":
             return v
+    licensed = _license_field(fields, dist)
+    if licensed is not None:
+        return licensed
+    return _classifier_licenses(fields, dist)
+
+
+def _license_field(fields: list[tuple[str, str]], dist: pathlib.Path) -> str | None:
+    """The first short License field that is recognisable (a BSD variant, a known spelling, or SPDX-like and
+    not UNKNOWN) as SPDX; None when no License field is."""
     for k, v in fields:
         if k == "License" and len(v) < 60:
             if _key(v) in ("bsd", "bsd-license"):
@@ -86,6 +95,11 @@ def from_metadata(dist: pathlib.Path) -> str | None:
             n = normalize(v)
             if n != v or (SPDX_LIKE.match(v) and v.upper() != "UNKNOWN"):
                 return n
+    return None
+
+
+def _classifier_licenses(fields: list[tuple[str, str]], dist: pathlib.Path) -> str | None:
+    """The license trove classifiers' SPDX ids, deduplicated and joined with OR; None when there are none."""
     found = [CLASSIFIERS[c.split("::")[-1].strip()] for k, c in fields
              if k == "Classifier" and c.startswith("License ::") and c.split("::")[-1].strip() in CLASSIFIERS]
     found = [_bsd_variant(dist) if f == "BSD" else f for f in found]
@@ -137,6 +151,25 @@ def _override_matches(o: dict, p: dict, purl: str) -> bool:
             and (rng in ("*", version) or (rng.endswith("*") and version.startswith(rng[:-1]))))
 
 
+def _normalized_expression(current: str) -> str:
+    """`current` with each license id in it normalised to SPDX, operators and parentheses kept; NOASSERTION and
+    NONE unchanged."""
+    new = current
+    if current not in ("NOASSERTION", "NONE"):
+        new = " ".join(normalize(t) if t not in ("AND", "OR", "WITH", "(", ")") else t for t in current.replace("(", " ( ").replace(")", " ) ").split())
+        new = new.replace("( ", "(").replace(" )", ")")
+    return new
+
+
+def _with_override(new: str, p: dict, purl: str, overrides: list[dict]) -> str:
+    """The first matching override's license where `new` is no license, unmapped free text (a LicenseRef) or
+    the override says replace; else `new`."""
+    o = next((o for o in overrides if _override_matches(o, p, purl)), None)
+    if o and (new in ("NOASSERTION", "NONE") or "LicenseRef-" in new or o.get("replace")):
+        new = o["license"]
+    return new
+
+
 def fill(sbom: dict, tree: pathlib.Path, overrides: list[dict]) -> list[str]:
     """Rewrites each package's license to SPDX: known spellings normalised, a Python package's free text
     replaced from its own metadata, then a matching override where nothing usable is left or the override says
@@ -148,10 +181,7 @@ def fill(sbom: dict, tree: pathlib.Path, overrides: list[dict]) -> list[str]:
         concluded = p.get("licenseConcluded") or "NOASSERTION"
         current = concluded if concluded not in ("NOASSERTION", "NONE") else declared
         purl = _purl(p)
-        new = current
-        if current not in ("NOASSERTION", "NONE"):
-            new = " ".join(normalize(t) if t not in ("AND", "OR", "WITH", "(", ")") else t for t in current.replace("(", " ( ").replace(")", " ) ").split())
-            new = new.replace("( ", "(").replace(" )", ")")
+        new = _normalized_expression(current)
         # A Python package whose expression is still free text (LicenseRef-BSD, a hash of the license
         # text, LicenseRef-UNKNOWN) reads its own metadata as if syft had found nothing.
         if purl.startswith("pkg:pypi/") and (new in ("NOASSERTION", "NONE") or "LicenseRef-" in new):
@@ -161,9 +191,7 @@ def fill(sbom: dict, tree: pathlib.Path, overrides: list[dict]) -> list[str]:
         # it could not map is left (a LicenseRef), or where the entry says syft's reading is wrong
         # ("replace": true -- e.g. an archive whose expression unions the texts of components listed
         # separately). "purl_prefix" and "version_range" pin it to one ecosystem and version.
-        o = next((o for o in overrides if _override_matches(o, p, purl)), None)
-        if o and (new in ("NOASSERTION", "NONE") or "LicenseRef-" in new or o.get("replace")):
-            new = o["license"]
+        new = _with_override(new, p, purl, overrides)
         if new != current:
             p["licenseDeclared"], p["licenseConcluded"] = new, "NOASSERTION"
             changed.append(f"{p.get('name')}@{p.get('versionInfo')}: {current} -> {new}")
