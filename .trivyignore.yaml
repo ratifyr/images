@@ -1142,6 +1142,28 @@
       ],
       "judged_on": "2026-11-23",
       "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2024-23342",
+      "package": "ecdsa in checkov",
+      "images": [
+        "codescan"
+      ],
+      "purls": [
+        "pkg:pypi/ecdsa@0.19.2"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "statement": "Minerva timing side channel in python-ecdsa's ECDSA signing; no fixed release (upstream treats side channels as out of scope). checkov pulls ecdsa in; codescan runs checkov offline over repository files and never signs with ECDSA, so no observer can time repeated signatures of a long-lived key.",
+      "judged_against": [
+        {
+          "tool": "checkov",
+          "version": "3.3.16",
+          "pin": "tools.lock.json:tools.checkov.version"
+        }
+      ],
+      "judged_on": "2026-11-28",
+      "expired_at": "2027-02-26T00:00:00Z"
     }
   ]
 }
