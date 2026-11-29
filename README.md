@@ -5,6 +5,12 @@
 [![CodeQL](https://github.com/ratifyr/images/actions/workflows/codeql.yml/badge.svg)](https://github.com/ratifyr/images/security/code-scanning)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ratifyr/images/badge)](https://scorecard.dev/viewer/?uri=github.com/ratifyr/images)
 [![drift](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fdrift.json)](https://github.com/ratifyr/images/actions/workflows/drift.yml)
+[![Code Health](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fhealth.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
+[![security](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fsecurity.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
+[![maintainability](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fmaintainability.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
+[![complexity](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fcomplexity.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
+[![duplication](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fduplication.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fcoverage.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
 [![License: MIT](https://img.shields.io/github/license/ratifyr/images)](LICENSE)
 
 Container images for scanning and building code, published by Bancroftway Systems under the MIT
