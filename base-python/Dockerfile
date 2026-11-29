@@ -4,8 +4,9 @@
 # cannot compile the agent ("too many statically nested blocks") and python:3.12-slim's interpreter
 # brings its own OpenSSL 3.3 (Phase 1 spike). No pip installed (`python -m venv` still bootstraps one
 # from the bundled ensurepip wheel); no tkinter, idlelib, turtle or the stdlib test suite.
-# Build context = the repository root; BASE = the base image (CI passes the digest it just published).
-ARG BASE=ghcr.io/ratifyr/base:latest
+# Build context = the repository root; BASE (required) = the base image (CI passes the digest it just
+# published; locally `--build-arg BASE=ratifyr-base:dev`).
+ARG BASE
 
 FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -59,4 +60,5 @@ LABEL org.opencontainers.image.title="base-python" \
       org.opencontainers.image.vendor="Bancroftway Systems" \
       org.opencontainers.image.licenses="MIT"
 ENV LANG=C.UTF-8
+USER 10001
 CMD ["python3"]

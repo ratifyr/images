@@ -4,8 +4,9 @@
 # sum), trivy (vuln/secret/misconfig with the caller's per-image ignore file), dockle, hadolint (given a
 # Dockerfile) and an SBOM with the release syft settings. Docker Scout is not bundled.
 # CLI: `imagescan scan|notices|version|tools|selftest|selfcheck|smoke`. Build context = the repository root.
-# BASE: the published scanbase; locally `--build-arg BASE=ratifyr-scanbase:dev`.
-ARG BASE=ghcr.io/ratifyr/scanbase:latest
+# BASE (required): the scanbase digest CI just published (daily-rebuild.yml passes it); locally
+# `--build-arg BASE=ratifyr-scanbase:dev`.
+ARG BASE
 
 FROM ${BASE} AS scanbase
 

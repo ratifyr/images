@@ -27,7 +27,7 @@ done < /opt/ratifyr/tools.txt
 
 for k in TRIVY_SKIP_VERSION_CHECK=true GRYPE_CHECK_FOR_APP_UPDATE=false SYFT_CHECK_FOR_APP_UPDATE=false DO_NOT_TRACK=1 TRIVY_SKIP_DB_UPDATE=true GRYPE_DB_AUTO_UPDATE=false; do
   n="${k%%=*}"; v="${k#*=}"
-  eval "cur=\${$n:-}"
+  cur="$(printenv "$n" || true)"  # ENV values are exported, so no eval is needed
   [ "$cur" = "$v" ] && ok "env $k" || bad "env $n=$cur (want $v)"
 done
 

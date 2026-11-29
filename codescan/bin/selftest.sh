@@ -41,7 +41,7 @@ done
 
 for k in SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0 npm_config_update_notifier=false DO_NOT_TRACK=1; do
   n="${k%%=*}"; v="${k#*=}"
-  eval "cur=\${$n:-}"
+  cur="$(printenv "$n" || true)"  # ENV values are exported, so no eval is needed
   [ "$cur" = "$v" ] && ok "env $k" || bad "env $n=$cur (want $v)"
 done
 cnt="$(find /opt/ratifyr/data/osv -type f -perm /111 2>/dev/null | wc -l)"

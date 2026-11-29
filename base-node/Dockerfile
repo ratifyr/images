@@ -2,8 +2,9 @@
 # ratifyr base-node: base + the Node.js 22 binary from the pinned official node:22-slim image (Renovate
 # moves the digest). Only the runtime: no npm, no corepack (build stages bring their own). The official
 # binary is built for older glibc and runs on Ubuntu 24.04's; it bundles its own ICU and OpenSSL.
-# Build context = the repository root; BASE = the base image (CI passes the digest it just published).
-ARG BASE=ghcr.io/ratifyr/base:latest
+# Build context = the repository root; BASE (required) = the base image (CI passes the digest it just
+# published; locally `--build-arg BASE=ratifyr-base:dev`).
+ARG BASE
 
 FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS node
 FROM ${BASE} AS baseimg
@@ -32,4 +33,5 @@ LABEL org.opencontainers.image.title="base-node" \
       org.opencontainers.image.source="https://github.com/ratifyr/images" \
       org.opencontainers.image.vendor="Bancroftway Systems" \
       org.opencontainers.image.licenses="MIT"
+USER 10001
 CMD ["node"]

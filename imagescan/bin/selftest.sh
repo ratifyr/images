@@ -26,7 +26,7 @@ done < "$H/tools.txt"
 [ -s "$H/sbom.spdx.json" ] && ok "imagescan SBOM baked" || bad "imagescan SBOM missing"
 for k in TRIVY_SKIP_CHECK_UPDATE=true PYTHONDONTWRITEBYTECODE=1 DO_NOT_TRACK=1; do
   n="${k%%=*}"; v="${k#*=}"
-  eval "cur=\${$n:-}"
+  cur="$(printenv "$n" || true)"  # ENV values are exported, so no eval is needed
   [ "$cur" = "$v" ] && ok "env $k" || bad "env $n=$cur (want $v)"
 done
 

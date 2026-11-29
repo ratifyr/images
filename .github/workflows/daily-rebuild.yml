@@ -31,6 +31,7 @@ jobs:
     with:
       image: codescan
       bootstrap: ${{ inputs.bootstrap == true }}
+      build_args: BASE=ghcr.io/${{ github.repository_owner }}/scanbase@${{ needs.scanbase.outputs.digest }}
     secrets: inherit
     permissions:
       contents: read
@@ -44,6 +45,7 @@ jobs:
     with:
       image: imagescan
       bootstrap: ${{ inputs.bootstrap == true }}
+      build_args: BASE=ghcr.io/${{ github.repository_owner }}/scanbase@${{ needs.scanbase.outputs.digest }}
     secrets: inherit
     permissions:
       contents: read

@@ -7,7 +7,7 @@
 # its /var/lib/dpkg/status.d/<pkg> entry or scanners do not see it (the Go binaries here are found by
 # trivy's binary analyzer and do not need one). Until the swap, the useradd line below is the only
 # ubuntu-specific step.
-ARG BASE=ubuntu:24.04
+ARG BASE=ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
 
 # ---- fetch: download every tool from tools.lock.json, verify sha256, verify upstream signatures ----
 FROM ubuntu:24.04 AS fetch

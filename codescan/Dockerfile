@@ -3,8 +3,9 @@
 # registry packs), checkov, bandit, lizard, interrogate (one hash-pinned venv), jscpd and the eslint-security
 # toolchain (one integrity-pinned npm tree), osv-scanner with its offline databases, scc and gitleaks, under
 # /opt/ratifyr/codescan/ and /opt/ratifyr/tools/. CLI: `codescan scan|tools|version|selftest|smoke|badge`.
-# Build context = the repository root. BASE: the published scanbase; locally `--build-arg BASE=ratifyr-scanbase:dev`.
-ARG BASE=ghcr.io/ratifyr/scanbase:latest
+# Build context = the repository root. BASE (required): the scanbase digest CI just published
+# (daily-rebuild.yml passes it); locally `--build-arg BASE=ratifyr-scanbase:dev`.
+ARG BASE
 ARG NODE_IMAGE=node:22.23.2-bookworm-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9
 
 FROM ${BASE} AS scanbase
