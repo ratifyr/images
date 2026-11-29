@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from . import settings
+from .health import measure
 from ._copied import (
     Finding,
     ToolSpec,
@@ -196,6 +197,7 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "gating_findings": [asdict(f) for f in gating],
         "scoped": rows,
         "metrics": metrics,
+        "health": measure(health, runs, metrics),
         "summary": {"findings": len(health), "gating": len(gating), "by_severity": by_severity, "degraded": degraded,
                     "deduped": collapsed, "all_findings": len(deduped)},
     }

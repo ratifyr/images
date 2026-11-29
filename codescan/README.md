@@ -9,20 +9,32 @@ license texts under `/licenses/`, telemetry off, uid 10001.
 
 ```
 codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                     [--severity-floor medium] [--semgrep-rule-timeout 30] [--sarif FILE] [--md FILE] [--badge FILE]
-codescan tools | version | selftest | smoke [dir] [--record] | badge <result.json>
+                     [--severity-floor medium] [--health-floor N] [--semgrep-rule-timeout 30]
+                     [--sarif FILE] [--md FILE] [--badge FILE] [--badges DIR]
+codescan tools | version | selftest | smoke [dir] [--record] | badge <result.json> [--dir DIR]
 ```
 
-Exit codes: `0` no gating finding, `1` gating findings, `2` a tool failed or was missing (the result is
-incomplete; the badge then reads "incomplete"). The badge file is a shields.io endpoint JSON and always
-says "self-reported".
+Exit codes: `0` no gating finding (and, with `--health-floor`, a Code Health score at or above it), `1`
+gating findings or a score below the floor, `2` a tool failed or was missing (the result is incomplete;
+the badge then reads "incomplete"). Badge files are shields.io endpoint JSON and always say
+"self-reported".
+
+**Code Health.** Every result carries `health`: ratifyr's Code Health score (0–100) with its subscores,
+the weights it used and the basis of each leg. A clean checkout measures four legs -- security (findings
+per size, by severity), maintainability (findings, blended with Python docstring coverage), complexity
+(mean and max cyclomatic complexity) and duplication; the legs that need a build or a running app
+(coverage, dependency freshness, acceptance tests, Lighthouse) are unmeasured and their weight is
+redistributed. `--badges DIR` writes `codescan.json`, `health.json` and one badge per leg
+(`security.json`, `maintainability.json`, `complexity.json`, `duplication.json`); publish them where
+shields.io can read them (a `badges` branch, Pages) and show them with
+`https://img.shields.io/endpoint?url=<raw URL of the JSON>`.
 
 ```
 docker run --rm --network none -v "$PWD:/src:ro" ghcr.io/ratifyr/codescan scan /src --format md
 ```
 
 GitHub Action: `uses: ratifyr/images/codescan@<ref>` (see `action.yml`; one `docker run`, writes JSON,
-SARIF, Markdown into the step summary, and the badge JSON).
+SARIF, Markdown into the step summary, and the badge JSON files; `health-floor` gates on the score).
 
 ## Where the scan logic comes from
 
@@ -40,6 +52,7 @@ traceability-matrix drop, the baseline and known gaps.
 | `scan.py` | `agent/src/code_health.py`: `_SCANNER_CONFIG_FILES`, the platform `.semgrepignore`, the `extract_commit` preparation (drop root and gitignored nested non-application dirs, delete scanner config files); `repo_scan._run_one` and `_drop_uninstallable_licences` re-written without a sandbox |
 | `tools.py` | `repo_scan.TOOLS` + `_root_mode_specs` (root mode), and `quick_scan.ESLINT_SECURITY_COMMAND` / `BANDIT_COMMAND`, with codescan's binary paths |
 | `lint/eslint.config.mjs` | `agent/sandbox-image/lint/eslint.config.mjs`, verbatim |
+| `health.py` | `agent/src/repo_scan.py` @ **`da263604`**: `SECURITY_GRADING_CATEGORIES _SECURITY_TOOL_NAMES _RISK_UNITS _SECURITY_REF_KLOC _SECURITY_MIN_KLOC _SECURITY_DECAY _NON_CODE_LANGUAGES HEALTH_DIMENSION_NAMES _health_weights HEALTH_SCORE_VERSION _MAINTAINABILITY_EXCLUDED_RULE_IDS _clamp _density_score kloc_from_metrics _security_subscore _coverage_subscore _ac_subscore _complexity_subscore _dependencies_subscore _lighthouse_subscore _duplication_subscore _maintainability_subscore _coverage_multiplier health_score _graded_tallies` (AST-extracted, exact text); `measure()` is `code_health_measure` for a codescan result. `settings.py` carries the weights and `HEALTH_MIN_SECURITY_COVERAGE` with ratifyr's env names and defaults. ratifyr's CI checks on its own dogfood scan that both compute the same score. |
 | `_copied.py` `_build_semgrep_command`, `settings.py` `SEMGREP_RULE_TIMEOUT_SECONDS` | re-copied from **`24166ba`**: the general semgrep pass runs with `--timeout <AIDW_SEMGREP_RULE_TIMEOUT_SECONDS, default 30> --timeout-threshold 0` (semgrep's default 5 s per-rule limit dropped matches under load); `codescan scan --semgrep-rule-timeout N` overrides it |
 
 The rule packs also answer at `/opt/aidw/semgrep-rules` (a symlink): semgrep prefixes rule ids with the

@@ -15,6 +15,18 @@ _DEFAULTS = {  # name: (env var, default, parser)
     "SECURITY_SEVERITY_FLOOR": ("SECURITY_SEVERITY_FLOOR", "medium", str),
     # ai-dev-workflow 24166ba: semgrep's per-rule limit (`--timeout`, with `--timeout-threshold 0`).
     "SEMGREP_RULE_TIMEOUT_SECONDS": ("AIDW_SEMGREP_RULE_TIMEOUT_SECONDS", "30", int),
+    # Code Health (health.py), ai-dev-workflow da263604: nominal leg weights (unmeasured legs' weight is
+    # redistributed) and the security-tool share below which the whole score is scaled down.
+    "MIN_SECURITY_COVERAGE": ("HEALTH_MIN_SECURITY_COVERAGE", "1.0", float),
+    "HEALTH_WEIGHT_SECURITY": ("HEALTH_WEIGHT_SECURITY", "0.40", float),
+    "HEALTH_WEIGHT_COVERAGE": ("HEALTH_WEIGHT_COVERAGE", "0.12", float),
+    "HEALTH_WEIGHT_DEPENDENCIES": ("HEALTH_WEIGHT_DEPENDENCIES", "0.12", float),
+    "HEALTH_WEIGHT_AC_VERIFICATION": ("HEALTH_WEIGHT_AC_VERIFICATION", "0.10", float),
+    "HEALTH_WEIGHT_ACCESSIBILITY": ("HEALTH_WEIGHT_ACCESSIBILITY", "0.07", float),
+    "HEALTH_WEIGHT_COMPLEXITY": ("HEALTH_WEIGHT_COMPLEXITY", "0.06", float),
+    "HEALTH_WEIGHT_PERFORMANCE": ("HEALTH_WEIGHT_PERFORMANCE", "0.05", float),
+    "HEALTH_WEIGHT_DUPLICATION": ("HEALTH_WEIGHT_DUPLICATION", "0.04", float),
+    "HEALTH_WEIGHT_MAINTAINABILITY": ("HEALTH_WEIGHT_MAINTAINABILITY", "0.04", float),
 }
 
 

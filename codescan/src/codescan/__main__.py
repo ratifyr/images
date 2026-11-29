@@ -1,9 +1,13 @@
 """codescan CLI.
   codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                       [--severity-floor medium] [--semgrep-rule-timeout 30] [--badge FILE] [--sarif FILE] [--md FILE]
+                       [--severity-floor medium] [--health-floor N] [--semgrep-rule-timeout 30]
+                       [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE]
   codescan tools | version | selftest | smoke [dir] [--record]
-  codescan badge <result.json> [--out FILE]
-Exit: 0 no gating finding, 1 gating findings, 2 a tool failed or was missing (the result is incomplete).
+  codescan badge <result.json> [--out FILE] [--dir DIR]
+Exit: 0 no gating finding (and the Code Health score at or above --health-floor when given), 1 gating
+findings or a score below the floor, 2 a tool failed or was missing (the result is incomplete).
+--badges DIR writes shields.io endpoint JSON for codescan, Code Health and each measured leg
+(codescan.json, health.json, security.json, maintainability.json, complexity.json, duplication.json).
 """
 from __future__ import annotations
 
@@ -27,6 +31,40 @@ def _badge(result: dict) -> dict:
     return {"schemaVersion": 1, "label": "codescan", "message": message, "color": color}
 
 
+def _score_color(score: float) -> str:
+    for floor, color in ((90, "brightgreen"), (80, "green"), (70, "yellowgreen"), (60, "yellow"), (40, "orange")):
+        if score >= floor:
+            return color
+    return "red"
+
+
+def _health_badges(result: dict) -> dict[str, dict]:
+    """health.json and one badge per leg; an unmeasured score is a grey 'unmeasured'."""
+    health = result.get("health") or {}
+    out = {}
+    for name, label, value in [("health", "code health", health.get("score"))] + [
+            (leg, leg, (health.get("subscores") or {}).get(leg))
+            for leg in ("security", "maintainability", "complexity", "duplication")]:
+        if value is None:
+            message, color = "unmeasured · self-reported", "lightgrey"
+        else:
+            message, color = f"{round(value)}/100 · self-reported", _score_color(value)
+        out[name] = {"schemaVersion": 1, "label": label, "message": message, "color": color}
+    return out
+
+
+def _write_badges(result: dict, directory: str) -> None:
+    d = Path(directory)
+    d.mkdir(parents=True, exist_ok=True)
+    for name, badge in {"codescan": _badge(result), **_health_badges(result)}.items():
+        (d / f"{name}.json").write_text(json.dumps(badge) + "\n", encoding="utf-8")
+
+
+def _health_floor_failed(result: dict, floor: int | None) -> bool:
+    score = (result.get("health") or {}).get("score")
+    return floor is not None and (score is None or score < floor)
+
+
 def _markdown(result: dict) -> str:
     s = result["summary"]
     lines = [f"# codescan: {result['target']}", "",
@@ -34,6 +72,13 @@ def _markdown(result: dict) -> str:
              + (f"; incomplete: {', '.join(s['degraded'])}" if s["degraded"] else "") + ".", "",
              "| Tool | Status | Version | Findings |", "|---|---|---|---|"]
     lines += [f"| {r['name']} | {r['status']} | {r['version'] or ''} | {r['findings']} |" for r in result["tools"]]
+    health = result.get("health") or {}
+    if health:
+        score = health.get("score")
+        lines += ["", f"## Code Health: {score if score is not None else 'unmeasured'}", "",
+                  "| Leg | Score | Weight used | Basis |", "|---|---|---|---|"]
+        lines += [f"| {leg} | {sub} | {health.get('weights_used', {}).get(leg, '')} | {health.get('basis', {}).get(leg, '')} |"
+                  for leg, sub in (health.get("subscores") or {}).items() if sub is not None]
     if result["scoped"]:
         lines += ["", "## Scan policy", "", "| Tool | Rule | Removed | Reason |", "|---|---|---|---|"]
         lines += [f"| {r['tool']} | `{r['rule_id']}` | {r['count']} | {r['reason']} |" for r in result["scoped"]]
@@ -73,12 +118,15 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--severity-floor")
     sc.add_argument("--semgrep-rule-timeout", type=int,
                     help="semgrep's per-rule limit in seconds (default 30, or AIDW_SEMGREP_RULE_TIMEOUT_SECONDS)")
+    sc.add_argument("--health-floor", type=int, help="exit 1 when the Code Health score is below this (or unmeasured)")
     sc.add_argument("--badge", help="also write the shields.io endpoint JSON here")
+    sc.add_argument("--badges", help="also write every badge (codescan, Code Health, its legs) into this directory")
     sc.add_argument("--sarif", help="also write SARIF here")
     sc.add_argument("--md", help="also write the Markdown summary here")
     bd = sub.add_parser("badge")
     bd.add_argument("result")
     bd.add_argument("--out")
+    bd.add_argument("--dir", help="write every badge into this directory instead")
     for name in ("tools", "version", "selftest"):
         sub.add_parser(name)
     sm = sub.add_parser("smoke")
@@ -99,7 +147,11 @@ def main(argv: list[str] | None = None) -> int:
         from .smoke import main as smoke
         return smoke(args.dir, record=args.record)
     if args.cmd == "badge":
-        _write(json.dumps(_badge(json.loads(Path(args.result).read_text(encoding="utf-8")))) + "\n", args.out)
+        result = json.loads(Path(args.result).read_text(encoding="utf-8"))
+        if args.dir:
+            _write_badges(result, args.dir)
+        else:
+            _write(json.dumps(_badge(result)) + "\n", args.out)
         return 0
 
     # The tool table builds its commands at import, so the override goes in before it is imported.
@@ -128,9 +180,11 @@ def main(argv: list[str] | None = None) -> int:
             Path(path).write_text(render[fmt](), encoding="utf-8")
     if args.badge:
         Path(args.badge).write_text(json.dumps(_badge(result)) + "\n", encoding="utf-8")
+    if args.badges:
+        _write_badges(result, args.badges)
     if result["summary"]["degraded"]:
         return 2
-    return 1 if result["summary"]["gating"] else 0
+    return 1 if result["summary"]["gating"] or _health_floor_failed(result, args.health_floor) else 0
 
 
 if __name__ == "__main__":
