@@ -72,6 +72,14 @@ jobs:
           scripts/verify-upstream.sh
       - name: no tool installed twice
         run: scripts/check-no-duplicate-tools.sh
+      # Before the build: images FROM a published one (codescan/imagescan FROM scanbase, base-python/
+      # base-node FROM base), the bases' selftest scanning with scanbase and the gate running imagescan
+      # all read from ghcr, where the packages are private until they are made public.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: build (loaded locally) for the tests
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -81,13 +89,6 @@ jobs:
           tags: ratifyr-${{ inputs.image }}:ci
           build-args: ${{ inputs.build_args }}
           provenance: false
-      # Before the tests: the bases' selftest scans with the published scanbase, and the gate runs the
-      # published imagescan; both are read from ghcr (private packages until they are made public).
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: L0 selftest (offline, as the platform user)
         env:
           IMAGE: ${{ inputs.image }}
