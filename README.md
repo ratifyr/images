@@ -1,5 +1,12 @@
 # ratifyr/images
 
+[![bases](https://github.com/ratifyr/images/actions/workflows/bases.yml/badge.svg)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
+[![daily rebuild](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml/badge.svg)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
+[![CodeQL](https://github.com/ratifyr/images/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/ratifyr/images/security/code-scanning)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ratifyr/images/badge)](https://scorecard.dev/viewer/?uri=github.com/ratifyr/images)
+[![drift](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fdrift.json)](https://github.com/ratifyr/images/actions/workflows/drift.yml)
+[![License: MIT](https://img.shields.io/github/license/ratifyr/images)](LICENSE)
+
 Container images for scanning and building code, published by Bancroftway Systems under the MIT
 License. Five images on one lockfile cadence: `toolchain`, `scanbase`, `imagescan`, `codescan`,
 `appscan`. Each is usable alone (its own CLI with `selftest` and `smoke`, an `action.yml` where it
