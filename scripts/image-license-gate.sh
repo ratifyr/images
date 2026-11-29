@@ -29,7 +29,9 @@ mkdir -p "$work/fs"
 if [ ! -s "$sbom" ]; then
   ${SYFT:-syft} "$image" -c "$here/../.github/syft-image.yaml" -q -o "spdx-json=$sbom"
 fi
-cid=$(docker create "$image")
+# The command is never run: a shell-less image without CMD or ENTRYPOINT (the chiselled bases) is
+# refused by `docker create` unless one is given.
+cid=$(docker create "$image" /none)
 # An image without Python packages has no match and tar exits non-zero; that fails closed anyway (a
 # Python package left without its metadata keeps NOASSERTION and the gate fails it by name).
 docker export "$cid" | tar -x -C "$work/fs" --wildcards --no-same-owner '*.dist-info/*' || true
