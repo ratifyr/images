@@ -18,6 +18,12 @@ jobs:
         with:
           persist-credentials: true
       - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      # scanbase:latest and the -sources artifacts are read from ghcr (oras uses the same credentials)
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: pin age vs latest stable (github-releases entries)
         env:
           GH_TOKEN: ${{ github.token }}
