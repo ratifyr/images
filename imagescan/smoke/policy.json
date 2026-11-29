@@ -1,0 +1,6 @@
+{
+  "image": "smoke",
+  "max_size_mb": 1,
+  "trivy": {"severity": "HIGH,CRITICAL", "timeout": "2m0s", "scanners": "vuln,secret", "ignore_unfixed": false},
+  "dockle": {"timeout": "1m0s", "exit_level": "fatal"}
+}

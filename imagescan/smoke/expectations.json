@@ -1,0 +1,7 @@
+{
+  "_doc": "L1 smoke: imagescan builds each case as a one-layer docker-archive whose only package is lodash at the given version, scans it with policy.json, and expects this exit code and these failed checks. lodash 4.17.20 carries known HIGHs (CVE-2021-23337, CVE-2026-4800); 4.18.0 is its clean twin (4.17.23 is not: CVE-2026-4800, fixed in 4.18.0). A count change fails until a human updates this file with a reason.",
+  "cases": {
+    "bad":   {"lodash": "4.17.20", "exit": 1, "failed": ["trivy"]},
+    "clean": {"lodash": "4.18.0", "exit": 0, "failed": []}
+  }
+}

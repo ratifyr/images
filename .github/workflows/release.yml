@@ -1,0 +1,213 @@
+# Reusable image release: build from tools.lock.json -> L0 selftest -> L1 smoke -> imagescan gate
+# (imagescan/policies/<image>.json + .trivyignore.yaml; blocks the push) -> SBOM + license policy -> corresponding source
+# (fetched before the push; pushed beside the image as <image>-sources:<tag>) -> push -> SLSA Build L2
+# provenance + cosign keyless signature. Tags: :YYYY.MM.DD, :vX.Y.Z (when given) and :latest on
+# ghcr and Docker Hub. Never claims SLSA L3 (GitHub-hosted runner, no isolated builder).
+name: release-image
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: "directory and image name (scanbase, codescan, imagescan, ...)"
+        required: true
+        type: string
+      version_tag:
+        description: "vX.Y.Z to apply; empty for a dated build only"
+        required: false
+        type: string
+        default: ""
+      push:
+        description: "push to the registries"
+        required: false
+        type: boolean
+        default: true
+      build_args:
+        description: "newline-separated KEY=value build arguments (bases.yml passes BASE=<registry>/base@<digest>)"
+        required: false
+        type: string
+        default: ""
+      bootstrap:
+        description: "first-ever release only: no imagescan image is published yet, so this image goes out without the imagescan gate (a warning says so)"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+    outputs:
+      digest:
+        description: "the pushed image's digest (bases.yml builds base-python and base-node FROM base@digest)"
+        value: ${{ jobs.build.outputs.digest }}
+permissions: {}
+jobs:
+  build:
+    # workflow_call from this repository's own workflows only; a fork PR never reaches a push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: every tracked file with a shebang is executable (a Windows checkout drops the bit)
+        run: |
+          bad=$(git ls-files -s | awk -F'\t' '{split($1,a," "); if (a[1]=="100644") print $2}' \
+            | while IFS= read -r f; do [ "$(head -c2 "$f" | tr -d '\0')" = '#!' ] && echo "$f"; done || true)
+          [ -z "$bad" ] || { echo "::error::run git update-index --chmod=+x on:"; echo "$bad"; exit 1; }
+      - name: verify upstream signatures before building anything (D11)
+        env:
+          GH_TOKEN: ${{ github.token }} # gh attestation verify (uv, gh)
+        run: |
+          sudo apt-get -qq install -y minisign >/dev/null # mise's checksums
+          scripts/verify-upstream.sh
+      - name: no tool installed twice
+        run: scripts/check-no-duplicate-tools.sh
+      # Before the build: images FROM a published one (codescan/imagescan FROM scanbase, base-python/
+      # base-node FROM base), the bases' selftest scanning with scanbase and the gate running imagescan
+      # all read from ghcr, where the packages are private until they are made public.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: build (loaded locally) for the tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.image }}/Dockerfile
+          load: true
+          tags: ratifyr-${{ inputs.image }}:ci
+          build-args: ${{ inputs.build_args }}
+          provenance: false
+      - name: L0 selftest (offline, as the platform user)
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          # Shell-less images (the chiselled bases) are tested from outside by their own selftest.sh;
+          # tool images answer `selftest` themselves.
+          if [ -x "$IMAGE/selftest.sh" ]; then "$IMAGE/selftest.sh" "ratifyr-$IMAGE:ci"
+          else docker run --rm --network none "ratifyr-$IMAGE:ci" selftest; fi
+      - name: L1 smoke (fixtures with known findings and their clean twins; toolchain's SDK matrix)
+        if: hashFiles(format('{0}/smoke/**', inputs.image)) != ''
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          # Offline unless the image's smoke says it restores packages (<image>/smoke/NETWORKED: toolchain).
+          net=none; [ -f "$IMAGE/smoke/NETWORKED" ] && net=bridge
+          docker run --rm --network "$net" "ratifyr-$IMAGE:ci" smoke
+      - name: accepted findings are current (schema, expiry, drift against tools.lock.json)
+        run: python3 scripts/trivyignore.py check
+      - name: imagescan gate (size budget, trivy with this image's accepted findings, dockle, hadolint)
+        if: ${{ !inputs.bootstrap }}
+        env:
+          IMAGE: ${{ inputs.image }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          # imagescan gates itself with this run's build; every other image with the published imagescan.
+          # The policy (imagescan/policies/<image>.json) and the accepted findings (.trivyignore.yaml) come
+          # from this checkout, so a change to either gates the run that makes it. Any failure blocks the push.
+          if [ "$IMAGE" = imagescan ]; then scanner="ratifyr-imagescan:ci"; else scanner="ghcr.io/$OWNER/imagescan:latest"; fi
+          IMAGESCAN="$scanner" bash scripts/imagescan-gate.sh "$IMAGE" "ratifyr-$IMAGE:ci" imagescan-out | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: bootstrap -- this image is NOT gated by imagescan
+        if: ${{ inputs.bootstrap }}
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: echo "::warning::bootstrap release -- $IMAGE published without the imagescan gate (no imagescan image exists yet); the next scheduled run gates it"
+      - name: SBOM (SPDX) + license policy
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          image: ratifyr-${{ inputs.image }}:ci
+          format: spdx-json
+          output-file: sbom.spdx.json
+          config: .github/syft-image.yaml
+          upload-artifact: false
+      - name: license gate (keeps the judged SBOM for the sources step)
+        env:
+          SBOM_OUT: sbom.filled.spdx.json
+        run: bash scripts/image-license-gate.sh ratifyr-${{ inputs.image }}:ci sbom.spdx.json
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ratifyr-sources
+          key: sources-${{ inputs.image }}-${{ hashFiles('tools.lock.json') }}
+          restore-keys: sources-${{ inputs.image }}-
+      - name: corresponding source (before any push; one unavailable archive fails the release)
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          # The image SBOM's copyleft_process components, plus the copyleft release binaries syft cannot
+          # see inside (hadolint), declared from tools.lock.json.
+          python3 scripts/lock-components.py "$IMAGE" > lock-components.spdx.json
+          python3 scripts/release-sources.py --policy license-policy.json --sbom sbom.filled.spdx.json \
+            --sbom lock-components.spdx.json --out sources --cache "$HOME/.cache/ratifyr-sources" --artifact "$IMAGE-sources"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: inputs.push && env.DOCKERHUB_USERNAME != ''
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: tags
+        id: tags
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGE: ${{ inputs.image }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          d="$(date -u +%Y.%m.%d)"
+          echo "date=$d" >> "$GITHUB_OUTPUT"
+          t="ghcr.io/$OWNER/$IMAGE:$d,ghcr.io/$OWNER/$IMAGE:latest"
+          [ -n "$VERSION_TAG" ] && t="$t,ghcr.io/$OWNER/$IMAGE:$VERSION_TAG"
+          if [ -n "$DOCKERHUB_USERNAME" ]; then
+            t="$t,docker.io/$DOCKERHUB_USERNAME/$IMAGE:$d,docker.io/$DOCKERHUB_USERNAME/$IMAGE:latest"
+            [ -n "$VERSION_TAG" ] && t="$t,docker.io/$DOCKERHUB_USERNAME/$IMAGE:$VERSION_TAG"
+          fi
+          echo "tags=$t" >> "$GITHUB_OUTPUT"
+      - name: push (multi-arch)
+        id: push
+        if: inputs.push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.image }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: ${{ inputs.build_args }}
+          provenance: false
+          sbom: false
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        if: inputs.push
+      - name: corresponding source beside the image (ghcr.io/<owner>/<image>-sources, same tags; never deleted)
+        if: inputs.push
+        env:
+          OWNER: ${{ github.repository_owner }}
+          IMAGE: ${{ inputs.image }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+          DATE_TAG: ${{ steps.tags.outputs.date }}
+        run: |
+          ref="ghcr.io/$OWNER/$IMAGE-sources:$DATE_TAG"
+          (cd sources && oras push --artifact-type application/vnd.ratifyr.sources.v1 "$ref" ./*)
+          if [ -n "$VERSION_TAG" ]; then oras tag "$ref" "$VERSION_TAG"; fi
+      - name: SLSA Build L2 provenance (keyless, GitHub-hosted runner)
+        if: inputs.push
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: cosign keyless sign
+        if: inputs.push
+        env:
+          REF: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REF"

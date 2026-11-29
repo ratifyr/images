@@ -1,0 +1,64 @@
+# The chiselled Ubuntu 24.04 bases: base first, then base-python and base-node FROM the digest it just
+# published (never a tag). Rebuilt when their inputs change (slices, lock, Dockerfiles; Renovate moves
+# the ubuntu/node digests and the cpython/chisel versions) and weekly, so Ubuntu security updates in
+# the sliced packages reach the images. Images that build on a base (scanbase, codescan, ...) pin its
+# digest in their own Dockerfile; Renovate's docker manager moves it.
+name: bases
+on:
+  push:
+    branches: [main]
+    paths:
+      - "base/**"
+      - "base-python/**"
+      - "base-node/**"
+      - "tools.lock.json"
+      - "scripts/base-selftest.sh"
+      - "scripts/fetch.sh"
+      - "scripts/notices.py"
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: "first-ever release only: publish without the imagescan gate (no imagescan image exists yet)"
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  base:
+    uses: ./.github/workflows/release.yml
+    with:
+      image: base
+      bootstrap: ${{ inputs.bootstrap == true }}
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+  base-python:
+    needs: base
+    uses: ./.github/workflows/release.yml
+    with:
+      image: base-python
+      build_args: BASE=ghcr.io/${{ github.repository_owner }}/base@${{ needs.base.outputs.digest }}
+      bootstrap: ${{ inputs.bootstrap == true }}
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+  base-node:
+    needs: base
+    uses: ./.github/workflows/release.yml
+    with:
+      image: base-node
+      build_args: BASE=ghcr.io/${{ github.repository_owner }}/base@${{ needs.base.outputs.digest }}
+      bootstrap: ${{ inputs.bootstrap == true }}
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write

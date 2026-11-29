@@ -1,0 +1,1169 @@
+{
+  "vulnerabilities": [
+    {
+      "id": "CVE-2025-22868",
+      "package": "golang.org/x/oauth2 in dockle",
+      "images": [
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2025-47273",
+      "package": "setuptools in toolchain CPython",
+      "images": [
+        "toolchain"
+      ],
+      "purls": [
+        "pkg:pypi/setuptools@70.3.0"
+      ],
+      "statement": "trivy reads setuptools 70.3.0 from pip's vendored package list inside the toolchain's uv-managed CPython builds; pip vendors only pkg_resources from it, not the affected setuptools package_index code.",
+      "judged_against": [
+        {
+          "tool": "toolchain CPython (pip's vendored list)",
+          "tool_version": "3.15.2",
+          "version": "3.15.2",
+          "pin": "tools.lock.json:sdks.python.0.version"
+        },
+        {
+          "tool": "toolchain CPython (pip's vendored list)",
+          "tool_version": "3.14.10",
+          "version": "3.14.10",
+          "pin": "tools.lock.json:sdks.python.1.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z",
+      "vex_status": "not_affected",
+      "justification": "vulnerable_code_not_present"
+    },
+    {
+      "id": "CVE-2025-47913",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2025-52881",
+      "package": "github.com/opencontainers/selinux in dockle",
+      "images": [
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2025-61726",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2025-61729",
+      "package": "stdlib in dockle",
+      "images": [
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2025-68121",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-111943",
+      "package": "stdlib in dockle, gitleaks, scc",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/scc/bin/scc"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-115563",
+      "package": "mcp in semgrep",
+      "images": [
+        "codescan"
+      ],
+      "purls": [
+        "pkg:pypi/mcp@1.29.0"
+      ],
+      "statement": "semgrep 1.185.0 pins mcp==1.29.0 (semgrep 1.186.0, inside the 7-day cool-off, still pins it); the fix needs a newer mcp. codescan runs `semgrep scan` and never starts semgrep's MCP server.",
+      "judged_against": [
+        {
+          "tool": "semgrep",
+          "version": "1.185.0",
+          "pin": "tools.lock.json:tools.semgrep.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-25679",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-27145",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-32280",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-32281",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-32283",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-33811",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-33814",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-33818",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39820",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39821",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39822",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39828",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39829",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39830",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39831",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39832",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39835",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-39836",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-42499",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-42504",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-42508",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-46595",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-46597",
+      "package": "golang.org/x/crypto in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56851",
+      "package": "golang.org/x/text in gitleaks, scc",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/scc/bin/scc"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56852",
+      "package": "golang.org/x/text in gitleaks",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56853",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56854",
+      "package": "golang.org/x/crypto in gitleaks, scc",
+      "images": [
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/scc/bin/scc"
+      ],
+      "statement": "gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "judged_against": [
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56858",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56859",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56860",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-56862",
+      "package": "stdlib in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-63209",
+      "package": "github.com/klauspost/compress in dockle, gitleaks",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-78661",
+      "package": "golang.org/x/net in cosign, gh, scc",
+      "images": [
+        "codescan",
+        "imagescan",
+        "scanbase",
+        "toolchain"
+      ],
+      "paths": [
+        "opt/ratifyr/sbom.spdx.json",
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/scc/bin/scc",
+        "usr/local/bin/gh"
+      ],
+      "statement": "cosign 3.1.4 (2026-10-20) is the newest release and still carries golang.org/x/net 0.61.0; no release carries 0.62.0. It verifies signatures and attestations. Fixed in gh 2.105.0 (golang.org/x/net 0.62.0), published 2026-11-18: inside the 7-day cool-off until 2026-11-25, when the lock bump moves it. Expires early so it cannot linger. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.4",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "gh",
+          "version": "2.104.0",
+          "pin": "tools.lock.json:tools.gh.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2026-12-07T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-78667",
+      "package": "stdlib in dockle, gitleaks, scc",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/scc/bin/scc"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-78669",
+      "package": "golang.org/x/net, stdlib in dockle, gitleaks, scc",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/scc/bin/scc"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-97031",
+      "package": "stdlib in dockle, gitleaks, scc",
+      "images": [
+        "codescan",
+        "imagescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/scc/bin/scc"
+      ],
+      "statement": "dockle 0.4.15 (2025-01-06) is the newest release; it is built with Go 1.22.10 and these module versions, and no release carries the fixes. imagescan runs it over an image's configuration and files during a release scan. gitleaks 8.30.1 (2026-03-21) is the newest release; it is built with Go 1.24.11 and these module versions, and no release carries the fixes. codescan runs it read-only over the scanned repository's files. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "judged_against": [
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        }
+      ],
+      "judged_on": "2026-11-23",
+      "expired_at": "2027-02-21T00:00:00Z"
+    },
+    {
+      "id": "CVE-2024-23342",
+      "package": "ecdsa in checkov",
+      "images": [
+        "codescan"
+      ],
+      "purls": [
+        "pkg:pypi/ecdsa@0.19.2"
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "statement": "Minerva timing side channel in python-ecdsa's ECDSA signing; no fixed release (upstream treats side channels as out of scope). checkov pulls ecdsa in; codescan runs checkov offline over repository files and never signs with ECDSA, so no observer can time repeated signatures of a long-lived key.",
+      "judged_against": [
+        {
+          "tool": "checkov",
+          "version": "3.3.16",
+          "pin": "tools.lock.json:tools.checkov.version"
+        }
+      ],
+      "judged_on": "2026-11-28",
+      "expired_at": "2027-02-26T00:00:00Z"
+    }
+  ]
+}

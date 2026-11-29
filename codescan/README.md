@@ -1,0 +1,73 @@
+# codescan
+
+Static code scanners as one CLI. `FROM scanbase` (trivy and its DB, syft, grype and its DB, cosign) plus
+semgrep with two MIT rule packs (elttam/semgrep-rules, apiiro/malicious-code-ruleset; never the Semgrep
+registry packs), checkov, bandit, lizard and interrogate in one hash-pinned venv, jscpd and the
+eslint-security toolchain in one integrity-pinned npm tree, osv-scanner with offline npm/NuGet/PyPI
+databases, scc and gitleaks. Everything lives under `/opt/ratifyr/codescan/` and `/opt/ratifyr/tools/`,
+license texts under `/licenses/`, telemetry off, uid 10001.
+
+```
+codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
+                     [--severity-floor medium] [--semgrep-rule-timeout 30] [--sarif FILE] [--md FILE] [--badge FILE]
+codescan tools | version | selftest | smoke [dir] [--record] | badge <result.json>
+```
+
+Exit codes: `0` no gating finding, `1` gating findings, `2` a tool failed or was missing (the result is
+incomplete; the badge then reads "incomplete"). The badge file is a shields.io endpoint JSON and always
+says "self-reported".
+
+```
+docker run --rm --network none -v "$PWD:/src:ro" ghcr.io/ratifyr/codescan scan /src --format md
+```
+
+GitHub Action: `uses: ratifyr/images/codescan@<ref>` (see `action.yml`; one `docker run`, writes JSON,
+SARIF, Markdown into the step summary, and the badge JSON).
+
+## Where the scan logic comes from
+
+The scan is a **copy** of the generic part of ratifyr's Code Health scan (ai-dev-workflow, commit
+`2186fbb`), so codescan's finding ids (`finding_key`, `rule_id`) and JSON field names are identical to the
+agent's `Finding`. The ratifyr-only checks stay in the agent: the platform semgrep pack and `nosem`,
+`git_churn`, `dotnet_docs`, `outdated`, `wcag_contrast`, `design_static`, `unhandled_subscribe`, the
+traceability-matrix drop, the baseline and known gaps.
+
+| codescan file | copied from (ai-dev-workflow @ 2186fbb) |
+|---|---|
+| `_copied.py` | `agent/src/repo_scan.py`: `_CVSS3_WEIGHTS _CVSS3_PR SECURITY_CATEGORIES QUALITY_CATEGORIES _CVE_RE _GHSA_RE stable_id _worst _norm_path cvss3_base_score severity_from_score normalize_tier parse_scc _LIZARD_COLUMNS parse_lizard _max_ccn_by_path parse_jscpd parse_gitleaks parse_trivy _trivy_vulnerabilities _trivy_misconfigurations _trivy_secrets direct_dependency_names uninstallable_lock_packages _trivy_licenses parse_osv _osv_fixed_versions _osv_severity _osv_finding parse_semgrep parse_checkov _INTERROGATE_RESULT_RE parse_interrogate parse_bandit SONARJS_MAINTAINABILITY_RULES parse_eslint MIN_GRAPH_COVERAGE _sbom_parents _sbom_licences sbom_ancestry parse_syft _UnionFind canonical_advisory_id build_alias_map _package_key _dedup_key _merged_package _merge dedupe sort_findings _NON_APPLICATION_DIR_NAMES _NON_APPLICATION_PATH_RE is_non_application_path _BYPASS_TEST_DIR_GLOBS _BYPASS_TEST_FILE_GLOBS is_bypass_test_path nested_non_application_dirs non_application_dirs _NON_GATING_RULE_RE _LOCK_FILE_RE is_transitive_dependency_file is_advisory_rule risk_accepted_reason is_gating _unscoped_code_health_findings code_health_findings scan_policy_rows scope_matches apply_scan_policy _assemble_metrics _TRIVY_DB_RE ToolSpec _PYTHON_FILES_PROBE _PACKAGE_JSON_PROBE _TRIVY_SKIP_DIRS _SEMGREP_EXCLUDES _SYFT_EXCLUDES _checkov_skip_path_regex _CHECKOV_SKIP_PATH_REGEX _ROOT_EXCLUDED _gitleaks_allowlist_paths _GITLEAKS_ALLOWLIST_PATHS _GITLEAKS_STOPWORDS _gitleaks_exclude_config _build_gitleaks_command _JSCPD_DIR_IGNORES _JSCPD_POLICY_IGNORES _build_jscpd_command _build_trivy_command _SEMGREP_ROOT_MODE_FLAGS _build_semgrep_command _SEMGREP_OK_EXIT_CODES _build_checkov_command _TOOL_ENV_STRIP tool_shell _unusable_output _extract_db_version`; `agent/src/remediation_evaluate_checks.py`: `_PLATFORM_ARTIFACT_RULE_RE is_platform_artifact_rule _BYPASS_RULE_RE is_bypass_rule`. Each block is the exact source text (AST-extracted); only the header (imports, binary paths) is new. |
+| `sarif.py`, `severity.py`, `sast_parsers.py`, `redaction.py` | the same-named `agent/src/` modules, verbatim |
+| `policy.py` | `agent/src/repo_scan_policy.py`: `POLICY_VERSION RULE_ID_MAX_CHARS PATH_MAX_CHARS PATHS_MAX REASON_MAX_CHARS _path_problem policy_problems _scope_problems normalize_policy` |
+| `scan.py` | `agent/src/code_health.py`: `_SCANNER_CONFIG_FILES`, the platform `.semgrepignore`, the `extract_commit` preparation (drop root and gitignored nested non-application dirs, delete scanner config files); `repo_scan._run_one` and `_drop_uninstallable_licences` re-written without a sandbox |
+| `tools.py` | `repo_scan.TOOLS` + `_root_mode_specs` (root mode), and `quick_scan.ESLINT_SECURITY_COMMAND` / `BANDIT_COMMAND`, with codescan's binary paths |
+| `lint/eslint.config.mjs` | `agent/sandbox-image/lint/eslint.config.mjs`, verbatim |
+| `_copied.py` `_build_semgrep_command`, `settings.py` `SEMGREP_RULE_TIMEOUT_SECONDS` | re-copied from **`24166ba`**: the general semgrep pass runs with `--timeout <AIDW_SEMGREP_RULE_TIMEOUT_SECONDS, default 30> --timeout-threshold 0` (semgrep's default 5 s per-rule limit dropped matches under load); `codescan scan --semgrep-rule-timeout N` overrides it |
+
+The rule packs also answer at `/opt/aidw/semgrep-rules` (a symlink): semgrep prefixes rule ids with the
+`--config` path, and the agent's ids, finding keys and scan-policy scopes read
+`opt.aidw.semgrep-rules.<pack>...`.
+
+Settings the agent reads from Org Settings are environment variables here, with the agent's defaults:
+`LIZARD_MAX_CCN` (20), `LIZARD_HIGH_CCN` (25), `QUALITY_MAX_DUPLICATION_PERCENT` (3.0),
+`DOC_COVERAGE_MIN_PERCENT` (50), `AIDW_DEV_DEPENDENCY_GROUPS`, `SECURITY_SEVERITY_FLOOR` (medium),
+`AIDW_SCAN_POLICY_MAX_SCOPES` (50), `CODESCAN_TOOL_TIMEOUT_SECONDS` (1800).
+
+## Pins
+
+- Release binaries (osv-scanner, scc, gitleaks): `tools.lock.json`, sha256 checked by `scripts/fetch.sh`.
+- Python tools: `requirements.in` -> `requirements.txt` (`uv pip compile --universal --python-version 3.12
+  --generate-hashes`), installed with `--require-hashes --no-deps --only-binary=:all:`.
+- Node tools: `lint/package-lock.json` (integrity hashes), `npm ci --ignore-scripts`; node from the
+  digest-pinned `node:22.23.2-bookworm-slim`.
+- Licenses missing from a package (semgrep's wheel, jscpd's tarball, node) are fetched at the pinned tag
+  and checked against the lock's `license_sha256` (node: the Dockerfile's `NODE_LICENSE_SHA256`).
+- The versions in `tools.lock.json` must equal the ones in `requirements.txt` / `package-lock.json`;
+  the selftest fails on a mismatch.
+
+## Tests
+
+- `codescan selftest` (L0): scanbase's selftest, then every codescan tool answers with the locked
+  version, licenses and notices present, OSV databases and both rule packs present, telemetry env set.
+- `codescan smoke` (L1): `smoke/vuln` has known findings for every tool, `smoke/clean` is its clean twin;
+  `smoke/expectations.json` holds a real run's counts and rule ids (`codescan smoke --record` rewrites it;
+  commit the diff with a reason). The fake GitHub token gitleaks and trivy must find is generated at run
+  time, never committed.

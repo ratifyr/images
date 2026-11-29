@@ -1,0 +1,35 @@
+# Slices cut into ratifyr-base (Ubuntu 24.04). One per line; `#` comments. Every slice's package keeps
+# its copyright file (each package's essential copyright slice), and chisel-wrapper writes the dpkg
+# status database so trivy, grype and syft see every package.
+base-files_base
+base-files_release-info
+base-files_chisel
+base-passwd_data
+ca-certificates_data
+tzdata_zoneinfo
+libc6_libs
+libc6_config
+# msodbcsql18 loads charset converters through iconv (never via NEEDED); without them the driver
+# fails with IM004 (Phase 1 spike).
+libc6_gconv
+libgcc-s1_libs
+libstdc++6_libs
+libssl3t64_libs
+zlib1g_libs
+# ODBC (vendored slices in base/slices/): the agent's database driver links these.
+libltdl7_libs
+libodbc2_libs
+libodbcinst2_libs
+# Kerberos: msodbcsql18 links libkrb5.so.3 and libgssapi_krb5.so.2 (NEEDED); their own deps follow
+# through the slices' essentials.
+libgssapi-krb5-2_libs
+libkrb5-3_libs
+# CPython's extension modules (base-python): ctypes, sqlite3, bz2, lzma, uuid. A few hundred KB each;
+# kept in the base so there is one slice list and one dpkg status database for the whole family.
+libffi8_libs
+libsqlite3-0_libs
+libbz2-1.0_libs
+liblzma5_libs
+libuuid1_libs
+# the stdlib crypt module (deprecated, still part of 3.12)
+libcrypt1_libs

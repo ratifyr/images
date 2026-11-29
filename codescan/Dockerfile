@@ -1,0 +1,170 @@
+# syntax=docker/dockerfile:1.7
+# codescan: FROM scanbase (trivy+DB, syft, grype+DB, cosign) plus semgrep with the two MIT rule packs (never the
+# registry packs), checkov, bandit, lizard, interrogate (one hash-pinned venv), jscpd and the eslint-security
+# toolchain (one integrity-pinned npm tree), osv-scanner with its offline databases, scc and gitleaks, under
+# /opt/ratifyr/codescan/ and /opt/ratifyr/tools/. CLI: `codescan scan|tools|version|selftest|smoke|badge`.
+# Build context = the repository root. BASE: the published scanbase; locally `--build-arg BASE=ratifyr-scanbase:dev`.
+ARG BASE=ghcr.io/ratifyr/scanbase:latest
+ARG NODE_IMAGE=node:22.23.2-bookworm-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9
+
+FROM ${BASE} AS scanbase
+
+# ---- github-release binaries from the lock (sha256 checked, LICENSE fetched and checked) ----
+FROM ubuntu:24.04 AS fetch
+ARG TARGETARCH
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY tools.lock.json /lock.json
+COPY scripts/fetch.sh /fetch.sh
+RUN /fetch.sh "$TARGETARCH" gitleaks scc osv-scanner
+
+# ---- osv-scanner offline databases: one seed lockfile per ecosystem in scope (npm, NuGet, PyPI), as the
+# agent sandbox does -- osv-scanner downloads a database only for an ecosystem it finds a lockfile for ----
+FROM fetch AS osvdb
+# Inherited from fetch already; stated again so hadolint sees which shell this stage's RUNs use.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN set -eux; mkdir -p /seed /out/opt/ratifyr/data/osv; \
+    printf '%s' '{"name":"seed","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"seed","version":"1.0.0","dependencies":{"lodash":"4.17.20"}},"node_modules/lodash":{"version":"4.17.20","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz"}}}' > /seed/package-lock.json; \
+    printf '%s' '{"version":1,"dependencies":{".NETCoreApp,Version=v8.0":{"Newtonsoft.Json":{"type":"Direct","requested":"[13.0.1, )","resolved":"13.0.1","contentHash":"seed"}}}}' > /seed/packages.lock.json; \
+    echo 'requests==2.31.0' > /seed/requirements.txt; \
+    ( /out/opt/ratifyr/tools/osv-scanner/bin/osv-scanner scan source --recursive --download-offline-databases \
+        --local-db-path /out/opt/ratifyr/data/osv --offline-vulnerabilities /seed || true ); \
+    for e in npm NuGet PyPI; do test -s "/out/opt/ratifyr/data/osv/osv-scalibr/$e/all.zip" || { echo "OSV db missing for $e" >&2; exit 1; }; done; \
+    date -u +%Y-%m-%dT%H:%M:%SZ > /out/opt/ratifyr/data/osv/DOWNLOADED_AT; \
+    chmod -R a+rX,go-w,a-x+X /out/opt/ratifyr/data/osv
+
+# ---- semgrep rule packs at the lock's commit SHAs: LICENSE checked against the lock, no non-permissive text ----
+FROM ubuntu:24.04 AS rules
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git jq \
+    && rm -rf /var/lib/apt/lists/*
+COPY tools.lock.json /lock.json
+RUN set -eux; R=/out/opt/ratifyr/codescan/semgrep-rules; mkdir -p "$R" /out/licenses; : > "$R/MANIFEST"; \
+    for key in $(jq -r '.rule_packs | keys[]' /lock.json); do \
+      url="$(jq -r ".rule_packs[\"$key\"].package" /lock.json)"; sha="$(jq -r ".rule_packs[\"$key\"].currentDigest" /lock.json)"; \
+      lsha="$(jq -r ".rule_packs[\"$key\"].license_sha256" /lock.json)"; pack="$(basename "$url" .git)"; \
+      git clone -q --filter=blob:none "$url" "/tmp/$pack"; git -C "/tmp/$pack" checkout -q "$sha"; \
+      echo "$lsha  /tmp/$pack/LICENSE" | sha256sum -c - >/dev/null || { echo "rule pack $pack LICENSE does not match the lock" >&2; exit 1; }; \
+      mkdir -p "$R/$pack" "/out/licenses/semgrep-rules-$pack"; cp "/tmp/$pack/LICENSE" "$R/$pack/LICENSE"; cp "/tmp/$pack/LICENSE" "/out/licenses/semgrep-rules-$pack/LICENSE"; \
+      for sub in $(jq -r ".rule_packs[\"$key\"].subdirs[]" /lock.json); do cp -r "/tmp/$pack/$sub" "$R/$pack/"; done; \
+      echo "$url $sha $(jq -r ".rule_packs[\"$key\"].license" /lock.json)" >> "$R/MANIFEST"; rm -rf "/tmp/$pack"; \
+    done; \
+    find "$R" -name '*.test.*' -delete; \
+    hits="$(find "$R" \( -name '*.yaml' -o -name '*.yml' \) -exec grep -lEi 'Semgrep Rules License|Commons Clause' {} + || true)"; \
+    [ -z "$hits" ] || { echo "non-permissive rule text made it into the image: $hits" >&2; exit 1; }; \
+    test -n "$(find "$R" \( -name '*.yaml' -o -name '*.yml' \) -print -quit)"; \
+    chmod -R a+rX,go-w /out
+
+# ---- Python scanners: one venv, every wheel hash-checked (--require-hashes), the package installed into it ----
+FROM ubuntu:24.04 AS pytools
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates curl jq \
+    && rm -rf /var/lib/apt/lists/*
+COPY codescan/requirements.txt /requirements.txt
+COPY tools.lock.json /lock.json
+# License text: from the wheel's dist-info, else (semgrep's wheel carries none) the lock's license_url
+# at the pinned tag, checked against license_sha256.
+RUN set -eux; V=/opt/ratifyr/codescan/venv; python3 -m venv --copies "$V"; rm "$V/lib64"; \
+    "$V/bin/pip" install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /requirements.txt; \
+    mkdir -p /out/licenses; site="$("$V/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"; \
+    for t in semgrep checkov bandit lizard interrogate; do \
+      set -- "$site/$t"-*.dist-info; d="$1"; mkdir -p "/out/licenses/$t"; \
+      find "$d" \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -type f -exec cp {} "/out/licenses/$t/" \; ; \
+      if [ -z "$(find "/out/licenses/$t" -mindepth 1 -print -quit)" ]; then \
+        url="$(jq -r ".tools[\"$t\"].license_url // empty" /lock.json | sed "s/{version}/$(jq -r ".tools[\"$t\"].version" /lock.json)/g")"; \
+        [ -n "$url" ] || { echo "no license file in $d and no license_url in the lock for $t" >&2; exit 1; }; \
+        curl -fsSL --retry 3 -o "/out/licenses/$t/LICENSE" "$url"; \
+        echo "$(jq -r ".tools[\"$t\"].license_sha256" /lock.json)  /out/licenses/$t/LICENSE" | sha256sum -c - >/dev/null \
+          || { echo "LICENSE sha256 mismatch for $t" >&2; exit 1; }; \
+      fi; \
+      [ -s "/out/licenses/$t/LICENSE" ] || { set -- "/out/licenses/$t"/*; cp "$1" "/out/licenses/$t/LICENSE"; }; \
+    done; \
+    find "$V" -name '__pycache__' -prune -exec rm -rf {} +
+COPY codescan/src/codescan /opt/ratifyr/codescan/codescan-src
+RUN set -eux; site="$(/opt/ratifyr/codescan/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"; \
+    find /opt/ratifyr/codescan/codescan-src -name '__pycache__' -prune -exec rm -rf {} +; \
+    mv /opt/ratifyr/codescan/codescan-src "$site/codescan"; chmod -R a+rX,go-w /opt/ratifyr/codescan/venv
+
+# ---- Node scanners: node binary + one integrity-pinned npm tree (eslint-security toolchain and jscpd) ----
+FROM ${NODE_IMAGE} AS nodetools
+ARG NODE_LICENSE_SHA256=c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4
+WORKDIR /opt/ratifyr/codescan/lint
+COPY codescan/lint/package.json codescan/lint/package-lock.json codescan/lint/eslint.config.mjs ./
+COPY tools.lock.json /lock.json
+COPY codescan/lint/licenses.mjs /licenses.mjs
+# No symlinks under /opt/ratifyr (scanbase's selftest flags any o+w path): the tools run as
+# `node <package script>`, so the node_modules/.bin links go; the venv is made with --copies.
+RUN set -eux; npm ci --ignore-scripts --no-audit --no-fund --omit=dev; find node_modules -type l -delete; \
+    mkdir -p /out/licenses /opt/ratifyr/codescan/node/bin; cp /usr/local/bin/node /opt/ratifyr/codescan/node/bin/node; \
+    for p in eslint eslint-plugin-security eslint-plugin-sonarjs typescript; do \
+      mkdir -p "/out/licenses/$p"; find "node_modules/$p" -maxdepth 1 \( -iname 'LICEN[CS]E*' -o -iname 'NOTICE*' \) -type f -exec cp {} "/out/licenses/$p/" \; ; \
+      [ -s "/out/licenses/$p/LICENSE" ] || { set -- "/out/licenses/$p"/*; cp "$1" "/out/licenses/$p/LICENSE"; }; \
+    done; \
+    NODE_LICENSE_SHA256="$NODE_LICENSE_SHA256" node /licenses.mjs; \
+    chmod -R a+rX,go-w /opt/ratifyr/codescan /out
+
+# ---- data: SBOM of everything codescan adds plus scanbase's tools, generated notices, manifest ----
+FROM ubuntu:24.04 AS data
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends python3 jq ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=scanbase /opt/ratifyr/tools/syft/bin/syft /usr/local/bin/syft
+COPY --from=scanbase /licenses /out/licenses
+COPY --from=scanbase /opt/ratifyr/tools /scan/opt/ratifyr/tools
+COPY --from=fetch /out/opt/ratifyr/tools /scan/opt/ratifyr/tools
+COPY --from=fetch /out/licenses /out/licenses
+COPY --from=rules /out/licenses /out/licenses
+COPY --from=pytools /out/licenses /out/licenses
+COPY --from=nodetools /out/licenses /out/licenses
+COPY --from=pytools /opt/ratifyr/codescan/venv /scan/opt/ratifyr/codescan/venv
+COPY --from=nodetools /opt/ratifyr/codescan /scan/opt/ratifyr/codescan
+COPY --from=osvdb /out/opt/ratifyr/data/osv/DOWNLOADED_AT /osv-downloaded-at
+COPY tools.lock.json /lock.json
+COPY scripts/notices.py /notices.py
+COPY codescan/preamble.md /preamble.md
+RUN set -eux; mkdir -p /out/opt/ratifyr/codescan; \
+    SYFT_CHECK_FOR_APP_UPDATE=false syft scan dir:/scan -o spdx-json=/tmp/sbom.spdx.json --quiet; \
+    python3 /notices.py --sbom /tmp/sbom.spdx.json --licenses /out/licenses --out /out/licenses/THIRD-PARTY-NOTICES.md --preamble /preamble.md; \
+    cp /tmp/sbom.spdx.json /out/opt/ratifyr/codescan/sbom.spdx.json; \
+    jq -n --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg osv "$(cat /osv-downloaded-at)" --slurpfile lock /lock.json \
+       '{image:"codescan", built_at:$now, tools:(($lock[0].tools|with_entries(select(.key|IN("semgrep","checkov","bandit","lizard","interrogate","jscpd","eslint","osv-scanner","scc","gitleaks"))))|map_values(.version)), rule_packs:($lock[0].rule_packs|map_values(.currentDigest)), databases:{osv:{downloaded_at:$osv}}}' \
+       > /out/opt/ratifyr/codescan/manifest.json; \
+    jq -r '.tools|to_entries[]|"\(.key) \(.value)"' /out/opt/ratifyr/codescan/manifest.json > /out/opt/ratifyr/codescan/tools.txt; \
+    chmod -R a+rX /out
+
+# ---- final ----
+FROM scanbase
+LABEL org.opencontainers.image.title="codescan" \
+      org.opencontainers.image.description="Static code scanners (semgrep with MIT rule packs, checkov, bandit, eslint-security, jscpd, lizard, interrogate, osv-scanner, gitleaks, scc, trivy, syft) as one CLI: JSON, SARIF, Markdown. Part of ratifyr/images (MIT)." \
+      org.opencontainers.image.source="https://github.com/ratifyr/images" \
+      org.opencontainers.image.vendor="Bancroftway Systems" \
+      org.opencontainers.image.licenses="MIT"
+USER 0
+# python3 for the venv, git for the scan's `git check-ignore` (the same nested .gitignore rule the agent
+# applies). The chiselled base swap replaces this apt line with ratifyr-base/python plus a git slice.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives
+COPY --from=fetch /out/opt/ratifyr/tools /opt/ratifyr/tools
+COPY --from=osvdb /out/opt/ratifyr/data/osv /opt/ratifyr/data/osv
+COPY --from=rules /out/opt/ratifyr/codescan/semgrep-rules /opt/ratifyr/codescan/semgrep-rules
+COPY --from=pytools /opt/ratifyr/codescan/venv /opt/ratifyr/codescan/venv
+COPY --from=nodetools /opt/ratifyr/codescan/lint /opt/ratifyr/codescan/lint
+COPY --from=nodetools /opt/ratifyr/codescan/node /opt/ratifyr/codescan/node
+COPY --from=data /out/opt/ratifyr/codescan/ /opt/ratifyr/codescan/
+COPY --from=data /out/licenses /licenses
+COPY --chmod=0755 codescan/bin/ /opt/ratifyr/codescan/bin/
+COPY codescan/smoke/ /opt/ratifyr/codescan/smoke/
+# semgrep prefixes every rule id with its --config path; the agent's ids (and the finding keys and scan-policy
+# scopes built on them) read opt.aidw.semgrep-rules.<pack>..., so the packs answer at that path too.
+RUN mkdir -p /opt/aidw && ln -s /opt/ratifyr/codescan/semgrep-rules /opt/aidw/semgrep-rules
+ENV PATH="/opt/ratifyr/codescan/bin:/opt/ratifyr/bin:/opt/ratifyr/codescan/node/bin:/opt/ratifyr/tools/trivy/bin:/opt/ratifyr/tools/syft/bin:/opt/ratifyr/tools/grype/bin:/opt/ratifyr/tools/cosign/bin:/opt/ratifyr/tools/gitleaks/bin:/opt/ratifyr/tools/scc/bin:/opt/ratifyr/tools/osv-scanner/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    SEMGREP_SEND_METRICS=off \
+    SEMGREP_ENABLE_VERSION_CHECK=0 \
+    npm_config_update_notifier=false \
+    npm_config_fund=false \
+    PYTHONDONTWRITEBYTECODE=1
+USER 10001
+WORKDIR /work
+ENTRYPOINT ["/opt/ratifyr/codescan/bin/codescan"]
+CMD ["version"]

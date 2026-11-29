@@ -1,0 +1,4 @@
+#!/bin/sh
+# imagescan entrypoint: the stdlib CLI under /opt/ratifyr/imagescan/lib; -I keeps the scanned tree's cwd and
+# PYTHON* env out of sys.path. POSIX sh so the chiselled base swap (no bash) runs it unchanged.
+exec /usr/bin/python3 -I -c 'import sys; sys.path.insert(0, "/opt/ratifyr/imagescan/lib"); from imagescan.__main__ import main; sys.exit(main())' "$@"

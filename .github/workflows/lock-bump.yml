@@ -1,0 +1,52 @@
+# Renovate (the GitHub App) opens the lock-bump PRs. On those PRs this workflow re-resolves the
+# sha256 fields from the upstream checksum files, verifies the declared signatures (a signed upstream
+# that does not verify fails the PR), regenerates the per-tool notices for changed entries and
+# commits them to the PR branch. Same-repository branches only; a fork PR gets no token.
+name: lock-bump
+on:
+  pull_request:
+    paths: [tools.lock.json]
+  schedule:
+    - cron: "17 2 * * *" # nightly guard: the lock still matches the upstream checksum files
+permissions: {}
+jobs:
+  refresh-and-verify:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+          persist-credentials: true
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: re-resolve sha256 from the upstream checksum files
+        run: python3 scripts/lock-refresh.py
+      - name: verify upstream signatures (D11)
+        env:
+          GH_TOKEN: ${{ github.token }} # gh attestation verify (uv, gh)
+        run: |
+          sudo apt-get -qq install -y minisign >/dev/null # mise's checksums
+          scripts/verify-upstream.sh
+      - name: notices for changed entries
+        # go-licenses / cargo about at the pinned source tag -> notices/<tool>-<version>.md; wired in the
+        # next Phase 1b step once the per-tool THIRD-PARTY.md layout is agreed. The build already
+        # ships each tool's upstream LICENSE under /licenses/<tool>/.
+        run: |
+          mkdir -p notices
+          git diff --quiet -- tools.lock.json || echo "lock changed; per-tool module notices are regenerated here in the next step"
+      - name: commit refreshed hashes to the PR branch
+        if: github.event_name == 'pull_request'
+        run: |
+          git config user.name "lock-bump[bot]"
+          git config user.email "lock-bump@users.noreply.github.com"
+          git add tools.lock.json notices
+          if ! git diff --cached --quiet; then
+            git commit -m "lock: refresh sha256 from upstream checksums"
+            git push
+          fi
+      - name: nightly guard
+        if: github.event_name == 'schedule'
+        run: python3 scripts/lock-refresh.py --check

@@ -1,0 +1,6 @@
+{
+  "image": "base-node",
+  "tools": [
+    {"name": "node", "path": "/usr/local/bin/node", "version_from": "base-node/Dockerfile node:22-slim digest"}
+  ]
+}

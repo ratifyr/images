@@ -1,0 +1,56 @@
+# Weekly: red when any pin is more than 30 days behind the latest stable upstream release, when the
+# newest published scanbase DB is older than 2 days, or when a published v* image has no
+# <image>-sources:<tag> artifact. Writes badges/drift.json (shields endpoint) on the badges branch.
+name: drift
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - name: pin age vs latest stable (github-releases entries)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/drift-pins.py > drift.txt; cat drift.txt
+      - name: newest scanbase DB age and the sources artifact of every v* image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -e
+          if docker pull -q "ghcr.io/$OWNER/scanbase:latest"; then
+            docker run --rm --entrypoint cat "ghcr.io/$OWNER/scanbase:latest" /opt/ratifyr/manifest.json > manifest.json
+            python3 scripts/drift-data.py manifest.json >> drift.txt
+          else
+            echo "scanbase:latest could not be pulled, so its DB age is unknown" >> drift.txt  # unknown is red
+          fi
+          for img in base base-python base-node toolchain scanbase codescan imagescan appscan; do
+            for tag in $(gh api "orgs/$OWNER/packages/container/$img/versions" --jq '.[].metadata.container.tags[]' 2>/dev/null | grep -E '^v[0-9]' || true); do
+              oras manifest fetch "ghcr.io/$OWNER/$img-sources:$tag" >/dev/null 2>&1 || echo "$img:$tag has no -sources:$tag artifact" >> drift.txt
+            done
+          done
+          cat drift.txt
+      - name: badge + verdict
+        run: |
+          mkdir -p badges
+          if grep -q . drift.txt; then
+            echo '{"schemaVersion":1,"label":"drift","message":"red","color":"red"}' > badges/drift.json; red=1
+          else
+            echo '{"schemaVersion":1,"label":"drift","message":"none","color":"brightgreen"}' > badges/drift.json; red=0
+          fi
+          git config user.name "drift[bot]"
+          git config user.email "drift@users.noreply.github.com"
+          (git fetch origin badges && git checkout badges) || git checkout --orphan badges
+          git add badges/drift.json
+          git commit -qm "drift $(date -u +%F)" && git push origin badges || true
+          exit $red

@@ -1,0 +1,390 @@
+"""imagescan CLI.
+  imagescan scan <image-ref|image.tar> --policy FILE [--sbom OUT] [--dockerfile FILE] [--format json|md] [--out FILE]
+  imagescan notices <notices.py arguments...>      the shared THIRD-PARTY-NOTICES generator
+  imagescan version | tools | selftest | selfcheck | smoke [dir]
+Exit: 0 every check passed, 1 a gating check failed, 2 a check could not run (the result is incomplete).
+
+<image.tar> is `docker save` output (docker-archive or OCI layout) and needs nothing else. An image
+reference is read from the Docker daemon: mount /var/run/docker.sock and run with access to it
+(`--user 0`, or `--group-add <the socket's gid>`).
+
+Checks, each from the policy file (policies/*.json; schema in the README):
+  size      the unpacked filesystem -- the sum of the image's uncompressed layers (`docker history`
+            sizes for a reference) -- against max_size_mb
+  trivy     vuln/secret/misconfig at the policy's severity floor, unfixed ignored, with the caller's
+            per-image ignore file mounted where the policy names it (missing file = incomplete)
+  dockle    at the policy's exit level, with its accepted file names and ignored checkpoints
+  hadolint  only with --dockerfile
+  sbom      only with --sbom: SPDX JSON written with the release syft settings (syft-image.yaml); not a
+            gate -- the release's license gate (scripts/image-license-gate.sh) judges this file
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import http.client
+import json
+import os
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+from urllib.parse import quote
+
+HOME = Path(os.environ.get("IMAGESCAN_HOME", "/opt/ratifyr/imagescan"))
+SYFT_CONFIG = HOME / "syft-image.yaml"
+POLICY_KEYS = {"image", "max_size_mb", "trivy", "dockle", "hadolint"}
+SEVERITIES = ("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL")
+
+
+# --- policy ------------------------------------------------------------------------------------------
+
+def policy_problems(p: dict) -> list[str]:
+    """Every reason a policy document is unusable; [] when it is valid. Unknown keys are typos: refused."""
+    out = [f"unknown key {k!r}" for k in sorted(set(p) - POLICY_KEYS)]
+    if not isinstance(p.get("image"), str) or not p.get("image"):
+        out.append("image: a non-empty name is required")
+    if not isinstance(p.get("max_size_mb"), int) or p.get("max_size_mb", 0) <= 0:
+        out.append("max_size_mb: a positive integer is required")
+    trivy = p.get("trivy") or {}
+    if not trivy.get("severity") or any(s not in SEVERITIES for s in str(trivy.get("severity")).split(",")):
+        out.append(f"trivy.severity: a comma list of {','.join(SEVERITIES)} is required")
+    for section in ("trivy", "dockle"):
+        if not (p.get(section) or {}).get("timeout"):
+            out.append(f"{section}.timeout is required")
+    if (p.get("dockle") or {}).get("exit_level", "warn") not in ("info", "warn", "fatal"):
+        out.append("dockle.exit_level: info, warn or fatal")
+    if trivy.get("java_db", "skip") not in ("skip", "download"):
+        out.append("trivy.java_db: skip or download")
+    skip = trivy.get("skip_files", [])
+    if not isinstance(skip, list) or not all(isinstance(s, str) and s.strip() for s in skip):
+        out.append("trivy.skip_files: a list of path globs")
+    return out
+
+
+def load_policy(path: str) -> dict:
+    p = json.loads(Path(path).read_text(encoding="utf-8"))
+    problems = policy_problems(p)
+    if problems:
+        raise SystemExit(f"imagescan: invalid policy {path}:\n  " + "\n  ".join(problems))
+    return p
+
+
+# --- size --------------------------------------------------------------------------------------------
+
+def _unpacked(t: tarfile.TarFile, name: str) -> int:
+    """A layer blob's uncompressed size: gzip is streamed and counted, a plain tar is its own size."""
+    m = t.getmember(name)
+    f = t.extractfile(m)
+    head = f.read(4)
+    f.seek(0)
+    if head[:2] == b"\x1f\x8b":
+        n = 0
+        with gzip.GzipFile(fileobj=f) as g:
+            while chunk := g.read(1 << 20):
+                n += len(chunk)
+        return n
+    if head == b"\x28\xb5\x2f\xfd":
+        raise ValueError(f"layer {name} is zstd-compressed, which this check cannot unpack")
+    return m.size
+
+
+def _oci_layers(t: tarfile.TarFile) -> list[str]:
+    blob = lambda d: "blobs/" + d.replace(":", "/", 1)  # noqa: E731
+    doc = json.load(t.extractfile("index.json"))
+    for _ in range(3):  # ponytail: follows the first manifest of an index; pick by platform if multi-arch tars appear
+        desc = doc["manifests"][0]
+        doc = json.load(t.extractfile(blob(desc["digest"])))
+        if "layers" in doc:
+            return [blob(layer["digest"]) for layer in doc["layers"]]
+    raise ValueError("index.json leads to no image manifest")
+
+
+def tar_bytes(path: str) -> int:
+    with tarfile.open(path) as t:
+        names = set(t.getnames())
+        layers = json.load(t.extractfile("manifest.json"))[0]["Layers"] if "manifest.json" in names else _oci_layers(t)
+        return sum(_unpacked(t, name) for name in layers)
+
+
+class _UnixHTTP(http.client.HTTPConnection):
+    def __init__(self, sock_path: str):
+        super().__init__("localhost", timeout=60)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.connect(self._sock_path)
+
+
+def daemon_bytes(ref: str) -> int:
+    """The sum of `docker history` sizes, from the daemon's API over its socket."""
+    host = os.environ.get("DOCKER_HOST", "unix:///var/run/docker.sock")
+    if not host.startswith("unix://"):
+        raise ValueError(f"DOCKER_HOST {host} is not a unix socket")
+    conn = _UnixHTTP(host.removeprefix("unix://"))
+    conn.request("GET", f"/images/{quote(ref, safe='/:@')}/history")
+    r = conn.getresponse()
+    body = r.read()
+    if r.status != 200:
+        raise ValueError(f"daemon answered {r.status} for {ref}: {body[:200]!r}")
+    return sum(int(layer.get("Size") or 0) for layer in json.loads(body))
+
+
+def check_size(target: str, is_tar: bool, policy: dict) -> dict:
+    try:
+        n = tar_bytes(target) if is_tar else daemon_bytes(target)
+    except (OSError, ValueError, KeyError, tarfile.TarError) as exc:
+        return {"name": "size", "status": "error", "detail": str(exc)}
+    mb, cap = n // 1_000_000, policy["max_size_mb"]
+    return {"name": "size", "status": "pass" if mb <= cap else "fail", "detail": f"{mb} MB unpacked (budget {cap} MB)"}
+
+
+# --- tools -------------------------------------------------------------------------------------------
+
+def _run(argv: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, check=False, env=env)
+
+
+def _trivy_cache(policy_trivy: dict, work: Path) -> tuple[list[str], dict | None]:
+    """trivy's cache flags and env. The baked vulnerability DB is always the one used (scanbase's,
+    refreshed daily). An image with Java archives also needs trivy's Java DB, which is not baked: with
+    `java_db: download` a scratch cache links the baked DB and downloads the Java DB into itself (network
+    needed); with the default `skip` trivy fails on the first jar it meets -- the result is incomplete."""
+    if policy_trivy.get("java_db", "skip") != "download":
+        return [], None
+    cache = work / "trivy-cache"
+    cache.mkdir()
+    (cache / "db").symlink_to(Path(os.environ.get("TRIVY_CACHE_DIR", "/opt/ratifyr/data/trivy")) / "db")
+    return ["--cache-dir", str(cache)], {**os.environ, "TRIVY_SKIP_JAVA_DB_UPDATE": "false"}
+
+
+def trivy_counts(doc: dict) -> dict:
+    counts: dict[str, int] = {}
+    for res in doc.get("Results") or []:
+        for kind in ("Vulnerabilities", "Secrets", "Misconfigurations"):
+            for f in res.get(kind) or []:
+                if kind == "Misconfigurations" and f.get("Status") != "FAIL":
+                    continue
+                counts[f.get("Severity", "UNKNOWN")] = counts.get(f.get("Severity", "UNKNOWN"), 0) + 1
+    return counts
+
+
+def check_trivy(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
+    t = policy["trivy"]
+    ignore = t.get("ignorefile")
+    if ignore and not Path(ignore).is_file():
+        return {"name": "trivy", "status": "error", "detail": f"the policy names the ignore file {ignore}, which is not mounted"}
+    out = work / "trivy.json"
+    argv = ["trivy", "image", "--scanners", t.get("scanners", "vuln,secret,misconfig"), "--severity", t["severity"],
+            "--timeout", t["timeout"], "--exit-code", "1", "--format", "json", "--output", str(out), "--skip-check-update"]
+    argv += ["--ignore-unfixed"] if t.get("ignore_unfixed", True) else []
+    argv += ["--ignorefile", ignore] if ignore else []
+    # Files that are not the image's software: a tool's own known-bad test fixtures, and the SBOM files an
+    # image ships about binaries trivy already scans directly (otherwise every finding counts twice).
+    argv += [a for f in t.get("skip_files", []) for a in ("--skip-files", f)]
+    cache_flags, env = _trivy_cache(t, work)
+    argv += cache_flags
+    argv += ["--input", target] if is_tar else [target]
+    r = _run(argv, env)
+    if r.returncode not in (0, 1) or not out.is_file():
+        return {"name": "trivy", "status": "error", "detail": (r.stderr or r.stdout).strip()[-600:]}
+    counts = trivy_counts(json.loads(out.read_text(encoding="utf-8")))
+    return {"name": "trivy", "status": "pass" if r.returncode == 0 else "fail",
+            "detail": f"{sum(counts.values())} findings at {t['severity']}: {counts}" if counts else f"none at {t['severity']}"}
+
+
+def check_dockle(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
+    d = policy["dockle"]
+    out = work / "dockle.json"
+    argv = ["dockle", "--exit-code", "1", "--exit-level", d.get("exit_level", "warn"), "--timeout", d["timeout"],
+            "--format", "json", "--output", str(out)]
+    for f in d.get("accept_files", []):
+        argv += ["--accept-file", f]
+    for c in d.get("ignore", []):
+        argv += ["--ignore", c]
+    argv += ["--input", target] if is_tar else [target]
+    r = _run(argv)
+    if r.returncode not in (0, 1) or not out.is_file():
+        return {"name": "dockle", "status": "error", "detail": (r.stderr or r.stdout).strip()[-600:]}
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    gating = [f"{x.get('code')} {x.get('level')}: {x.get('title')}" for x in doc.get("details") or []
+              if x.get("level") in ("FATAL", "WARN")]
+    return {"name": "dockle", "status": "pass" if r.returncode == 0 else "fail",
+            "detail": {"summary": doc.get("summary", {}), "fatal_and_warn": gating}}
+
+
+def check_hadolint(dockerfile: str, policy: dict) -> dict:
+    h = policy.get("hadolint") or {}
+    argv = ["hadolint", "--failure-threshold", h.get("failure_threshold", "warning"), "-f", "json"]
+    for c in h.get("ignore", []):
+        argv += ["--ignore", c]
+    r = _run([*argv, dockerfile])
+    try:
+        findings = json.loads(r.stdout or "[]")
+    except json.JSONDecodeError:
+        return {"name": "hadolint", "status": "error", "detail": (r.stderr or r.stdout).strip()[-600:]}
+    return {"name": "hadolint", "status": "pass" if r.returncode == 0 else "fail",
+            "detail": [f"{f['code']} line {f['line']}: {f['message']}" for f in findings][:20] or "no findings"}
+
+
+def write_sbom(target: str, is_tar: bool, out: str) -> dict:
+    if is_tar:
+        with tarfile.open(target) as t:
+            src = ("docker-archive:" if "manifest.json" in t.getnames() else "oci-archive:") + target
+    else:
+        src = "docker:" + target
+    r = _run(["syft", "scan", src, "-c", str(SYFT_CONFIG), "-q", "-o", f"spdx-json={out}"])
+    ok = r.returncode == 0 and Path(out).is_file()
+    return {"name": "sbom", "status": "pass" if ok else "error", "detail": out if ok else (r.stderr or r.stdout).strip()[-600:]}
+
+
+# --- scan --------------------------------------------------------------------------------------------
+
+def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | None = None) -> dict:
+    is_tar = Path(target).is_file()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        checks = [check_size(target, is_tar, policy), check_trivy(target, is_tar, policy, work),
+                  check_dockle(target, is_tar, policy, work)]
+        checks += [check_hadolint(dockerfile, policy)] if dockerfile else []
+        checks += [write_sbom(target, is_tar, sbom)] if sbom else []
+    failed = [c["name"] for c in checks if c["status"] == "fail"]
+    errors = [c["name"] for c in checks if c["status"] == "error"]
+    status = "incomplete" if errors else ("fail" if failed else "pass")
+    return {"image": target, "policy": policy["image"], "checks": checks,
+            "summary": {"status": status, "failed": failed, "errors": errors}}
+
+
+def exit_code(result: dict) -> int:
+    return {"pass": 0, "fail": 1, "incomplete": 2}[result["summary"]["status"]]
+
+
+def markdown(result: dict) -> str:
+    s = result["summary"]
+    lines = [f"# imagescan: {result['image']} (policy {result['policy']})", "", f"Result: **{s['status']}**.", "",
+             "| Check | Status | Detail |", "|---|---|---|"]
+    lines += [f"| {c['name']} | {c['status']} | {str(c['detail']).replace('|', '/')} |" for c in result["checks"]]
+    return "\n".join(lines) + "\n"
+
+
+# --- self-check (offline, no tools): `imagescan selfcheck` --------------------------------------------
+
+def selfcheck() -> None:
+    good = {"image": "x", "max_size_mb": 1, "trivy": {"severity": "HIGH,CRITICAL", "timeout": "1m"}, "dockle": {"timeout": "1m"}}
+    assert policy_problems(good) == []
+    assert any("unknown key" in p for p in policy_problems({**good, "max_size": 1}))
+    assert any("severity" in p for p in policy_problems({**good, "trivy": {"severity": "HIGH,SEVERE", "timeout": "1m"}}))
+    assert any("java_db" in p for p in policy_problems({**good, "trivy": {**good["trivy"], "java_db": "fetch"}}))
+    assert any("skip_files" in p for p in policy_problems({**good, "trivy": {**good["trivy"], "skip_files": "x/**"}}))
+    assert policy_problems({**good, "trivy": {**good["trivy"], "skip_files": ["opt/x/smoke/**"]}}) == []
+    for f in sorted((HOME / "policies").glob("*.json")) if (HOME / "policies").is_dir() else []:
+        assert policy_problems(json.loads(f.read_text(encoding="utf-8"))) == [], f
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = Path(tmp, "bad.tar")
+        build_smoke_tar(bad, "4.17.20", gzip_layer=True)
+        assert 0 < tar_bytes(str(bad)) < 100_000, tar_bytes(str(bad))
+        assert check_size(str(bad), True, {**good, "max_size_mb": 1})["status"] == "pass"
+    counts = trivy_counts({"Results": [{"Vulnerabilities": [{"Severity": "HIGH"}], "Misconfigurations": [
+        {"Severity": "HIGH", "Status": "PASS"}, {"Severity": "LOW", "Status": "FAIL"}]}]})
+    assert counts == {"HIGH": 1, "LOW": 1}, counts
+    assert exit_code({"summary": {"status": "incomplete"}}) == 2
+    print("imagescan selfcheck: ok")
+
+
+# --- smoke (L1): a known-bad image tar and its clean twin, built here ----------------------------------
+
+def build_smoke_tar(path: Path, lodash: str, gzip_layer: bool = False) -> None:
+    """A one-layer docker-archive whose only package is lodash at `lodash` (4.17.20: known HIGH)."""
+    import hashlib
+    import io
+    import platform
+
+    def add(t: tarfile.TarFile, name: str, data: bytes) -> None:
+        info = tarfile.TarInfo(name)
+        info.size, info.mtime, info.mode = len(data), 1767225600, 0o644
+        t.addfile(info, io.BytesIO(data))
+
+    layer = io.BytesIO()
+    with tarfile.open(fileobj=layer, mode="w") as t:
+        add(t, "app/node_modules/lodash/package.json", json.dumps({"name": "lodash", "version": lodash, "license": "MIT"}).encode())
+    raw = layer.getvalue()
+    diff_id = hashlib.sha256(raw).hexdigest()
+    blob = gzip.compress(raw, mtime=0) if gzip_layer else raw
+    arch = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), "amd64")
+    config = json.dumps({"architecture": arch, "os": "linux", "config": {"User": "10001", "Env": ["PATH=/usr/bin"]},
+                         "rootfs": {"type": "layers", "diff_ids": [f"sha256:{diff_id}"]},
+                         "history": [{"created": "2026-01-01T00:00:00Z", "created_by": "imagescan smoke"}]}).encode()
+    cfg = hashlib.sha256(config).hexdigest() + ".json"
+    manifest = json.dumps([{"Config": cfg, "RepoTags": [f"imagescan-smoke:{lodash}"], "Layers": [f"{diff_id}/layer.tar"]}]).encode()
+    with tarfile.open(path, "w") as t:
+        add(t, cfg, config)
+        add(t, f"{diff_id}/layer.tar", blob)
+        add(t, "manifest.json", manifest)
+
+
+def smoke(fixtures: Path) -> int:
+    policy = load_policy(str(fixtures / "policy.json"))
+    expect = json.loads((fixtures / "expectations.json").read_text(encoding="utf-8"))
+    fail = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for case, want in expect["cases"].items():
+            tar = Path(tmp, f"{case}.tar")
+            build_smoke_tar(tar, want["lodash"])
+            result = scan(str(tar), policy)
+            got = (exit_code(result), result["summary"]["failed"])
+            ok = got == (want["exit"], want["failed"])
+            fail |= not ok
+            print(f"{'ok  ' if ok else 'FAIL'} {case}: exit {got[0]} failed {got[1]} (want {want['exit']} {want['failed']})")
+            if not ok:
+                print(markdown(result))
+    print("imagescan smoke OK" if not fail else "imagescan smoke FAILED")
+    return 1 if fail else 0
+
+
+# --- main --------------------------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["notices"]:  # pass everything through to the shared generator
+        return subprocess.call([sys.executable, "-I", str(HOME / "lib" / "notices.py"), *argv[1:]])
+    ap = argparse.ArgumentParser(prog="imagescan")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sc = sub.add_parser("scan")
+    sc.add_argument("target", help="image reference (needs the daemon socket) or docker save tar")
+    sc.add_argument("--policy", required=True)
+    sc.add_argument("--sbom", help="also write the SPDX SBOM here (release syft settings)")
+    sc.add_argument("--dockerfile", help="also lint this Dockerfile with hadolint")
+    sc.add_argument("--format", choices=("json", "md"), default="json")
+    sc.add_argument("--out")
+    sm = sub.add_parser("smoke")
+    sm.add_argument("dir", nargs="?", default=str(HOME / "smoke"))
+    for name in ("version", "tools", "selftest", "selfcheck"):
+        sub.add_parser(name)
+    args = ap.parse_args(argv)
+    if args.cmd == "version":
+        sys.stdout.write((HOME / "manifest.json").read_text(encoding="utf-8"))
+        return 0
+    if args.cmd == "tools":
+        sys.stdout.write((HOME / "tools.txt").read_text(encoding="utf-8"))
+        return 0
+    if args.cmd == "selftest":
+        return subprocess.call([str(HOME / "bin" / "selftest.sh")])
+    if args.cmd == "selfcheck":
+        selfcheck()
+        return 0
+    if args.cmd == "smoke":
+        return smoke(Path(args.dir))
+    result = scan(args.target, load_policy(args.policy), args.sbom, args.dockerfile)
+    text = json.dumps(result, indent=2) + "\n" if args.format == "json" else markdown(result)
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    return exit_code(result)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

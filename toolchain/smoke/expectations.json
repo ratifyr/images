@@ -1,0 +1,14 @@
+{
+  "_doc": "L1 toolchain smoke cases (toolchain/smoke/smoke): every baked SDK major scaffolds, builds and tests, and the version that ran has that major; the stack cases are the cheapest real scaffold per ecosystem from ratifyr/stacks' tech_stacks documents. Majors follow tools.lock.json `sdks` -- change them in the same commit as an SDK add/drop. expect is pass for every baked major; a case marked fail documents a known break with its reason.",
+  "cases": [
+    {"name": "dotnet-11-xunit", "kind": "dotnet-xunit", "major": "11", "expect": "pass"},
+    {"name": "dotnet-10-xunit", "kind": "dotnet-xunit", "major": "10", "expect": "pass"},
+    {"name": "node-26-test", "kind": "node-test", "major": "26", "expect": "pass"},
+    {"name": "node-24-test", "kind": "node-test", "major": "24", "expect": "pass"},
+    {"name": "python-3.15-pytest", "kind": "python-pytest", "major": "3.15", "expect": "pass"},
+    {"name": "python-3.14-pytest", "kind": "python-pytest", "major": "3.14", "expect": "pass"},
+    {"name": "stack-dotnet-webapi", "kind": "dotnet-webapi", "major": "11", "expect": "pass"},
+    {"name": "stack-fastapi", "kind": "fastapi", "major": "3.15", "expect": "pass"},
+    {"name": "stack-nextjs", "kind": "nextjs", "major": "26", "expect": "pass"}
+  ]
+}

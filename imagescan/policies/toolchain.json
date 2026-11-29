@@ -1,0 +1,8 @@
+{
+  "image": "toolchain",
+  "max_size_mb": 3300,
+  "trivy": {"severity": "HIGH,CRITICAL", "timeout": "20m0s", "scanners": "vuln,secret,misconfig", "ignore_unfixed": true,
+            "ignorefile": "/policy/trivyignore-toolchain.yaml"},
+  "dockle": {"timeout": "5m0s", "exit_level": "warn"},
+  "hadolint": {"failure_threshold": "warning", "ignore": ["DL3008"]}
+}

@@ -1,0 +1,145 @@
+#!/usr/bin/python3
+"""L1 smoke for the toolchain image (design section U): the baked SDK matrix actually builds and tests.
+NETWORKED -- the restores (NuGet, npm, PyPI) need the network; see NETWORKED beside this file.
+
+  docker run --rm ratifyr-toolchain:<tag> smoke [expectations.json]
+
+For every case in the expectations file: scaffold the smallest real project for one runtime major,
+build it, run its test, and record which runtime version actually ran. A case passes only when the
+commands succeed AND the version that ran has the expected major -- `mise x node@22` silently falls
+back to the newest Node when 22 is not baked, so an exit code alone proves nothing. The stack cases
+use the scaffold commands ratifyr/stacks' tech_stacks documents give (dotnet new webapi, the FastAPI
+venv + pip, create-next-app + build). Any case whose result differs from its `expect` fails the run.
+Runs on Ubuntu's own python3, stdlib only, as the image's user (uid 10001, HOME=/tmp).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+DEFAULT = "/opt/ratifyr/toolchain/smoke/expectations.json"
+TIMEOUT = 900  # seconds per command; create-next-app + next build is the slowest
+
+
+def run(cmd, cwd, env=None):
+    """(ok, combined output tail) for one command; never raises on a non-zero exit."""
+    p = subprocess.run(cmd, cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True, timeout=TIMEOUT)
+    return p.returncode == 0, (p.stdout + p.stderr)[-1500:]
+
+
+def steps(cwd, *cmds, env=None):
+    """Run commands in order; (ok, tail of the first failure or of the last one)."""
+    for cmd in cmds:
+        ok, out = run(cmd, cwd, env)
+        if not ok:
+            return False, f"{' '.join(cmd)}\n{out}"
+    return True, out
+
+
+def dotnet_sdk(major):
+    """The installed SDK version for `major`, or a version that cannot exist (so dotnet itself reports it)."""
+    ok, out = run(["dotnet", "--list-sdks"], "/")
+    found = [line.split()[0] for line in out.splitlines() if line.startswith(f"{major}.")]
+    return found[-1] if found else f"{major}.0.100"
+
+
+def case_dotnet(d, major, template):
+    sdk = dotnet_sdk(major)
+    with open(os.path.join(d, "global.json"), "w") as f:
+        json.dump({"sdk": {"version": sdk, "rollForward": "latestPatch"}}, f)
+    if template == "xunit":
+        ok, out = steps(d, ["dotnet", "new", "xunit", "-o", "Tests", "-n", "Tests"], ["dotnet", "test", "Tests"])
+    else:  # the stacks' API scaffold: dotnet new webapi -o apps/api -n Api --use-controllers
+        ok, out = steps(d, ["dotnet", "new", "webapi", "-o", "Api", "-n", "Api", "--use-controllers"], ["dotnet", "build", "Api"])
+    found, ver = run(["dotnet", "--version"], d)
+    return ok, ver.strip() if found else "", out
+
+
+def baked_node(d, major):
+    """'' when `node@major` resolves to mise's baked system install, else why not: with the network on,
+    `mise x` downloads a missing major, so a baked major that went missing would otherwise still pass."""
+    _, where = run(["mise", "where", f"node@{major}"], d)
+    system = os.environ.get("MISE_SYSTEM_DATA_DIR", "/usr/local/share/mise")
+    return "" if where.strip().startswith(system + "/") else f"node@{major} is not baked (mise where: {where.strip()})"
+
+
+def case_node(d, major):
+    node = ["mise", "x", f"node@{major}", "--"]
+    with open(os.path.join(d, "smoke.test.mjs"), "w") as f:
+        f.write('import test from "node:test";\nimport assert from "node:assert";\ntest("adds", () => assert.equal(1 + 1, 2));\n')
+    ok, out = steps(d, node + ["npm", "init", "-y"], node + ["node", "--test"])
+    _, ver = run(node + ["node", "-v"], d)
+    not_baked = baked_node(d, major)
+    return ok and not not_baked, ver.strip().lstrip("v"), not_baked or out
+
+
+def case_python(d, minor):
+    env = {"UV_PYTHON_DOWNLOADS": "never"}  # the baked interpreters only, never a download
+    with open(os.path.join(d, "test_smoke.py"), "w") as f:
+        f.write("def test_adds():\n    assert 1 + 1 == 2\n")
+    ok, out = steps(d, ["uv", "venv", "--python", minor, ".venv"], ["uv", "pip", "install", "--python", ".venv", "pytest"],
+                    [".venv/bin/pytest", "-q"], env=env)
+    _, ver = run([".venv/bin/python", "--version"], d)
+    return ok, ver.split()[-1] if ver.split() else "", out
+
+
+def case_fastapi(d, minor):
+    """The FastAPI stack's scaffold: python -m venv .venv, pip install fastapi pytest httpx, a TestClient test."""
+    with open(os.path.join(d, "main.py"), "w") as f:
+        f.write('from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.get("/health")\ndef health():\n    return {"status": "ok"}\n')
+    with open(os.path.join(d, "test_main.py"), "w") as f:
+        f.write("from fastapi.testclient import TestClient\nfrom main import app\n\n\n"
+                "def test_health():\n    assert TestClient(app).get('/health').json() == {'status': 'ok'}\n")
+    ok, out = steps(d, [f"python{minor}", "-m", "venv", ".venv"],
+                    [".venv/bin/pip", "install", "--quiet", "fastapi", "pytest", "httpx"], [".venv/bin/pytest", "-q"])
+    _, ver = run([".venv/bin/python", "--version"], d)
+    return ok, ver.split()[-1] if ver.split() else "", out
+
+
+def case_nextjs(d, major):
+    """The Next.js stacks' scaffold: create-next-app (non-interactive defaults), then a production build."""
+    node = ["mise", "x", f"node@{major}", "--"]
+    ok, out = steps(d, node + ["npx", "--yes", "create-next-app@latest", "web", "--yes", "--use-npm"],
+                    node + ["npm", "--prefix", "web", "run", "build"], env={"NEXT_TELEMETRY_DISABLED": "1"})
+    _, ver = run(node + ["node", "-v"], d)
+    not_baked = baked_node(d, major)
+    return ok and not not_baked, ver.strip().lstrip("v"), not_baked or out
+
+
+KINDS = {
+    "dotnet-xunit": lambda d, m: case_dotnet(d, m, "xunit"),
+    "dotnet-webapi": lambda d, m: case_dotnet(d, m, "webapi"),
+    "node-test": case_node,
+    "python-pytest": case_python,
+    "fastapi": case_fastapi,
+    "nextjs": case_nextjs,
+}
+
+
+def main(path):
+    cases = json.load(open(path))["cases"]
+    failed = []
+    for c in cases:
+        start = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix=f"smoke-{c['name']}-") as d:
+            try:
+                ok, version, out = KINDS[c["kind"]](d, c["major"])
+            except subprocess.TimeoutExpired as e:
+                ok, version, out = False, "", f"timed out: {e.cmd}"
+        right_major = re.match(re.escape(c["major"]) + r"(\.|$)", version or "") is not None
+        result = "pass" if ok and right_major else "fail"
+        line = f"{c['name']:<22} {result:<4} ran {version or '?':<10} want {c['major']:<5} {time.monotonic() - start:5.0f}s"
+        print(line, flush=True)
+        if result != c["expect"]:
+            failed.append(c["name"])
+            print(f"  expected {c['expect']}" + ("" if ok else f"; output tail:\n{out}") +
+                  ("" if right_major or not ok else f"; ran {version}, not major {c['major']}"), flush=True)
+    print(f"toolchain smoke: {len(cases) - len(failed)}/{len(cases)} as expected" + (f"; FAILED: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else DEFAULT))

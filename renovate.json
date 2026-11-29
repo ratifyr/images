@@ -1,0 +1,112 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":disableDependencyDashboard"],
+  "schedule": ["after 1am and before 5am"],
+  "timezone": "UTC",
+  "ignoreUnstable": true,
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "labels": ["lock-bump"],
+  "automergeType": "pr",
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Tools in tools.lock.json: patch/minor automerge once the L0+L1 checks are green and the 7-day cool-off has passed (required checks live in the branch ruleset; verify-upstream runs in lock-bump.yml).",
+      "matchManagers": ["custom.regex"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "Majors wait for a human after L0 + L1 + L1.5.",
+      "matchManagers": ["custom.regex", "docker", "github-actions"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
+    },
+    {
+      "description": "Base-image digests move daily; patch/minor automerge like tools.",
+      "matchManagers": ["docker"],
+      "matchUpdateTypes": ["digest", "pin", "patch", "minor"],
+      "automerge": true
+    },
+    {
+      "description": "Rule packs: the pinned SHA follows the pack's default branch; the license-grep assert at build time stays.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["git-refs"],
+      "automerge": true
+    },
+    {
+      "description": "GitHub Actions pinned by SHA; patch/minor automerge.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
+      "automerge": true,
+      "pinDigests": true
+    },
+    {
+      "description": "toolchain SDKs (tools.lock.json sdks): each entry moves within its own major only (the regex versioning's compatibility group is the major), so N and N-1 never collapse onto one version; a new major is a human PR on its GA day. SDK changes never automerge (L0 + L1 + L1.5 and a human). The fetch checksums (sha512/sha256, python-build-standalone build) are updated in the same PR.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["dotnet-version"],
+      "versioning": "regex:^(?<compatibility>\\d+\\.\\d+)\\.(?<patch>\\d+)$",
+      "automerge": false,
+      "labels": ["lock-bump", "sdk", "needs-human"]
+    },
+    {
+      "description": "toolchain SDKs: Node.js stays on its major (26 and 24 are separate entries).",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["node-version"],
+      "versioning": "regex:^(?<compatibility>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
+      "automerge": false,
+      "labels": ["lock-bump", "sdk", "needs-human"]
+    },
+    {
+      "description": "toolchain SDKs: Python stays on its minor line (3.15 and 3.14 are separate entries).",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["python-version"],
+      "versioning": "regex:^(?<compatibility>\\d+\\.\\d+)\\.(?<patch>\\d+)$",
+      "automerge": false,
+      "labels": ["lock-bump", "sdk", "needs-human"]
+    },
+    {
+      "description": "dotnet-ef follows the newest SDK's major; its major moves with the SDK PR, by hand.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["nuget"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "codescan's Python venv (codescan/requirements.in, hash-pinned codescan/requirements.txt via uv pip compile) and Node toolchain (codescan/lint/package-lock.json): patch/minor automerge after L0+L1. Keep tools.lock.json's semgrep/checkov/bandit/lizard/interrogate/jscpd/eslint versions equal to these; the codescan selftest fails on a mismatch.",
+      "matchFileNames": ["codescan/**"],
+      "matchManagers": ["pip-compile", "npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "codescan majors (eslint 10.x is one the shared flat config has not been checked against) wait for a human after L0 + L1 + L1.5.",
+      "matchFileNames": ["codescan/**"],
+      "matchManagers": ["pip-compile", "npm"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
+    }
+  ],
+  "pip-compile": {
+    "managerFilePatterns": ["/^codescan/requirements\\.txt$/"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "tools.lock.json: version / datasource / package triple per tool (github-releases, github-tags, pypi, npm): the scanners, chisel, chisel-wrapper and CPython (extract_version keeps CPython on the 3.12 line).",
+      "managerFilePatterns": ["/^tools\\.lock\\.json$/"],
+      "matchStrings": ["\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"datasource\":\\s*\"(?<datasource>github-releases|github-tags|pypi|npm|nuget|dotnet-version|node-version|python-version)\",\\s*\"package\":\\s*\"(?<depName>[^\"]+)\"(?:,\\s*\"extract_version\":\\s*\"(?<extractVersion>[^\"]+)\")?"],
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "description": "tools.lock.json rule_packs: git-refs digest on the pack's default branch.",
+      "managerFilePatterns": ["/^tools\\.lock\\.json$/"],
+      "matchStrings": ["\"datasource\":\\s*\"git-refs\",\\s*\"package\":\\s*\"(?<packageName>[^\"]+)\",\\s*\"branch\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"currentDigest\":\\s*\"(?<currentDigest>[0-9a-f]{40})\""],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "{{{packageName}}}"
+    }
+  ]
+}
