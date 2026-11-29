@@ -25,12 +25,14 @@ jobs:
         with:
           persist-credentials: false
       - name: ratifyr's release lock (the digests it pins are kept)
+        id: lock
         env:
           GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          gh api -H "Accept: application/vnd.github.raw" "repos/$OWNER/ratifyr/contents/.github/base-images.lock" > keep.txt
+          gh api -H "Accept: application/vnd.github.raw" "repos/$OWNER/ratifyr/contents/.github/base-images.lock" > keep.txt             || { echo "::notice::ratifyr's lock is not readable (repository not public yet?): nothing is planned or deleted"; echo skip=1 >> "$GITHUB_OUTPUT"; }
       - name: candidates (printed first)
+        if: steps.lock.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
@@ -42,7 +44,7 @@ jobs:
           done
           cat plan.txt; echo "---"; wc -l < plan.txt
       - name: delete (manual run with delete=true only)
-        if: github.event_name == 'workflow_dispatch' && inputs.delete
+        if: steps.lock.outputs.skip != '1' && github.event_name == 'workflow_dispatch' && inputs.delete
         env:
           GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}

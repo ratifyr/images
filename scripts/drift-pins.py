@@ -11,6 +11,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 LOCK = HERE.parent / "tools.lock.json"
@@ -34,7 +35,14 @@ def behind(tools: dict, latest_of, now: datetime.datetime) -> list:
 
 
 def _gh_latest(package: str) -> dict:
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{package}/releases/latest"]))
+    path = f"repos/{package}/releases/latest"
+    try:
+        return json.loads(subprocess.check_output(["gh", "api", path]))
+    except subprocess.CalledProcessError:
+        # An org with an IP allow list (aquasecurity) refuses the Actions token on its public repos;
+        # the anonymous API answers.
+        with urllib.request.urlopen(f"https://api.github.com/{path}", timeout=30) as r:
+            return json.load(r)
 
 
 def _arg(name: str):
