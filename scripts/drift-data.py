@@ -11,6 +11,7 @@ MAX_DAYS = 2
 
 
 def stale(manifest: dict, now: datetime.datetime) -> list:
+    """One line per scanbase database older than MAX_DAYS."""
     out = []
     for name, db in (manifest.get("databases") or {}).items():
         when = datetime.datetime.fromisoformat(db["updated_at"].replace("Z", "+00:00"))

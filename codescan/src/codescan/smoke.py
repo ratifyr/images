@@ -22,11 +22,13 @@ DB_TOOLS = frozenset({"trivy", "osv-scanner"})
 
 
 def _plant_secret(tree: Path) -> None:
+    """Write a fresh GitHub-token-shaped string into the fixture (generated, never committed)."""
     token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
     (tree / "app" / "settings.js").write_text(f'module.exports = {{ githubToken: "{token}" }};\n', encoding="utf-8")
 
 
 def _observe(result: dict[str, Any]) -> dict[str, Any]:
+    """Per tool: status, finding count and rule ids; plus the advisory ids and the gating count."""
     ids: dict[str, set[str]] = {}
     advisories: set[str] = set()
     for f in result["findings"]:
@@ -44,6 +46,7 @@ def _observe(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run(fixture: Path, plant: bool) -> dict[str, Any]:
+    """Scan a copy of one fixture twin (with a planted secret for the vulnerable one) and observe it."""
     from .__main__ import _markdown, sarif
     from .scan import scan
 
@@ -59,6 +62,7 @@ def _run(fixture: Path, plant: bool) -> dict[str, Any]:
 
 
 def _record(observed: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Expectations from an observed run, loose where vulnerability databases churn daily."""
     out: dict[str, Any] = {"recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     for twin, obs in observed.items():
         tools = {}

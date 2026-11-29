@@ -41,21 +41,34 @@ SEVERITIES = ("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL")
 
 # --- policy ------------------------------------------------------------------------------------------
 
-def policy_problems(p: dict) -> list[str]:
-    """Every reason a policy document is unusable; [] when it is valid. Unknown keys are typos: refused."""
+def _top_level_problems(p: dict) -> list[str]:
+    """Unknown keys (typos), the image name and the size budget."""
     out = [f"unknown key {k!r}" for k in sorted(set(p) - POLICY_KEYS)]
     if not isinstance(p.get("image"), str) or not p.get("image"):
         out.append("image: a non-empty name is required")
     if not isinstance(p.get("max_size_mb"), int) or p.get("max_size_mb", 0) <= 0:
         out.append("max_size_mb: a positive integer is required")
-    trivy = p.get("trivy") or {}
+    return out
+
+
+def _severity_problems(trivy: dict) -> list[str]:
+    """trivy.severity must be a comma list of known severities."""
     if not trivy.get("severity") or any(s not in SEVERITIES for s in str(trivy.get("severity")).split(",")):
-        out.append(f"trivy.severity: a comma list of {','.join(SEVERITIES)} is required")
-    for section in ("trivy", "dockle"):
-        if not (p.get(section) or {}).get("timeout"):
-            out.append(f"{section}.timeout is required")
+        return [f"trivy.severity: a comma list of {','.join(SEVERITIES)} is required"]
+    return []
+
+
+def _section_problems(p: dict) -> list[str]:
+    """Both scanner sections need a timeout; dockle's exit level must be one it knows."""
+    out = [f"{section}.timeout is required" for section in ("trivy", "dockle") if not (p.get(section) or {}).get("timeout")]
     if (p.get("dockle") or {}).get("exit_level", "warn") not in ("info", "warn", "fatal"):
         out.append("dockle.exit_level: info, warn or fatal")
+    return out
+
+
+def _trivy_mode_problems(trivy: dict) -> list[str]:
+    """trivy.java_db is skip or download; trivy.skip_files is a list of non-empty globs."""
+    out = []
     if trivy.get("java_db", "skip") not in ("skip", "download"):
         out.append("trivy.java_db: skip or download")
     skip = trivy.get("skip_files", [])
@@ -64,7 +77,14 @@ def policy_problems(p: dict) -> list[str]:
     return out
 
 
+def policy_problems(p: dict) -> list[str]:
+    """Every reason a policy document is unusable; [] when it is valid. Unknown keys are typos: refused."""
+    trivy = p.get("trivy") or {}
+    return _top_level_problems(p) + _severity_problems(trivy) + _section_problems(p) + _trivy_mode_problems(trivy)
+
+
 def load_policy(path: str) -> dict:
+    """A policy file, validated; an invalid one stops the run with every problem named."""
     p = json.loads(Path(path).read_text(encoding="utf-8"))
     problems = policy_problems(p)
     if problems:
@@ -92,6 +112,7 @@ def _unpacked(t: tarfile.TarFile, name: str) -> int:
 
 
 def _oci_layers(t: tarfile.TarFile) -> list[str]:
+    """The layer blob paths of an OCI-layout tar, following index.json to the image manifest."""
     blob = lambda d: "blobs/" + d.replace(":", "/", 1)  # noqa: E731
     doc = json.load(t.extractfile("index.json"))
     for _ in range(3):  # ponytail: follows the first manifest of an index; pick by platform if multi-arch tars appear
@@ -103,6 +124,7 @@ def _oci_layers(t: tarfile.TarFile) -> list[str]:
 
 
 def tar_bytes(path: str) -> int:
+    """Unpacked size of a docker-save or OCI tar: the sum of its layers' unpacked bytes."""
     with tarfile.open(path) as t:
         names = set(t.getnames())
         layers = json.load(t.extractfile("manifest.json"))[0]["Layers"] if "manifest.json" in names else _oci_layers(t)
@@ -110,11 +132,14 @@ def tar_bytes(path: str) -> int:
 
 
 class _UnixHTTP(http.client.HTTPConnection):
+    """An HTTP connection over the Docker daemon's unix socket."""
     def __init__(self, sock_path: str):
+        """Remember the socket path; the host name is only for the HTTP request line."""
         super().__init__("localhost", timeout=60)
         self._sock_path = sock_path
 
     def connect(self) -> None:
+        """Connect to the unix socket instead of TCP."""
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.connect(self._sock_path)
 
@@ -134,6 +159,7 @@ def daemon_bytes(ref: str) -> int:
 
 
 def check_size(target: str, is_tar: bool, policy: dict) -> dict:
+    """The size check: unpacked megabytes against the policy's max_size_mb."""
     try:
         n = tar_bytes(target) if is_tar else daemon_bytes(target)
     except (OSError, ValueError, KeyError, tarfile.TarError) as exc:
@@ -145,6 +171,7 @@ def check_size(target: str, is_tar: bool, policy: dict) -> dict:
 # --- tools -------------------------------------------------------------------------------------------
 
 def _run(argv: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
+    """Run a tool and capture its output; never raises on a non-zero exit."""
     return subprocess.run(argv, capture_output=True, text=True, check=False, env=env)
 
 
@@ -162,6 +189,7 @@ def _trivy_cache(policy_trivy: dict, work: Path) -> tuple[list[str], dict | None
 
 
 def trivy_counts(doc: dict) -> dict:
+    """Findings per severity in a trivy JSON report (misconfigurations only when they FAIL)."""
     counts: dict[str, int] = {}
     for res in doc.get("Results") or []:
         for kind in ("Vulnerabilities", "Secrets", "Misconfigurations"):
@@ -173,6 +201,7 @@ def trivy_counts(doc: dict) -> dict:
 
 
 def check_trivy(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
+    """The trivy check: vulnerabilities, secrets and misconfigurations at the policy's severities."""
     t = policy["trivy"]
     ignore = t.get("ignorefile")
     if ignore and not Path(ignore).is_file():
@@ -197,6 +226,7 @@ def check_trivy(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
 
 
 def check_dockle(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
+    """The dockle check: CIS image best practices at the policy's exit level."""
     d = policy["dockle"]
     out = work / "dockle.json"
     argv = ["dockle", "--exit-code", "1", "--exit-level", d.get("exit_level", "warn"), "--timeout", d["timeout"],
@@ -217,6 +247,7 @@ def check_dockle(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
 
 
 def check_hadolint(dockerfile: str, policy: dict) -> dict:
+    """The hadolint check over the image's Dockerfile at the policy's failure threshold."""
     h = policy.get("hadolint") or {}
     argv = ["hadolint", "--failure-threshold", h.get("failure_threshold", "warning"), "-f", "json"]
     for c in h.get("ignore", []):
@@ -231,6 +262,7 @@ def check_hadolint(dockerfile: str, policy: dict) -> dict:
 
 
 def write_sbom(target: str, is_tar: bool, out: str) -> dict:
+    """Write the image's SPDX SBOM with the release syft settings."""
     if is_tar:
         with tarfile.open(target) as t:
             src = ("docker-archive:" if "manifest.json" in t.getnames() else "oci-archive:") + target
@@ -244,6 +276,7 @@ def write_sbom(target: str, is_tar: bool, out: str) -> dict:
 # --- scan --------------------------------------------------------------------------------------------
 
 def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | None = None) -> dict:
+    """Run every check on one image (reference or tar) under a policy; the result with a summary."""
     is_tar = Path(target).is_file()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -259,10 +292,12 @@ def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | N
 
 
 def exit_code(result: dict) -> int:
+    """0 pass, 1 a check failed, 2 a check could not run."""
     return {"pass": 0, "fail": 1, "incomplete": 2}[result["summary"]["status"]]
 
 
 def markdown(result: dict) -> str:
+    """The result as a Markdown table for a job summary."""
     s = result["summary"]
     lines = [f"# imagescan: {result['image']} (policy {result['policy']})", "", f"Result: **{s['status']}**.", "",
              "| Check | Status | Detail |", "|---|---|---|"]
@@ -273,6 +308,7 @@ def markdown(result: dict) -> str:
 # --- self-check (offline, no tools): `imagescan selfcheck` --------------------------------------------
 
 def selfcheck() -> None:
+    """Policy validation, the size reader on a built tar, trivy counting and exit codes; no daemon, no scanners."""
     good = {"image": "x", "max_size_mb": 1, "trivy": {"severity": "HIGH,CRITICAL", "timeout": "1m"}, "dockle": {"timeout": "1m"}}
     assert policy_problems(good) == []
     assert any("unknown key" in p for p in policy_problems({**good, "max_size": 1}))
@@ -303,6 +339,7 @@ def build_smoke_tar(path: Path, lodash: str, gzip_layer: bool = False) -> None:
     import platform
 
     def add(t: tarfile.TarFile, name: str, data: bytes) -> None:
+        """Add one in-memory file to the tar with fixed metadata (reproducible)."""
         info = tarfile.TarInfo(name)
         info.size, info.mtime, info.mode = len(data), 1767225600, 0o644
         t.addfile(info, io.BytesIO(data))
@@ -326,6 +363,7 @@ def build_smoke_tar(path: Path, lodash: str, gzip_layer: bool = False) -> None:
 
 
 def smoke(fixtures: Path) -> int:
+    """L1 smoke: a known-bad and a clean image tar, each against its recorded expectation."""
     policy = load_policy(str(fixtures / "policy.json"))
     expect = json.loads((fixtures / "expectations.json").read_text(encoding="utf-8"))
     fail = 0
@@ -347,6 +385,7 @@ def smoke(fixtures: Path) -> int:
 # --- main --------------------------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
+    """imagescan's entry point: scan, notices, version, tools, selftest, selfcheck, smoke."""
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["notices"]:  # pass everything through to the shared generator
         return subprocess.call([sys.executable, "-I", str(HOME / "lib" / "notices.py"), *argv[1:]])

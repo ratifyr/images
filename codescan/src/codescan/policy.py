@@ -18,6 +18,7 @@ _AGENT_ONLY_TOOLS = frozenset({"semgrep-platform", "nosem", "git-churn", "dotnet
 
 
 def _known_tools() -> tuple[frozenset[str], frozenset[str]]:
+    """(every tool name a scope may name -- codescan's plus the agent-only ones -- and the secret tools)."""
     from .tools import TOOLS_BY_NAME
     return frozenset(TOOLS_BY_NAME) | _AGENT_ONLY_TOOLS, frozenset({"gitleaks"})
 

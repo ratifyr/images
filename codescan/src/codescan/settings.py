@@ -33,6 +33,7 @@ _DEFAULTS = {  # name: (env var, default, parser)
 
 
 def __getattr__(name: str):
+    """A setting's live value: its environment variable, else the default, parsed."""
     try:
         env, default, parse = _DEFAULTS[name]
     except KeyError:

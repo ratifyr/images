@@ -116,6 +116,7 @@ def prepare(src: Path, work: Path) -> list[str]:
 
 
 def _sh(command: str, timeout: float | None = None) -> SimpleNamespace:
+    """Run a shell command; returncode -1 when it timed out."""
     try:
         p = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=timeout, check=False)
         return SimpleNamespace(returncode=p.returncode, stdout=p.stdout, stderr=p.stderr, ok=p.returncode == 0)
@@ -131,6 +132,7 @@ def run_one(spec: ToolSpec, root: Path) -> tuple[dict[str, Any], list[Finding], 
                            "db_version": None, "status": "ok", "exit_code": None, "duration_ms": 0, "findings": 0, "notes": ""}
 
     def done(**fields: Any) -> tuple[dict[str, Any], list[Finding], dict[str, Any]]:
+        """Finish this tool's run record with the given fields and no findings."""
         run.update(fields, duration_ms=int((time.monotonic() - started) * 1000))
         return run, [], {}
 

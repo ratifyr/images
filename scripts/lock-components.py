@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def components(image: str, root: pathlib.Path = ROOT) -> dict:
+    """SPDX packages for the image's own lock tools, with their declared licenses."""
     lock = json.loads((root / "tools.lock.json").read_text(encoding="utf-8"))["tools"]
     copyleft = set(json.loads((root / "license-policy.json").read_text(encoding="utf-8"))["copyleft_process"])
     own = [t["name"] for t in json.loads((root / image / "tools.json").read_text(encoding="utf-8"))["tools"] if "from" not in t]

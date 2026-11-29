@@ -19,6 +19,7 @@ MAX_DAYS = 30
 
 
 def behind(tools: dict, latest_of, now: datetime.datetime) -> list:
+    """One line per github-releases pin more than MAX_DAYS behind the latest stable release."""
     out = []
     for name, t in tools.items():
         if t.get("datasource") != "github-releases":
@@ -35,6 +36,7 @@ def behind(tools: dict, latest_of, now: datetime.datetime) -> list:
 
 
 def _gh_latest(package: str) -> dict:
+    """The latest stable release of owner/repo from the GitHub API."""
     path = f"repos/{package}/releases/latest"
     try:
         return json.loads(subprocess.check_output(["gh", "api", path]))
@@ -46,10 +48,12 @@ def _gh_latest(package: str) -> dict:
 
 
 def _arg(name: str):
+    """The value after a command-line flag, or None."""
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
 
 
 def _selftest() -> None:
+    """behind() on canned releases: current, recently behind and long behind pins."""
     fixture = json.loads((HERE / "fixtures/drift/releases.json").read_text(encoding="utf-8"))
     tools = {
         "current": {"datasource": "github-releases", "package": "acme/current", "version": "1.2.0"},

@@ -14,6 +14,7 @@ LOCK = pathlib.Path(__file__).resolve().parents[1] / "tools.lock.json"
 
 
 def asset_name(tool: dict, arch: str) -> str:
+    """The release asset file name for one architecture, from the lock's url_template."""
     amap = tool.get("arch_map", {})
     fmt = {"version": tool["version"], "arch": arch}
     for key in re.findall(r"\{(arch_\w+)\}", tool["url_template"]):  # {arch_trivy}, {arch_mise}, ...
@@ -22,6 +23,7 @@ def asset_name(tool: dict, arch: str) -> str:
 
 
 def main() -> int:
+    """Re-resolve every github-releases sha256 from the upstream checksum files (--check: report only)."""
     check = "--check" in sys.argv
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     changed = []
