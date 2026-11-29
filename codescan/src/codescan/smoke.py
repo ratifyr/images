@@ -75,7 +75,8 @@ def _record(observed: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def _check(twin: str, obs: dict[str, Any], exp: dict[str, Any]) -> list[str]:
+def _gating_problems(twin: str, obs: dict[str, Any], exp: dict[str, Any]) -> list[str]:
+    """A degraded scan, or a gating count off its exact or minimum expectation."""
     fails = []
     if obs["degraded"]:
         fails.append(f"{twin}: incomplete scan, degraded tools {obs['degraded']}")
@@ -83,29 +84,49 @@ def _check(twin: str, obs: dict[str, Any], exp: dict[str, Any]) -> list[str]:
         fails.append(f"{twin}: {obs['gating']} gating findings (want {exp['gating']})")
     if "gating_min" in exp and obs["gating"] < exp["gating_min"]:
         fails.append(f"{twin}: {obs['gating']} gating findings (want >= {exp['gating_min']})")
+    return fails
+
+
+def _count_problems(got: dict[str, Any], want: dict[str, Any]) -> list[str]:
+    """Status and finding count against the expectation (exact or minimum)."""
+    problems = []
+    if got["status"] != want["status"]:
+        problems.append(f"status {got['status']} (want {want['status']})")
+    if "count" in want and got["count"] != want["count"]:
+        problems.append(f"{got['count']} findings (want {want['count']})")
+    if "count_min" in want and got["count"] < want["count_min"]:
+        problems.append(f"{got['count']} findings (want >= {want['count_min']})")
+    return problems
+
+
+def _rule_problems(got: dict[str, Any], want: dict[str, Any]) -> list[str]:
+    """Rule ids against the expectation: the exact set, or the ones that must still be reported."""
+    problems = []
+    if "rule_ids" in want and got["rule_ids"] != want["rule_ids"]:
+        missing, extra = sorted(set(want["rule_ids"]) - set(got["rule_ids"])), sorted(set(got["rule_ids"]) - set(want["rule_ids"]))
+        problems.append(f"rule ids changed (missing {missing}, new {extra})")
+    missing = sorted(set(want.get("must_include", ())) - set(got["rule_ids"]))
+    if missing:
+        problems.append(f"no longer reports {missing}")
+    return problems
+
+
+def _tool_problems(label: str, got: dict[str, Any] | None, want: dict[str, Any]) -> list[str]:
+    """One tool's observation against its expectation; prints an ok line when it matches."""
+    if got is None:
+        return [f"{label}: tool did not run"]
+    problems = _count_problems(got, want) + _rule_problems(got, want)
+    if problems:
+        return [f"{label}: " + "; ".join(problems)]
+    print(f"ok   {label}: {got['status']}, {got['count']} findings")
+    return []
+
+
+def _check(twin: str, obs: dict[str, Any], exp: dict[str, Any]) -> list[str]:
+    """Every difference between one twin's observed scan and its recorded expectations."""
+    fails = _gating_problems(twin, obs, exp)
     for name, want in exp["tools"].items():
-        got = obs["tools"].get(name)
-        if got is None:
-            fails.append(f"{twin}/{name}: tool did not run")
-            continue
-        label = f"{twin}/{name}"
-        problems = []
-        if got["status"] != want["status"]:
-            problems.append(f"status {got['status']} (want {want['status']})")
-        if "count" in want and got["count"] != want["count"]:
-            problems.append(f"{got['count']} findings (want {want['count']})")
-        if "count_min" in want and got["count"] < want["count_min"]:
-            problems.append(f"{got['count']} findings (want >= {want['count_min']})")
-        if "rule_ids" in want and got["rule_ids"] != want["rule_ids"]:
-            missing, extra = sorted(set(want["rule_ids"]) - set(got["rule_ids"])), sorted(set(got["rule_ids"]) - set(want["rule_ids"]))
-            problems.append(f"rule ids changed (missing {missing}, new {extra})")
-        missing = sorted(set(want.get("must_include", ())) - set(got["rule_ids"]))
-        if missing:
-            problems.append(f"no longer reports {missing}")
-        if problems:
-            fails.append(f"{label}: " + "; ".join(problems))
-        else:
-            print(f"ok   {label}: {got['status']}, {got['count']} findings")
+        fails += _tool_problems(f"{twin}/{name}", obs["tools"].get(name), want)
     extra_tools = sorted(set(obs["tools"]) - set(exp["tools"]))
     if extra_tools:
         fails.append(f"{twin}: tools without expectations {extra_tools}")
@@ -113,6 +134,8 @@ def _check(twin: str, obs: dict[str, Any], exp: dict[str, Any]) -> list[str]:
 
 
 def main(directory: str, record: bool = False) -> int:
+    """`codescan smoke`: scan both twins and check them against expectations.json (or print new expectations
+    with `record`); exit 0 only when every expectation holds."""
     d = Path(directory)
     observed = {twin: _run(d / twin, plant=twin == "vuln") for twin in ("vuln", "clean")}
     if record:

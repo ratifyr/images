@@ -15,6 +15,8 @@ _DEFAULTS = {  # name: (env var, default, parser)
     "SECURITY_SEVERITY_FLOOR": ("SECURITY_SEVERITY_FLOOR", "medium", str),
     # ai-dev-workflow 24166ba: semgrep's per-rule limit (`--timeout`, with `--timeout-threshold 0`).
     "SEMGREP_RULE_TIMEOUT_SECONDS": ("AIDW_SEMGREP_RULE_TIMEOUT_SECONDS", "30", int),
+    # Most scopes one scan policy may declare (ai-dev-workflow config.py AIDW_SCAN_POLICY_MAX_SCOPES).
+    "AIDW_SCAN_POLICY_MAX_SCOPES": ("AIDW_SCAN_POLICY_MAX_SCOPES", "50", int),
     # Code Health (health.py), ai-dev-workflow da263604: nominal leg weights (unmeasured legs' weight is
     # redistributed) and the security-tool share below which the whole score is scaled down.
     "MIN_SECURITY_COVERAGE": ("HEALTH_MIN_SECURITY_COVERAGE", "1.0", float),

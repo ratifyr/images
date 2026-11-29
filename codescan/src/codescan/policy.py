@@ -2,14 +2,15 @@
 `policy_problems`, `_scope_problems`, `_path_problem` and `normalize_policy` are COPIED from ai-dev-workflow
 agent/src/repo_scan_policy.py at da263604 (with the helpers they now call); new here: `_known_tools` (codescan's tools plus the agent-only
 ones, so a policy written for the agent validates and its agent-only scopes simply match nothing), the
-scope cap read from the same env var, and `load_policy`. Applying a policy is the copied
+scope cap read from the same env var (settings.py, as `config`), and `load_policy`. Applying a policy is the copied
 repo_scan.apply_scan_policy (a secret or critical finding is never removed)."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
+
+from . import settings as config  # the copied blocks read config.AIDW_SCAN_POLICY_MAX_SCOPES
 
 # The agent's tools codescan does not run (ai-dev-workflow repo_scan.TOOLS at 2186fbb).
 _AGENT_ONLY_TOOLS = frozenset({"semgrep-platform", "nosem", "git-churn", "dotnet-docs", "outdated", "wcag-contrast",

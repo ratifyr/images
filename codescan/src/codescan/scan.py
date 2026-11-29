@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
@@ -27,6 +28,7 @@ from ._copied import (
     _assemble_metrics,
     _extract_db_version,
     _unusable_output,
+    apply_scan_policy,
     code_health_findings,
     dedupe,
     direct_dependency_names,
@@ -53,43 +55,61 @@ TOOL_TIMEOUT_SECONDS = int(os.environ.get("CODESCAN_TOOL_TIMEOUT_SECONDS", "1800
 _GIT = shutil.which("git") or "/usr/bin/git"
 
 
-def prepare(src: Path, work: Path) -> list[str]:
-    """Copy `src`'s regular files (no symlinks, no .git) into `work`, then drop what the agent's extraction
-    drops: root-level non-application dirs, nested ones the tree's own .gitignore files ignore, and the
-    scanner config files; write the platform .semgrepignore. Returns the copied paths (repo-relative)."""
+def _copy_file(src: Path, work: Path, full: str) -> str | None:
+    """Copy one regular file (never a symlink) into `work` at its repo-relative path; returns that path."""
+    if os.path.islink(full) or not os.path.isfile(full):
+        return None
+    rel = os.path.relpath(full, src).replace(os.sep, "/")
+    dest = work / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(full, dest)
+    return rel
+
+
+def _copy_tree(src: Path, work: Path) -> list[str]:
+    """Copy `src`'s regular files (no symlinks, no .git) into `work`; returns the repo-relative paths."""
     paths: list[str] = []
     for dirpath, dirnames, filenames in os.walk(src):
         dirnames[:] = [d for d in dirnames if d != ".git" and not os.path.islink(os.path.join(dirpath, d))]
-        for name in filenames:
-            full = os.path.join(dirpath, name)
-            if os.path.islink(full) or not os.path.isfile(full):
-                continue
-            rel = os.path.relpath(full, src).replace(os.sep, "/")
-            dest = work / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(full, dest)
-            paths.append(rel)
-    candidates = nested_non_application_dirs(paths)
-    ignored: frozenset[str] = frozenset()
-    if candidates:
-        with tempfile.TemporaryDirectory() as gitdir:
-            env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
-            env.pop("GIT_DIR", None)
-            env.pop("GIT_WORK_TREE", None)
-            subprocess.run([_GIT, "init", "-q", "--bare", gitdir], check=True, env=env)
-            probe = subprocess.run(
-                [_GIT, f"--git-dir={gitdir}", f"--work-tree={work}", "check-ignore", "--no-index", "--stdin"],
-                input="".join(f"{c}\n" for c in candidates), capture_output=True, text=True, env=env, check=False,
-            )
-            if probe.returncode not in (0, 1):
-                raise RuntimeError(f"git check-ignore failed (exit {probe.returncode}): {probe.stderr}")
-            ignored = frozenset(line.strip() for line in probe.stdout.splitlines()) & frozenset(candidates)
-    for d in non_application_dirs(paths, ignored):
-        shutil.rmtree(work / d, ignore_errors=True)
+        paths += [rel for name in filenames if (rel := _copy_file(src, work, os.path.join(dirpath, name)))]
+    return paths
+
+
+def _gitignored(work: Path, candidates: list[str]) -> frozenset[str]:
+    """The candidate dirs the tree's own .gitignore files ignore (git check-ignore against a throwaway bare
+    repository, with no system or global git config)."""
+    if not candidates:
+        return frozenset()
+    with tempfile.TemporaryDirectory() as gitdir:
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        env.pop("GIT_DIR", None)
+        env.pop("GIT_WORK_TREE", None)
+        subprocess.run([_GIT, "init", "-q", "--bare", gitdir], check=True, env=env)
+        probe = subprocess.run(
+            [_GIT, f"--git-dir={gitdir}", f"--work-tree={work}", "check-ignore", "--no-index", "--stdin"],
+            input="".join(f"{c}\n" for c in candidates), capture_output=True, text=True, env=env, check=False,
+        )
+    if probe.returncode not in (0, 1):
+        raise RuntimeError(f"git check-ignore failed (exit {probe.returncode}): {probe.stderr}")
+    return frozenset(line.strip() for line in probe.stdout.splitlines()) & frozenset(candidates)
+
+
+def _drop_scanner_configs(work: Path) -> None:
+    """Delete every scanner config file in the tree, so a repository cannot narrow its own scan."""
     for dirpath, _dirs, filenames in os.walk(work):
         for name in filenames:
             if name in _SCANNER_CONFIG_FILES:
                 os.remove(os.path.join(dirpath, name))
+
+
+def prepare(src: Path, work: Path) -> list[str]:
+    """Copy `src`'s regular files (no symlinks, no .git) into `work`, then drop what the agent's extraction
+    drops: root-level non-application dirs, nested ones the tree's own .gitignore files ignore, and the
+    scanner config files; write the platform .semgrepignore. Returns the copied paths (repo-relative)."""
+    paths = _copy_tree(src, work)
+    for d in non_application_dirs(paths, _gitignored(work, nested_non_application_dirs(paths))):
+        shutil.rmtree(work / d, ignore_errors=True)
+    _drop_scanner_configs(work)
     (work / ".semgrepignore").write_text(_PLATFORM_SEMGREPIGNORE, encoding="utf-8")
     (work / "agent-work" / "jscpd").mkdir(parents=True, exist_ok=True)
     return paths
@@ -163,34 +183,52 @@ def _licence_adjustments(findings: list[Finding], root: Path) -> tuple[list[Find
     return findings, frozenset(direct)
 
 
-def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
-         severity_floor: str | None = None, concurrency: int = 3,
-         exceptions: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]] = ((), ())) -> dict[str, Any]:
-    selected = [TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
-    floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
+def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int) -> tuple[list[dict[str, Any]], list[Finding], list[dict[str, Any]], frozenset[str]]:
+    """Prepare a copy of `src` and run every selected tool on it: (runs, findings, metric fragments, the
+    direct dependency names the licence rule reads)."""
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
         root = Path(tmp) / "tree"
         root.mkdir()
         prepare(src, root)
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             results = list(pool.map(lambda s: run_one(s, root), selected))
-        runs = sorted((r for r, _f, _m in results), key=lambda r: r["name"])
         findings = [f for _r, fs, _m in results for f in fs]
-        fragments = [m for _r, _f, m in results if m]
         findings = [replace(f, file=f.file.lstrip("/")) if f.file.startswith("/") else f for f in findings]
         findings, direct = _licence_adjustments(findings, root)
-        deduped, collapsed = dedupe(findings)
-        deduped, excepted = split_findings(deduped, exceptions[0])  # documented exceptions: out of gate and score
-        ignored: frozenset[str] = frozenset()  # root rule: a clean, prepared tree
-        health = sort_findings(code_health_findings(deduped, ignored_prefixes=ignored, scan_policy=policy))
-        gating = [f for f in sort_findings(deduped) if is_gating(
-            f, severity_floor=floor, introduced_ids=None, direct_dependencies=direct or None, ignored_prefixes=ignored)]
-        rows = scan_policy_rows(deduped, ignored_prefixes=ignored, scan_policy=policy)
-        metrics = _assemble_metrics(fragments)
+    runs = sorted((r for r, _f, _m in results), key=lambda r: r["name"])
+    return runs, findings, [m for _r, _f, m in results if m], direct
+
+
+def _finding_sets(findings: list[Finding], policy: Sequence[Mapping[str, Any]], floor: str, direct: frozenset[str],
+                  active: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Dedupe, drop the documented exceptions, then the Code Health set and the gate, both after the scan
+    policy: a scope removes its findings from the gate as well as the score (a secret or a critical finding
+    is never in scope)."""
+    deduped, collapsed = dedupe(findings)
+    deduped, excepted = split_findings(deduped, active)
+    ignored: frozenset[str] = frozenset()  # root rule: a clean, prepared tree
+    gate_pool, _rows = apply_scan_policy(deduped, policy)
+    return {
+        "health": sort_findings(code_health_findings(deduped, ignored_prefixes=ignored, scan_policy=policy)),
+        "gating": [f for f in sort_findings(gate_pool) if is_gating(
+            f, severity_floor=floor, introduced_ids=None, direct_dependencies=direct or None, ignored_prefixes=ignored)],
+        "rows": scan_policy_rows(deduped, ignored_prefixes=ignored, scan_policy=policy),
+        "excepted": excepted, "total": len(deduped), "collapsed": collapsed,
+    }
+
+
+def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
+         severity_floor: str | None = None, concurrency: int = 3,
+         exceptions: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]] = ((), ())) -> dict[str, Any]:
+    """Scan one tree: the result document (tools, Code Health findings, gating findings, scope rows, metrics,
+    the Code Health score, the documented exceptions and a summary)."""
+    floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
+    selected = [TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
+    runs, findings, fragments, direct = _run_tools(src, selected, concurrency)
+    sets = _finding_sets(findings, policy, floor, direct, exceptions[0])
+    health, gating = sets["health"], sets["gating"]
+    metrics = _assemble_metrics(fragments)
     degraded = sorted(r["name"] for r in runs if r["status"] not in ("ok", "not_applicable"))
-    by_severity: dict[str, int] = {}
-    for f in health:
-        by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
     return {
         "schema_version": 1,
         "target": str(src),
@@ -198,10 +236,10 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "tools": runs,
         "findings": [asdict(f) for f in health],
         "gating_findings": [asdict(f) for f in gating],
-        "scoped": rows,
+        "scoped": sets["rows"],
         "metrics": metrics,
         "health": measure(health, runs, metrics),
-        "exceptions": disclosure(excepted, exceptions[1]),
-        "summary": {"findings": len(health), "gating": len(gating), "by_severity": by_severity, "degraded": degraded,
-                    "deduped": collapsed, "all_findings": len(deduped)},
+        "exceptions": disclosure(sets["excepted"], exceptions[1]),
+        "summary": {"findings": len(health), "gating": len(gating), "by_severity": dict(Counter(f.severity for f in health)),
+                    "degraded": degraded, "deduped": sets["collapsed"], "all_findings": sets["total"]},
     }
