@@ -94,13 +94,16 @@ def load_policy(path: str) -> dict:
 
 # --- size --------------------------------------------------------------------------------------------
 
+GZIP_MAGIC = bytes((0x1F, 0x8B))  # RFC 1952 member header: a gzip-compressed layer
+
+
 def _unpacked(t: tarfile.TarFile, name: str) -> int:
     """A layer blob's uncompressed size: gzip is streamed and counted, a plain tar is its own size."""
     m = t.getmember(name)
     f = t.extractfile(m)
     head = f.read(4)
     f.seek(0)
-    if head[:2] == b"\x1f\x8b":
+    if head[:2] == GZIP_MAGIC:
         n = 0
         with gzip.GzipFile(fileobj=f) as g:
             while chunk := g.read(1 << 20):
@@ -293,7 +296,7 @@ def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | N
 
 def exit_code(result: dict) -> int:
     """0 pass, 1 a check failed, 2 a check could not run."""
-    return {"pass": 0, "fail": 1, "incomplete": 2}[result["summary"]["status"]]
+    return ("pass", "fail", "incomplete").index(result["summary"]["status"])
 
 
 def markdown(result: dict) -> str:
