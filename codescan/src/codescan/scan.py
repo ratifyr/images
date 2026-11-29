@@ -22,6 +22,7 @@ from typing import Any
 from . import settings
 from .exceptions import disclosure, split_findings
 from .health import measure
+from .severity import SEVERITY_ORDER
 from ._copied import (
     Finding,
     ToolSpec,
@@ -225,7 +226,9 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
     """Scan one tree: the result document (tools, Code Health findings, gating findings, scope rows, metrics,
     the Code Health score, the documented exceptions and a summary)."""
     floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
-    selected = [TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
+    if floor not in SEVERITY_ORDER[1:]:  # meets_or_exceeds is False for an unknown name: nothing would gate
+        raise ValueError(f"severity floor {floor!r} is not one of {', '.join(SEVERITY_ORDER[1:])}")
+    selected =[TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
     runs, findings, fragments, direct = _run_tools(src, selected, concurrency)
     sets = _finding_sets(findings, policy, floor, direct, exceptions[0])
     health, gating = sets["health"], sets["gating"]
