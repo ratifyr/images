@@ -53,6 +53,9 @@ jobs:
       attestations: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
+    env:
+      # Job level, so every step's `if` sees it (empty = Docker Hub is skipped).
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,8 +154,6 @@ jobs:
             --sbom lock-components.spdx.json --out sources --cache "$HOME/.cache/ratifyr-sources" --artifact "$IMAGE-sources"
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: inputs.push && env.DOCKERHUB_USERNAME != ''
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -162,7 +163,6 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           IMAGE: ${{ inputs.image }}
           VERSION_TAG: ${{ inputs.version_tag }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
           d="$(date -u +%Y.%m.%d)"
           echo "date=$d" >> "$GITHUB_OUTPUT"
@@ -210,4 +210,18 @@ jobs:
         if: inputs.push
         env:
           REF: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$REF"
+      # The Docker Hub copy is the same digest, but signatures and attestations live per repository, so
+      # `cosign verify` / `docker scout` against docker.io need their own.
+      - name: SLSA Build L2 provenance on the Docker Hub copy
+        if: inputs.push && env.DOCKERHUB_USERNAME != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: docker.io/${{ env.DOCKERHUB_USERNAME }}/${{ inputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: cosign keyless sign (Docker Hub copy)
+        if: inputs.push && env.DOCKERHUB_USERNAME != ''
+        env:
+          REF: docker.io/${{ env.DOCKERHUB_USERNAME }}/${{ inputs.image }}@${{ steps.push.outputs.digest }}
         run: cosign sign --yes "$REF"
