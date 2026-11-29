@@ -1,0 +1,5 @@
+# Versions forced over an upstream exact pin (uv pip compile --override). The image installs with
+# --no-deps, so the pin only decides what is locked. Remove an entry once upstream moves its pin.
+# checkov 3.3.16 (and 3.4.11, the newest) pins asteval==1.0.6; 1.0.9 fixes two sandbox escapes
+# (PYSEC-2026-3807, GHSA-9w56-46f6-3qhx) and checkov evaluates scanned repositories' expressions with it.
+asteval==1.0.10

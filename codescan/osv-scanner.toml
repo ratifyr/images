@@ -1,0 +1,49 @@
+# Accepted advisories in codescan's locked Python tools (requirements.txt), for any osv-scanner run over
+# this repository (OpenSSF Scorecard's Vulnerabilities check, a contributor's local scan). codescan's own
+# scans pass --config /dev/null and never read this file. Each entry expires within 90 days so it is
+# re-judged; remove it once upstream moves its pin.
+
+[[IgnoredVulns]]
+id = "GHSA-5h93-6whr-6q8j"
+ignoreUntil = 2027-02-27
+reason = "mcp 1.29.0 is pinned exactly by semgrep (1.185.0 and 1.187.0, the newest). The flaw is in the MCP SDK's HTTP client transports; codescan runs `semgrep scan` only and never starts semgrep's MCP server or client."
+
+[[IgnoredVulns]]
+id = "GHSA-84m7-p3x7-pcfv"
+ignoreUntil = 2027-02-27
+reason = "mcp 1.29.0 is pinned exactly by semgrep. The flaw is in the StreamableHTTP server transport; codescan never starts semgrep's MCP server."
+
+[[IgnoredVulns]]
+id = "GHSA-qx49-fqc8-xw99"
+ignoreUntil = 2027-02-27
+reason = "mcp 1.29.0 is pinned exactly by semgrep. The flaw is in the MCP OAuth client; codescan never starts an MCP client."
+
+[[IgnoredVulns]]
+id = "GHSA-rwrf-2pqf-9j8j"
+ignoreUntil = 2027-02-27
+reason = "mcp 1.29.0 is pinned exactly by semgrep. The flaw is in the MCP client's tool-result validation; codescan never starts an MCP client."
+
+[[IgnoredVulns]]
+id = "GHSA-w4fh-qvv9-3v23"
+ignoreUntil = 2027-02-27
+reason = "mcp 1.29.0 is pinned exactly by semgrep. The flaw is in the MCP server's bearer-token check; codescan never starts semgrep's MCP server."
+
+[[IgnoredVulns]]
+id = "GHSA-mf5v-w3w3-f6cg"
+ignoreUntil = 2027-02-27
+reason = "opentelemetry-api is pinned ~=1.37.0 by semgrep (fixed in 1.45.2). The flaw is in parsing an incoming W3C tracestate value; semgrep's tracing is off in the image and nothing passes trace context into a scan."
+
+[[IgnoredVulns]]
+id = "GHSA-xcq7-p3pf-p88h"
+ignoreUntil = 2027-02-27
+reason = "opentelemetry-api is pinned ~=1.37.0 by semgrep (fixed in 1.45.1). Unbounded tracestate parsing; semgrep's tracing is off in the image and nothing passes trace context into a scan."
+
+[[IgnoredVulns]]
+id = "GHSA-53pm-wgxf-c6qf"
+ignoreUntil = 2027-02-27
+reason = "wcmatch is pinned ~=8.3 by semgrep (fixed in 11.2, a major semgrep does not accept). Polynomial-time matching of the scanned repository's path names against semgrep's own patterns: the worst case is a slow scan, which codescan's per-tool timeout ends."
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-1325"
+ignoreUntil = 2027-02-27
+reason = "ecdsa 0.19.2 (via checkov) has no fixed release; upstream treats timing side channels as out of scope. The Minerva leak needs many timed ECDSA signatures with a secret key; codescan's checkov signs nothing."

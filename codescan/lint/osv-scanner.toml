@@ -1,0 +1,7 @@
+# Accepted advisory in codescan's eslint toolchain (package-lock.json), for any osv-scanner run over this
+# repository. codescan's own scans pass --config /dev/null and never read this file.
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-02-27
+reason = "minimatch 10.2.6 is what codescan's eslint plugins resolve (fixed in 11.0.1, a major they do not accept). The amplification needs an attacker-written glob pattern; codescan runs eslint with its own flat config and --no-inline-config, so no pattern comes from the scanned repository."

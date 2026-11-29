@@ -1,0 +1,15 @@
+# This directory is an L1 smoke fixture: its lockfiles name known-vulnerable versions on purpose, so the
+# scanners' output contract can be checked against known findings. Nothing here is installed or shipped.
+# The smoke tests never read this file (codescan passes --config /dev/null; scanbase runs trivy, grype
+# and syft); it only keeps other osv-scanner runs over the repository (OpenSSF Scorecard) from counting
+# the fixture as the project's own vulnerabilities.
+
+[[PackageOverrides]]
+ecosystem = "npm"
+ignore = true
+reason = "deliberately vulnerable L1 smoke fixture"
+
+[[PackageOverrides]]
+ecosystem = "PyPI"
+ignore = true
+reason = "deliberately vulnerable L1 smoke fixture"

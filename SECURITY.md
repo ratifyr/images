@@ -1,7 +1,9 @@
 # Security
 
-Report a vulnerability through GitHub's private vulnerability reporting on this repository (Security →
-Report a vulnerability). Fixes ship in the next daily rebuild or a patch tag of the affected image.
+Report a vulnerability through GitHub's private vulnerability reporting:
+<https://github.com/ratifyr/images/security/advisories/new>. Please do not open a public issue. We
+acknowledge a report within 7 days and aim to ship a fix within 90 days of the report.
+Fixes ship in the next daily rebuild or a patch tag of the affected image.
 
 ## How an image is gated
 
