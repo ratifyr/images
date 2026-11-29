@@ -1,10 +1,11 @@
 """Generic scanner parsers, deduplication, path rules, gating and scan-policy application, COPIED
 verbatim from ai-dev-workflow `agent/src/repo_scan.py` (and `is_bypass_rule`/`is_platform_artifact_rule`
-from `agent/src/gates/remediation_evaluate_checks.py`) at commit 2186fbb, so a codescan finding carries
+from `agent/src/gates/remediation_evaluate_checks.py`) at commit da263604 (re-copied 2026-11-29; first
+copied at 2186fbb), so a codescan finding carries
 the same finding_key, fields and gating decision as the agent's own scan. Do not edit by hand: the agent
 adapter step deletes these from repo_scan.py and imports them from here instead (README, "Provenance").
-Only the imports below and DESIGN_STATIC_RULES' keys (the agent's design_static_checks constants, as
-literals) are new; every function body is byte-identical to the source.
+Only the imports below, DESIGN_STATIC_RULES' keys (the agent's design_static_checks constants, as
+literals) and the trivy database paths (baked in this image, not a session volume) are new; every function body is byte-identical to the source.
 """
 # ruff: noqa
 from __future__ import annotations
@@ -46,6 +47,13 @@ OSV_DB_DIR = "/opt/ratifyr/data/osv"
 # repo_scan.DESIGN_STATIC_RULES' keys (design_static_checks.RULE_COLORS / RULE_WIDTHS at 2186fbb): codescan
 # never produces these rules; is_gating only needs the ids to stay byte-identical.
 DESIGN_STATIC_RULES = {"design-colors": "Hardcoded color: use a design token", "responsive-widths": "Fixed width overflows a phone screen"}
+
+# NEW (codescan): trivy's database is baked into the image at /opt/ratifyr/data/trivy (scanbase), not the
+# agent's per-session scan-data volume, so these four replace the agent's scan-data paths.
+TRIVY_DB_DIR = "/opt/ratifyr/data/trivy"
+TRIVY_CACHE_ARG = f"--cache-dir {TRIVY_DB_DIR}"
+TRIVY_NO_DB = "no trivy vulnerability database at /opt/ratifyr/data/trivy: the image is broken (codescan selftest names it)"
+_TRIVY_DB_GUARD = f'[ -s {TRIVY_DB_DIR}/db/metadata.json ] || {{ echo "{TRIVY_NO_DB}"; exit 3; }}; '
 
 # The platform's own backdoor rules (semgrep namespace `aidw-platform`, `aidw-*` ids: the legacy
 # test sign-in seam and its fixed password). Their findings are removed, never explained away:
@@ -97,6 +105,7 @@ def stable_id(category: str, identity: str, path: str) -> str:
 
 
 def _worst(*severities: str) -> str:
+    """The most severe of the given severities, ignoring unknown ones; info when none is known."""
     known = [s for s in severities if s in SEVERITY_ORDER]
     return max(known, key=SEVERITY_ORDER.index) if known else "info"
 
@@ -190,6 +199,8 @@ def normalize_tier(raw: str | None) -> str | None:
 
 
 def parse_scc(raw: str) -> ParseResult:
+    """scc's per-language JSON as the size metrics (lines, code, comments, files, total cyclomatic complexity
+    and the per-language rows, largest first); no findings. Unparseable or non-list output yields nothing."""
     try:
         languages = json.loads(raw)
     except json.JSONDecodeError:
@@ -197,18 +208,7 @@ def parse_scc(raw: str) -> ParseResult:
     if not isinstance(languages, list):
         return [], {}
 
-    rows = [
-        {
-            "name": lang.get("Name", "unknown"),
-            "files": int(lang.get("Count", 0) or 0),
-            "code": int(lang.get("Code", 0) or 0),
-            "comments": int(lang.get("Comment", 0) or 0),
-            "lines": int(lang.get("Lines", 0) or 0),
-            "complexity": int(lang.get("Complexity", 0) or 0),
-        }
-        for lang in languages
-        if isinstance(lang, dict)
-    ]
+    rows = [_scc_row(lang) for lang in languages if isinstance(lang, dict)]
     rows.sort(key=lambda r: (-r["code"], r["name"]))
     return [], {
         "size": {
@@ -222,23 +222,29 @@ def parse_scc(raw: str) -> ParseResult:
     }
 
 
+def _scc_row(lang: dict[str, Any]) -> dict[str, Any]:
+    """One scc language entry as a size row; a missing or null count reads as 0."""
+    def count(key: str) -> int:
+        """The entry's integer count under `key` (0 when absent or null)."""
+        return int(lang.get(key, 0) or 0)
+
+    return {
+        "name": lang.get("Name", "unknown"),
+        "files": count("Count"),
+        "code": count("Code"),
+        "comments": count("Comment"),
+        "lines": count("Lines"),
+        "complexity": count("Complexity"),
+    }
+
+
 # lizard --csv emits no header row. Column order per lizard's own documentation.
 _LIZARD_COLUMNS = ("nloc", "ccn", "token_count", "param_count", "length", "location", "file", "function")
 
 
 def parse_lizard(raw: str, *, ignored_prefixes: frozenset[str] | None = None) -> ParseResult:
     """`ignored_prefixes`: see is_non_application_path (root mode passes frozenset())."""
-    functions: list[dict[str, Any]] = []
-    for row in csv.reader(io.StringIO(raw)):
-        if len(row) < len(_LIZARD_COLUMNS):
-            continue
-        try:
-            nloc, ccn = int(row[0]), int(row[1])
-        except ValueError:
-            continue  # lizard's trailing summary lines are not data rows
-        functions.append(
-            {"path": _norm_path(row[6]), "function": row[7].strip(), "ccn": ccn, "nloc": nloc}
-        )
+    functions = _lizard_functions(raw)
 
     # lizard has no ignore list (unlike jscpd two ToolSpecs down), so without this filter mean_ccn
     # is the mean over node_modules/, .venv/ and build output -- thousands of trivial vendored
@@ -259,26 +265,7 @@ def parse_lizard(raw: str, *, ignored_prefixes: frozenset[str] | None = None) ->
     over.sort(key=lambda f: (-f["ccn"], f["path"], f["function"]))
     app_over = [f for f in over if not is_non_application_path(f["path"], ignored_prefixes=ignored_prefixes)]
 
-    findings = [
-        Finding(
-            finding_key=stable_id("maintainability", f["function"], f["path"]),
-            tool="lizard",
-            rule_id="high-cyclomatic-complexity",
-            severity="high" if f["ccn"] > lizard_high_ccn else "medium",
-            raw_severity=str(f["ccn"]),
-            file=f["path"],
-            line=None,
-            message=(
-                f"Function `{f['function']}` has cyclomatic complexity {f['ccn']} "
-                f"(threshold {lizard_max_ccn}), {f['nloc']} lines."
-            ),
-            category="maintainability",
-            title=f"Complex function: {f['function']}",
-            severity_source="derived",
-            sources=("lizard",),
-        )
-        for f in over
-    ]
+    findings = [_lizard_finding(f, lizard_max_ccn, lizard_high_ccn) for f in over]
 
     return findings, {
         "complexity": {
@@ -296,7 +283,46 @@ def parse_lizard(raw: str, *, ignored_prefixes: frozenset[str] | None = None) ->
     }
 
 
+def _lizard_functions(raw: str) -> list[dict[str, Any]]:
+    """lizard --csv's data rows as function records (path, function, ccn, nloc); short rows and the trailing
+    summary lines, whose first two columns are not integers, are skipped."""
+    functions: list[dict[str, Any]] = []
+    for row in csv.reader(io.StringIO(raw)):
+        if len(row) < len(_LIZARD_COLUMNS):
+            continue
+        try:
+            nloc, ccn = int(row[0]), int(row[1])
+        except ValueError:
+            continue  # lizard's trailing summary lines are not data rows
+        functions.append(
+            {"path": _norm_path(row[6]), "function": row[7].strip(), "ccn": ccn, "nloc": nloc}
+        )
+    return functions
+
+
+def _lizard_finding(f: dict[str, Any], lizard_max_ccn: int, lizard_high_ccn: int) -> Finding:
+    """The maintainability finding for one function over the CCN threshold (high above `lizard_high_ccn`)."""
+    return Finding(
+        finding_key=stable_id("maintainability", f["function"], f["path"]),
+        tool="lizard",
+        rule_id="high-cyclomatic-complexity",
+        severity="high" if f["ccn"] > lizard_high_ccn else "medium",
+        raw_severity=str(f["ccn"]),
+        file=f["path"],
+        line=None,
+        message=(
+            f"Function `{f['function']}` has cyclomatic complexity {f['ccn']} "
+            f"(threshold {lizard_max_ccn}), {f['nloc']} lines."
+        ),
+        category="maintainability",
+        title=f"Complex function: {f['function']}",
+        severity_source="derived",
+        sources=("lizard",),
+    )
+
+
 def _max_ccn_by_path(functions: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """The highest cyclomatic complexity of any function in each file, keyed by path."""
     by_path: dict[str, int] = {}
     for fn in functions:
         by_path[fn["path"]] = max(by_path.get(fn["path"], 0), fn["ccn"])
@@ -304,6 +330,9 @@ def _max_ccn_by_path(functions: Iterable[dict[str, Any]]) -> dict[str, int]:
 
 
 def parse_jscpd(raw: str) -> ParseResult:
+    """jscpd's JSON report as the duplication metrics (percent, duplicated lines, clone count, threshold, the 20
+    largest clones) plus one finding when the percentage is over the threshold. Unparseable output yields
+    nothing."""
     try:
         doc = json.loads(raw)
     except json.JSONDecodeError:
@@ -416,6 +445,8 @@ def parse_gitleaks(raw: str, *, ignored_prefixes: frozenset[str] | None = None) 
 
 
 def parse_trivy(raw: str) -> ParseResult:
+    """trivy's JSON report as findings: vulnerabilities, misconfigurations, secrets and licenses from every
+    result target. Unparseable output yields nothing."""
     try:
         doc = json.loads(raw)
     except json.JSONDecodeError:
@@ -434,6 +465,8 @@ def parse_trivy(raw: str) -> ParseResult:
 
 
 def _trivy_vulnerabilities(result: dict[str, Any], target: str) -> list[Finding]:
+    """One finding per vulnerability trivy reports for a target, with its package, fixed version, CWE and
+    severity (native, or defaulted when trivy gives none)."""
     findings = []
     for vuln in result.get("Vulnerabilities") or []:
         if not isinstance(vuln, dict):
@@ -472,6 +505,7 @@ def _trivy_vulnerabilities(result: dict[str, Any], target: str) -> list[Finding]
 
 
 def _trivy_misconfigurations(result: dict[str, Any], target: str) -> list[Finding]:
+    """One finding per misconfiguration trivy reports for a target."""
     findings = []
     for miscfg in result.get("Misconfigurations") or []:
         if not isinstance(miscfg, dict):
@@ -500,6 +534,8 @@ def _trivy_misconfigurations(result: dict[str, Any], target: str) -> list[Findin
 
 
 def _trivy_secrets(result: dict[str, Any], target: str) -> list[Finding]:
+    """One finding per secret trivy reports for a target, skipping generated build output that is not an
+    authored secret."""
     findings = []
     # Same generated-output filter as parse_gitleaks: build artifacts are not authored secrets,
     # and an unsuppressable "secret" in .next/ manifests deadlocks the security gate.
@@ -584,21 +620,23 @@ def uninstallable_lock_packages(lock_text: str, target_os: str, target_arch: str
             continue
         oses = [str(o).lower() for o in (entry.get("os") or [])]
         cpus = [str(c).lower() for c in (entry.get("cpu") or [])]
-        # A constraint list that excludes the target, honouring npm's "!platform" negation form.
-        os_blocked = bool(oses) and not (
-            target_os in oses or (any(o.startswith("!") for o in oses) and f"!{target_os}" not in oses)
-        )
-        cpu_blocked = bool(cpus) and not (
-            target_arch in cpus or (any(c.startswith("!") for c in cpus) and f"!{target_arch}" not in cpus)
-        )
-        if os_blocked or cpu_blocked:
+        if _platform_blocked(oses, target_os) or _platform_blocked(cpus, target_arch):
             name = path.split("node_modules/", 1)[-1] if "node_modules/" in path else path
             if name:
                 excluded.add(name)
     return excluded
 
 
+def _platform_blocked(values: list[str], target: str) -> bool:
+    """Whether an npm `os`/`cpu` constraint list excludes `target`, honouring npm's "!platform" negation
+    form. An empty list constrains nothing."""
+    return bool(values) and not (
+        target in values or (any(v.startswith("!") for v in values) and f"!{target}" not in values)
+    )
+
+
 def _trivy_licenses(result: dict[str, Any], target: str) -> list[Finding]:
+    """One finding per package license trivy reports for a target."""
     findings = []
     for lic in result.get("Licenses") or []:
         if not isinstance(lic, dict):
@@ -652,16 +690,23 @@ def parse_osv(raw: str) -> ParseResult:
 
 
 def _osv_fixed_versions(vuln: dict[str, Any], pkg_name: str) -> dict[str, None]:
+    """Every fixed version an OSV advisory publishes for this package, in any range, as an ordered set; empty
+    when no fix exists at all."""
     # Every `fixed` event the advisory publishes for this package, in any range -- empty means no
     # fixed version exists at all (risk_accepted_reason reads that). Comma-joined, trivy's own
     # FixedVersion convention, so a merged finding reads the same whichever tool supplied it.
-    affected = [a for a in vuln.get("affected") or [] if isinstance(a, dict)]
-    own = [a for a in affected if str((a.get("package") or {}).get("name", "")).lower() == str(pkg_name).lower()] or affected
     return dict.fromkeys(
         str(event["fixed"])
-        for a in own for rng in a.get("ranges") or [] if isinstance(rng, dict)
+        for a in _osv_own_affected(vuln, pkg_name) for rng in a.get("ranges") or [] if isinstance(rng, dict)
         for event in rng.get("events") or [] if isinstance(event, dict) and event.get("fixed")
     )
+
+
+def _osv_own_affected(vuln: dict[str, Any], pkg_name: str) -> list[dict[str, Any]]:
+    """The advisory's `affected` entries for this package (case-insensitive name), or every entry when none
+    names it."""
+    affected = [a for a in vuln.get("affected") or [] if isinstance(a, dict)]
+    return [a for a in affected if str((a.get("package") or {}).get("name", "")).lower() == str(pkg_name).lower()] or affected
 
 
 def _osv_severity(vuln: dict[str, Any]) -> tuple[str | None, str]:
@@ -681,6 +726,9 @@ def _osv_severity(vuln: dict[str, Any]) -> tuple[str | None, str]:
 def _osv_finding(
     vuln: dict[str, Any], pkg: dict[str, Any], pkg_name: str, source_path: str, dependency_groups: Any = None
 ) -> Finding:
+    """One OSV advisory on one package as a vulnerability finding: CVE and aliases, fixed versions, severity
+    (the advisory's own, derived from its CVSS v3 vector, or medium by default), and dev_only when the scanner's
+    dependency groups are all dev groups."""
     advisory_id = vuln.get("id", "unknown")
     aliases = tuple(a for a in (vuln.get("aliases") or []) if isinstance(a, str))
     fixed = _osv_fixed_versions(vuln, pkg_name)
@@ -701,7 +749,7 @@ def _osv_finding(
         message=vuln.get("details") or vuln.get("summary") or advisory_id,
         category="vulnerability",
         title=vuln.get("summary") or advisory_id,
-        cve=advisory_id if _CVE_RE.match(advisory_id) else next((a for a in aliases if _CVE_RE.match(a)), None),
+        cve=_osv_cve(advisory_id, aliases),
         aliases=(advisory_id,) + aliases,
         package={
             "ecosystem": pkg.get("ecosystem"),
@@ -714,6 +762,11 @@ def _osv_finding(
         severity_source=severity_source,
         sources=("osv-scanner",),
     )
+
+
+def _osv_cve(advisory_id: str, aliases: tuple[str, ...]) -> str | None:
+    """The advisory's CVE id: its own id when that is a CVE, else the first CVE among its aliases."""
+    return advisory_id if _CVE_RE.match(advisory_id) else next((a for a in aliases if _CVE_RE.match(a)), None)
 
 
 def parse_semgrep(raw: str) -> ParseResult:
@@ -757,36 +810,36 @@ def parse_checkov(raw: str) -> ParseResult:
         failed = results.get("failed_checks") or []
         total_failed += len(failed)
         total_passed += len(results.get("passed_checks") or [])
-        for check in failed:
-            if not isinstance(check, dict):
-                continue
-            rule_id = check.get("check_id", "unknown")
-            path = _norm_path(check.get("file_path", ""))
-            line_range = check.get("file_line_range") or [None, None]
-            tier = normalize_tier(check.get("severity"))
-            findings.append(
-                Finding(
-                    finding_key=stable_id("misconfig", rule_id, path),
-                    tool="checkov",
-                    rule_id=rule_id,
-                    # OSS Checkov leaves `severity` null on most checks (it's a paid-platform field);
-                    # defaulting to medium matches Trivy's own misconfig parser above rather than
-                    # inventing a different convention for the same category.
-                    severity=tier or "medium",
-                    raw_severity=str(check.get("severity") or ""),
-                    file=path,
-                    line=line_range[0] if len(line_range) > 0 else None,
-                    end_line=line_range[1] if len(line_range) > 1 else None,
-                    message=check.get("check_name") or rule_id,
-                    category="misconfig",
-                    title=check.get("check_name") or rule_id,
-                    severity_source="native" if tier else "defaulted",
-                    sources=("checkov",),
-                )
-            )
+        findings.extend(_checkov_finding(check) for check in failed if isinstance(check, dict))
     if not entries:
         return [], {}
     return findings, {"iac": {"failed_checks": total_failed, "passed_checks": total_passed}}
+
+
+def _checkov_finding(check: dict[str, Any]) -> Finding:
+    """One failed Checkov check as a misconfig finding, with its file line range."""
+    rule_id = check.get("check_id", "unknown")
+    path = _norm_path(check.get("file_path", ""))
+    line_range = check.get("file_line_range") or [None, None]
+    tier = normalize_tier(check.get("severity"))
+    return Finding(
+        finding_key=stable_id("misconfig", rule_id, path),
+        tool="checkov",
+        rule_id=rule_id,
+        # OSS Checkov leaves `severity` null on most checks (it's a paid-platform field);
+        # defaulting to medium matches Trivy's own misconfig parser above rather than
+        # inventing a different convention for the same category.
+        severity=tier or "medium",
+        raw_severity=str(check.get("severity") or ""),
+        file=path,
+        line=line_range[0] if len(line_range) > 0 else None,
+        end_line=line_range[1] if len(line_range) > 1 else None,
+        message=check.get("check_name") or rule_id,
+        category="misconfig",
+        title=check.get("check_name") or rule_id,
+        severity_source="native" if tier else "defaulted",
+        sources=("checkov",),
+    )
 
 
 _INTERROGATE_RESULT_RE = re.compile(r"actual:\s*([\d.]+)\s*%")
@@ -1014,13 +1067,7 @@ def sbom_ancestry(doc: dict[str, Any]) -> dict[str, Any]:
     # `metadata.component.bom-ref` instead looked equivalent and was not: a document whose subject
     # ref is absent or spelled differently then yields ZERO direct dependencies and reports every
     # top-level package as inherited.
-    # Sparsity guard: how many components the graph actually says anything about.
-    mentioned = {ref for ref in parents if ref in all_refs}
-    for entry in dependencies:
-        if isinstance(entry, dict) and isinstance(entry.get("ref"), str) and entry["ref"] in all_refs:
-            mentioned.add(entry["ref"])
-    coverage = len(mentioned) / len(all_refs) if all_refs else 0.0
-    if coverage < MIN_GRAPH_COVERAGE:
+    if _sbom_graph_coverage(dependencies, parents, all_refs) < MIN_GRAPH_COVERAGE:
         return {}
 
     direct = {ref for ref in all_refs if not (parents.get(ref, set()) & all_refs)}
@@ -1035,6 +1082,16 @@ def sbom_ancestry(doc: dict[str, Any]) -> dict[str, Any]:
         "licences_by_ref": licences,
         "with_licence": len(licences),
     }
+
+
+def _sbom_graph_coverage(dependencies: list[Any], parents: dict[str, set[str]], all_refs: set[str]) -> float:
+    """Sparsity guard: the share of components the dependency graph says anything about (as a parent or
+    a child); 0.0 when there are no components."""
+    mentioned = {ref for ref in parents if ref in all_refs}
+    for entry in dependencies:
+        if isinstance(entry, dict) and isinstance(entry.get("ref"), str) and entry["ref"] in all_refs:
+            mentioned.add(entry["ref"])
+    return len(mentioned) / len(all_refs) if all_refs else 0.0
 
 
 def parse_syft(raw: str) -> ParseResult:
@@ -1076,10 +1133,14 @@ def parse_syft(raw: str) -> ParseResult:
 
 
 class _UnionFind:
+    """Disjoint-set union over advisory ids, with a lexicographic tie-break so the grouping does not depend on
+    insertion order."""
     def __init__(self) -> None:
+        """Starts with every id its own set."""
         self._parent: dict[str, str] = {}
 
     def find(self, item: str) -> str:
+        """The representative of an item's set, adding the item if new and compressing the path."""
         self._parent.setdefault(item, item)
         root = item
         while self._parent[root] != root:
@@ -1089,6 +1150,7 @@ class _UnionFind:
         return root
 
     def union(self, a: str, b: str) -> None:
+        """Joins the two items' sets under the lexicographically smaller root."""
         root_a, root_b = self.find(a), self.find(b)
         if root_a != root_b:
             # Lexicographic tie-break keeps the structure independent of insertion order, which is
@@ -1138,6 +1200,8 @@ def build_alias_map(findings: Sequence[Finding]) -> dict[str, str]:
 
 
 def _package_key(finding: Finding) -> str:
+    """A finding's package identity for dedup: its purl without qualifiers when present, else ecosystem:name,
+    lowercased."""
     pkg = finding.package or {}
     purl = pkg.get("purl")
     if purl:
@@ -1146,6 +1210,8 @@ def _package_key(finding: Finding) -> str:
 
 
 def _dedup_key(finding: Finding, alias_map: dict[str, str]) -> tuple[str, ...]:
+    """The key two findings must share to be one issue: package and canonical advisory for a vulnerability, file
+    and line for a secret, else category, file, line and rule."""
     if finding.category == "vulnerability":
         canonical = alias_map.get(finding.rule_id, finding.rule_id)
         return ("vulnerability", _package_key(finding), canonical)
@@ -1171,35 +1237,55 @@ def _merged_package(group: Sequence[Finding]) -> dict[str, Any] | None:
 
 
 def _merge(group: Sequence[Finding], alias_map: dict[str, str]) -> Finding:
-    primary = max(group, key=lambda f: (SEVERITY_ORDER.index(f.severity) if f.severity in SEVERITY_ORDER else 0, len(f.message)))
+    """One finding standing for a duplicate group: the most severe (then longest-message) member, with the
+    canonical advisory id, every alias and source, the merged package, the worst severity, the best severity
+    source and the group size."""
+    primary = max(group, key=lambda f: (_severity_rank(f.severity), len(f.message)))
     aliases = sorted({a for f in group for a in f.aliases if a})
     sources = tuple(sorted({s for f in group for s in f.sources}))
 
     package = _merged_package(group)
 
-    canonical = alias_map.get(primary.rule_id, primary.rule_id) if primary.category == "vulnerability" else primary.rule_id
-    cve = next((a for a in ([canonical] + aliases) if _CVE_RE.match(a or "")), None) or primary.cve
+    vulnerability = primary.category == "vulnerability"
+    canonical = alias_map.get(primary.rule_id, primary.rule_id) if vulnerability else primary.rule_id
+    cve = _merged_cve([canonical] + aliases, primary.cve)
 
     return replace(
         primary,
-        finding_key=(
-            stable_id("vulnerability", f"{canonical}:{(package or {}).get('name', 'unknown')}", primary.file)
-            if primary.category == "vulnerability"
-            else primary.finding_key
-        ),
+        finding_key=_merged_finding_key(primary, canonical, package) if vulnerability else primary.finding_key,
         rule_id=canonical,
         severity=_worst(*(f.severity for f in group)),
         cve=cve,
         aliases=tuple(a for a in aliases if a != cve),
         package=package,
         cwe=next((f.cwe for f in group if f.cwe), None),
-        # "native" from any tool beats a derived or defaulted guess from another.
-        severity_source=next(
-            (s for s in ("native", "derived", "defaulted") if any(f.severity_source == s for f in group)),
-            "defaulted",
-        ),
+        severity_source=_best_severity_source(group),
         sources=sources,
         occurrences=len(group),
+    )
+
+
+def _merged_cve(ids: list[str], primary_cve: str | None) -> str | None:
+    """The first CVE id among the canonical id and the group's aliases, else the primary's own CVE."""
+    return next((a for a in ids if _CVE_RE.match(a or "")), None) or primary_cve
+
+
+def _merged_finding_key(primary: Finding, canonical: str, package: dict[str, Any] | None) -> str:
+    """A merged vulnerability's stable id: the canonical advisory on the package, at the primary's file."""
+    return stable_id("vulnerability", f"{canonical}:{(package or {}).get('name', 'unknown')}", primary.file)
+
+
+def _severity_rank(severity: str) -> int:
+    """The severity's position in SEVERITY_ORDER (higher is worse); 0 for an unknown severity."""
+    return SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else 0
+
+
+def _best_severity_source(group: Sequence[Finding]) -> str:
+    """The group's most trustworthy severity source: "native" from any tool beats a derived or defaulted
+    guess from another."""
+    return next(
+        (s for s in ("native", "derived", "defaulted") if any(f.severity_source == s for f in group)),
+        "defaulted",
     )
 
 
@@ -1438,15 +1524,20 @@ def is_gating(
         return False
     if known_gap_ids is not None and finding.finding_key in known_gap_ids:
         return False
-    # A licence obligation inherited through a lock file is not actionable in this repository -- but
-    # only when it really is inherited. With the lockfile's own direct-dependency set available, a
-    # licence on a package THIS project chose still gates: it is a decision someone here made and
-    # can unmake. Without that set (`None`), every lock-file licence stays advisory, which is the
-    # older, blunter behaviour.
-    if finding.category == "license" and is_transitive_dependency_file(finding.file):
-        package_name = (finding.package or {}).get("name") if finding.package else None
-        if direct_dependencies is None or not package_name or package_name not in direct_dependencies:
-            return False
+    return _gates_by_category(
+        finding, severity_floor=severity_floor, introduced_ids=introduced_ids, direct_dependencies=direct_dependencies,
+    )
+
+
+def _gates_by_category(
+    finding: Finding, *, severity_floor: str, introduced_ids: frozenset[str] | None,
+    direct_dependencies: frozenset[str] | None,
+) -> bool:
+    """is_gating's category rule for a finding no earlier rule decided: an inherited lock-file licence never
+    gates; security gates at or above the floor; quality gates at or above the floor and only when this
+    pipeline introduced it (every quality finding with no baseline)."""
+    if _is_inherited_licence(finding, direct_dependencies):
+        return False
     if finding.category in SECURITY_CATEGORIES:
         return meets_or_exceeds(finding.severity, severity_floor)
     if finding.category in QUALITY_CATEGORIES:
@@ -1457,6 +1548,19 @@ def is_gating(
             return False
         return introduced_ids is None or finding.finding_key in introduced_ids
     return False
+
+
+def _is_inherited_licence(finding: Finding, direct_dependencies: frozenset[str] | None) -> bool:
+    """Whether a licence finding is an obligation inherited through a lock file, so not actionable here.
+
+    Only when it really is inherited: with the lockfile's own direct-dependency set available, a
+    licence on a package THIS project chose still gates -- it is a decision someone here made and
+    can unmake. Without that set (`None`), every lock-file licence stays advisory, which is the
+    older, blunter behaviour."""
+    if finding.category != "license" or not is_transitive_dependency_file(finding.file):
+        return False
+    package_name = (finding.package or {}).get("name") if finding.package else None
+    return direct_dependencies is None or not package_name or package_name not in direct_dependencies
 
 
 def _unscoped_code_health_findings(
@@ -1516,14 +1620,21 @@ def scope_matches(scope: Mapping[str, Any], finding: Finding) -> bool:
     tool = scope.get("tool")
     if tool != finding.tool and tool not in (finding.sources or ()):
         return False
-    rule = str(scope.get("rule_id") or "")
-    rule_id = finding.rule_id or ""
-    if not (rule_id.startswith(rule[:-1]) if rule.endswith("*") else rule_id == rule):
+    if not _scope_rule_matches(str(scope.get("rule_id") or ""), finding.rule_id or ""):
         return False
-    paths = scope.get("paths") or ()
+    return _scope_path_matches(scope.get("paths") or (), finding.file or "")
+
+
+def _scope_rule_matches(rule: str, rule_id: str) -> bool:
+    """A scope's rule id against a finding's: a prefix match when the scope's ends in `*`, else exact."""
+    return rule_id.startswith(rule[:-1]) if rule.endswith("*") else rule_id == rule
+
+
+def _scope_path_matches(paths: Any, file: str) -> bool:
+    """Whether the finding's path is one of the scope's paths or under one of them; no paths = anywhere."""
     if not paths:
         return True
-    path = (finding.file or "").lstrip("/")
+    path = file.lstrip("/")
     return any(path == p or path.startswith(p.rstrip("/") + "/") for p in (str(x).strip("/") for x in paths) if p)
 
 
@@ -1582,6 +1693,8 @@ def _assemble_metrics(fragments: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class ToolSpec:
+    """How one scanner runs: its license, command, output file, parser, version probe, applicability probe,
+    accepted exit codes and whether it rebuilds the tree."""
     name: str
     license: str
     permissive: bool
@@ -1683,6 +1796,8 @@ _ROOT_EXCLUDED: tuple[str, ...] = ("agent-work",)
 # (`'''...'''` for its own regex-bearing entries). Parsed with tomllib in this module's own
 # self-check below, not just eyeballed.
 def _gitleaks_allowlist_paths(names: Sequence[str]) -> str:
+    """Directory names as gitleaks TOML path patterns (literal strings matching the directory at any depth),
+    comma-joined."""
     return ", ".join(f"'(^|/){re.escape(n)}/'" for n in names)
 
 
@@ -1777,6 +1892,7 @@ def _build_jscpd_command(
         "printf '{}' > agent-work/jscpd-platform.json && "
         f"{_BIN['jscpd']} . --config agent-work/jscpd-platform.json --threshold {max_duplication_percent} "
         "--reporters json --output agent-work/jscpd --silent "
+        # jscpd's C# format is `csharp`; `c-sharp` matched nothing, so C# duplication went unmeasured.
         "--format 'typescript,tsx,javascript,jsx,csharp,python' "
         f'--ignore "{ignores}"'
     )
@@ -1794,8 +1910,8 @@ def _build_trivy_command(skip_dirs: str = _TRIVY_SKIP_DIRS) -> str:
     With it, trivy uses the checks embedded in the pinned binary (it logs "Falling back to embedded
     checks" -- expected, exit 0; verified at the 0.74.0 pin, same findings)."""
     return (
-        f"{_BIN['trivy']} fs --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --skip-version-check "
-        "--ignorefile /dev/null --config /dev/null "
+        f"{_TRIVY_DB_GUARD}{_BIN['trivy']} fs --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --skip-version-check "
+        f"{TRIVY_CACHE_ARG} --ignorefile /dev/null --config /dev/null "
         "--scanners vuln,misconfig,license,secret --format json --output agent-work/trivy.json "
         f"{skip_dirs} ."
     )
@@ -1845,7 +1961,7 @@ def _build_checkov_command(skip_path_regex: str = _CHECKOV_SKIP_PATH_REGEX) -> s
 # runtime_auth_env). Stripped from every scan exec: scanners parse repository content, and a
 # repo-controlled config, plugin or shimmed binary must never see the org's coding-agent credential
 # (spec §5.1). _demo pins this tuple to runtime_auth_env, so a new credential name cannot slip by.
-_TOOL_ENV_STRIP: tuple[str, ...] = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "COPILOT_GITHUB_TOKEN")
+_TOOL_ENV_STRIP: tuple[str, ...] = ("ANTHROPIC_API_KEY", "COPILOT_GITHUB_TOKEN")
 
 
 def tool_shell(command: str, *, root: str | None = None) -> str:

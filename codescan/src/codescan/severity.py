@@ -21,6 +21,7 @@ SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"]
 
 
 def meets_or_exceeds(severity: str, floor: str) -> bool:
+    """Whether `severity` ranks at or above `floor` in SEVERITY_ORDER; False when either name is unknown."""
     try:
         return SEVERITY_ORDER.index(severity) >= SEVERITY_ORDER.index(floor)
     except ValueError:

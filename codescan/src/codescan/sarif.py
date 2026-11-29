@@ -19,6 +19,9 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Finding:
+    """One normalised scanner finding: its stable key, tool, rule, severity, location and message, plus
+    the optional enrichment fields (category, CVE, package, aliases, sources) the report and gates
+    read."""
     finding_key: str
     tool: str
     rule_id: str
@@ -42,6 +45,8 @@ class Finding:
     occurrences: int = 1
 
     def to_dict(self) -> dict[str, Any]:
+        """The finding as a JSON-ready dict: the always-present fields, plus each optional field only when
+        it differs from its default (tuples become lists)."""
         base = {
             "finding_key": self.finding_key,
             "tool": self.tool,

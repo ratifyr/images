@@ -179,7 +179,22 @@ def parse_eslint_security(raw: str) -> list[SastHit]:
     return hits
 
 
+# One eslint report both self-checks parse -- this module's and repo_scan.py's, whose parse_eslint wraps
+# parse_eslint_security: a security/* and a sonarjs/* hit surface, a core rule and a parse error don't.
+_DEMO_ESLINT_REPORT = [
+    {"filePath": "/workspace/repo/apps/web/src/lib/query.ts", "messages": [
+        {"ruleId": "security/detect-object-injection", "severity": 2,
+         "message": "Generic Object Injection Sink", "line": 42},
+        {"ruleId": "sonarjs/no-hardcoded-passwords", "severity": 2,
+         "message": "Review this hard-coded password.", "line": 7},
+        {"ruleId": "no-console", "severity": 2, "message": "Unexpected console statement.", "line": 1},
+        {"ruleId": None, "severity": 2, "message": "Parsing error", "line": 1},
+    ]},
+]
+
+
 def _demo() -> None:  # pragma: no cover -- `cd agent && uv run python -m src.gates.sast_parsers`
+    """Offline self-check of the bandit/semgrep/eslint parsers against canned tool output: native severity, CWE and fallbacks for missing fields."""
     # --- bandit: native severity + cwe carried through, unmapped -------------------------------
     hits = parse_bandit(json.dumps({
         "results": [
@@ -212,16 +227,7 @@ def _demo() -> None:  # pragma: no cover -- `cd agent && uv run python -m src.ga
     assert parse_bandit("not json") == [] and parse_bandit("[]") == []
 
     # --- eslint-security: only security/* and sonarjs/* namespaces surface, derived tier shared ---
-    ehits = parse_eslint_security(json.dumps([
-        {"filePath": "/workspace/repo/apps/web/src/lib/query.ts", "messages": [
-            {"ruleId": "security/detect-object-injection", "severity": 2,
-             "message": "Generic Object Injection Sink", "line": 42},
-            {"ruleId": "sonarjs/no-hardcoded-passwords", "severity": 2,
-             "message": "Review this hard-coded password.", "line": 7},
-            {"ruleId": "no-console", "severity": 2, "message": "Unexpected console statement.", "line": 1},
-            {"ruleId": None, "severity": 2, "message": "Parsing error", "line": 1},
-        ]},
-    ]))
+    ehits = parse_eslint_security(json.dumps(_DEMO_ESLINT_REPORT))
     assert len(ehits) == 2, ehits
     assert ehits[0].file == "apps/web/src/lib/query.ts", "absolute sandbox path must become repo-relative"
     assert ehits[0].derived_severity == "medium" and ehits[1].derived_severity == "low"

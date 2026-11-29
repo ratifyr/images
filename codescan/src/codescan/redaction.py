@@ -37,6 +37,8 @@ def redact_text(text: str) -> str:
 
 
 def _walk(value: Any, fn: Callable[[str], str]) -> Any:
+    """Applies `fn` to every string inside a JSON-like value (dicts and lists recursively); other values pass
+    through unchanged."""
     if isinstance(value, str):
         return fn(value)
     if isinstance(value, dict):
@@ -80,10 +82,13 @@ def register_secrets(thread_id: str, *values: str | None) -> None:
 
 
 def secrets_for(thread_id: str | None) -> frozenset[str]:
+    """The secret values registered for a thread, so its output can be masked; empty for an unknown or missing
+    thread."""
     return frozenset(_KNOWN.get(thread_id or "", ()))
 
 
 def forget_secrets(thread_id: str) -> None:
+    """Drops a thread's registered secret values (when its session ends)."""
     _KNOWN.pop(thread_id, None)
 
 
@@ -117,6 +122,9 @@ def _named_entities() -> dict[str, tuple[str, ...]]:
 
 
 def _char_forms(char: str) -> str:
+    """A regex alternation matching one character of a secret in every spelling it may appear in: literal,
+    percent-encoded once or twice, `+` for a space, HTML numeric or named entities, and a JSON unicode
+    escape."""
     code = ord(char)
     forms = [re.escape(char), "(?i:" + "".join(f"%{b:02x}" for b in char.encode("utf-8")) + ")"]
     # one extra percent-encoding layer (`%2B` -> `%252B`): a doubly-encoded value in a scanner URL
