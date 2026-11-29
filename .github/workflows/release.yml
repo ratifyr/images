@@ -81,6 +81,13 @@ jobs:
           tags: ratifyr-${{ inputs.image }}:ci
           build-args: ${{ inputs.build_args }}
           provenance: false
+      # Before the tests: the bases' selftest scans with the published scanbase, and the gate runs the
+      # published imagescan; both are read from ghcr (private packages until they are made public).
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: L0 selftest (offline, as the platform user)
         env:
           IMAGE: ${{ inputs.image }}
@@ -97,12 +104,6 @@ jobs:
           # Offline unless the image's smoke says it restores packages (<image>/smoke/NETWORKED: toolchain).
           net=none; [ -f "$IMAGE/smoke/NETWORKED" ] && net=bridge
           docker run --rm --network "$net" "ratifyr-$IMAGE:ci" smoke
-      # Before the gate: the published imagescan is read from ghcr (private until the public flip).
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: accepted findings are current (schema, expiry, drift against tools.lock.json)
         run: python3 scripts/trivyignore.py check
       - name: imagescan gate (size budget, trivy with this image's accepted findings, dockle, hadolint)
