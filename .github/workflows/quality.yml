@@ -1,0 +1,145 @@
+# Strict quality gate (owner decision 2026-11-29): this repository's own codescan Action and image scan
+# the tree -- security (semgrep, bandit, checkov, trivy, osv-scanner, gitleaks, eslint-security),
+# duplication (jscpd), complexity (lizard), docstrings (interrogate) -- and the build fails on any
+# medium-or-higher finding or a Code Health score below 100. The scan policy (.github/scan-policy.json:
+# rule classes that misfire here, each with its reason) and the documented exceptions (osv-scanner.toml:
+# vendor-blocked advisories, expiring) are disclosed in the job summary. The scripts' self-checks run
+# under coverage with a floor of 80%; the image CLIs are tested by their L0 selftest and L1 smoke in
+# release.yml. On main, the badges are published to the `badges` branch beside drift.json.
+name: quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 5 * * 1" # weekly: new advisories surface without a push
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  CODESCAN_IMAGE: ghcr.io/ratifyr/codescan@sha256:d5d6f28db91d8c6e7f8514caae64c35646bdd18d27a56238f085578f66316875
+  COVERAGE_VERSION: "7.17.5"
+  COVERAGE_FLOOR: "80"
+
+jobs:
+  codescan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read # pull codescan while the package is private
+      security-events: write # SARIF into code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: tree to scan (the smoke fixtures that are vulnerable on purpose are left out)
+        run: |
+          mkdir scan-src
+          git archive HEAD | tar -x -C scan-src
+          excluded="codescan/smoke/vuln scanbase/smoke/vuln"
+          for d in $excluded; do rm -rf "scan-src/$d"; done
+          { echo "### Scan scope"; echo "Left out (known findings on purpose, the L1 smoke contract):"
+            for d in $excluded; do echo "- $d"; done; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: ./codescan
+        id: scan
+        with:
+          path: scan-src
+          image: ${{ env.CODESCAN_IMAGE }}
+          policy: .github/scan-policy.json
+          exceptions: codescan/osv-scanner.toml codescan/lint/osv-scanner.toml
+          health-floor: "100"
+          fail-on-gating: "false" # SARIF and badges first, the verdict last
+      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        if: always() && steps.scan.outputs.sarif != ''
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: codescan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.scan.outputs.badges != ''
+        with:
+          name: badges-codescan
+          path: ${{ steps.scan.outputs.badges }}
+          retention-days: 7
+      - name: verdict
+        env:
+          CODE: ${{ steps.scan.outputs.exit-code }}
+        run: |
+          case "$CODE" in
+            0) echo "codescan: no blocking finding, Code Health ${{ steps.scan.outputs.health-score }}" ;;
+            1) echo "::error::codescan: blocking findings or Code Health below 100 (see the job summary)"; exit 1 ;;
+            *) echo "::error::codescan exited ${CODE:-?}: a tool failed or was missing, so the result is incomplete"; exit 1 ;;
+          esac
+
+  tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - name: the scripts' self-checks, under coverage
+        run: |
+          cov() { uvx --from "coverage==$COVERAGE_VERSION" coverage "$@"; }
+          for s in "sbom_licenses.py --selfcheck" "notices.py --selfcheck" "release-sources.py --selftest" \
+                   "trivyignore.py --selftest" "lock-components.py --selftest" "drift-pins.py --selftest" \
+                   "drift-data.py --selftest" "gc-plan.py --selftest"; do
+            # shellcheck disable=SC2086 -- the script and its flag are two words on purpose
+            cov run --branch -a scripts/$s
+          done
+          pct=$(cov report --include='scripts/*' --format=total)
+          mkdir -p badges
+          color=$([ "$pct" -ge 90 ] && echo brightgreen || ([ "$pct" -ge "$COVERAGE_FLOOR" ] && echo green || echo red))
+          printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$pct" "$color" > badges/coverage.json
+          cov report -m --include='scripts/*' --fail-under "$COVERAGE_FLOOR"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: badges-tests
+          path: badges/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish-badges:
+    needs: [codescan, tests]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: badges-*
+          merge-multiple: true
+          path: badges
+      - name: commit to the badges branch (badges/<name>.json, beside drift.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          ls badges/*.json > /dev/null
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git init -q site
+          cd site
+          git remote add origin "https://github.com/${REPO}.git"
+          if git -c "http.extraheader=$auth" fetch -q --depth 1 origin badges; then
+            git checkout -q -b badges FETCH_HEAD
+          else
+            git checkout -q --orphan badges
+          fi
+          mkdir -p badges
+          cp ../badges/*.json badges/
+          git add -A
+          if git diff --cached --quiet; then echo "badges unchanged"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Badges for ${SHA}"
+          git -c "http.extraheader=$auth" push -q origin HEAD:badges
