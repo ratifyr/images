@@ -20,6 +20,9 @@ inputs:
   severity-floor:
     description: Lowest severity that gates (low, medium, high, critical).
     default: medium
+  exceptions:
+    description: Space-separated osv-scanner.toml files (relative to the workspace) whose unexpired [[IgnoredVulns]] leave the gate and the score; each is disclosed in the summary.
+    default: ""
   health-floor:
     description: Fail when the Code Health score (0-100) is below this; empty = no score gate.
     default: ""
@@ -59,6 +62,7 @@ runs:
         IN_TOOLS: ${{ inputs.tools }}
         IN_FLOOR: ${{ inputs.severity-floor }}
         IN_HEALTH_FLOOR: ${{ inputs.health-floor }}
+        IN_EXCEPTIONS: ${{ inputs.exceptions }}
         IN_FAIL: ${{ inputs.fail-on-gating }}
         IN_IMAGE: ${{ inputs.image }}
       run: |
@@ -67,6 +71,7 @@ runs:
         args=(scan "/src/$IN_PATH" --out /out/codescan.json --sarif /out/codescan.sarif --md /out/codescan.md
               --badge /out/badge.json --badges /out/badges --severity-floor "$IN_FLOOR")
         if [ -n "$IN_HEALTH_FLOOR" ]; then args+=(--health-floor "$IN_HEALTH_FLOOR"); fi
+        for f in $IN_EXCEPTIONS; do args+=(--exceptions "/src/$f"); done
         if [ -n "$IN_POLICY" ]; then args+=(--policy "/src/$IN_POLICY"); fi
         if [ -n "$IN_TOOLS" ]; then args+=(--tools "$IN_TOOLS"); fi
         docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" -v "$out:/out" "$IN_IMAGE" "${args[@]}"

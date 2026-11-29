@@ -9,7 +9,8 @@ license texts under `/licenses/`, telemetry off, uid 10001.
 
 ```
 codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                     [--severity-floor medium] [--health-floor N] [--semgrep-rule-timeout 30]
+                     [--severity-floor medium] [--health-floor N] [--exceptions osv-scanner.toml ...]
+                     [--semgrep-rule-timeout 30]
                      [--sarif FILE] [--md FILE] [--badge FILE] [--badges DIR]
 codescan tools | version | selftest | smoke [dir] [--record] | badge <result.json> [--dir DIR]
 ```
@@ -18,6 +19,12 @@ Exit codes: `0` no gating finding (and, with `--health-floor`, a Code Health sco
 gating findings or a score below the floor, `2` a tool failed or was missing (the result is incomplete;
 the badge then reads "incomplete"). Badge files are shields.io endpoint JSON and always say
 "self-reported".
+
+**Documented exceptions.** `--exceptions FILE` (repeatable) reads osv-scanner's own config format
+(`[[IgnoredVulns]]` with `id`, `ignoreUntil` as an RFC 3339 date-time, and `reason`), so one file serves
+osv-scanner, OpenSSF Scorecard and codescan. A vulnerability finding an unexpired entry names -- by id,
+CVE or alias, and the aliases of a matched finding -- leaves the gate and the score and is listed under
+`exceptions` (and in the Markdown) with its reason; an expired or date-only entry counts again.
 
 **Code Health.** Every result carries `health`: ratifyr's Code Health score (0–100) with its subscores,
 the weights it used and the basis of each leg. A clean checkout measures four legs -- security (findings

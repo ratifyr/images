@@ -1,6 +1,7 @@
 """codescan CLI.
   codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                       [--severity-floor medium] [--health-floor N] [--semgrep-rule-timeout 30]
+                       [--severity-floor medium] [--health-floor N] [--exceptions osv-scanner.toml ...]
+                       [--semgrep-rule-timeout 30]
                        [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE]
   codescan tools | version | selftest | smoke [dir] [--record]
   codescan badge <result.json> [--out FILE] [--dir DIR]
@@ -8,6 +9,8 @@ Exit: 0 no gating finding (and the Code Health score at or above --health-floor 
 findings or a score below the floor, 2 a tool failed or was missing (the result is incomplete).
 --badges DIR writes shields.io endpoint JSON for codescan, Code Health and each measured leg
 (codescan.json, health.json, security.json, maintainability.json, complexity.json, duplication.json).
+--exceptions FILE (repeatable, osv-scanner.toml format): vulnerability findings an unexpired [[IgnoredVulns]]
+entry names leave the gate and the score and are listed under `exceptions` with their reasons.
 """
 from __future__ import annotations
 
@@ -82,6 +85,14 @@ def _markdown(result: dict) -> str:
     if result["scoped"]:
         lines += ["", "## Scan policy", "", "| Tool | Rule | Removed | Reason |", "|---|---|---|---|"]
         lines += [f"| {r['tool']} | `{r['rule_id']}` | {r['count']} | {r['reason']} |" for r in result["scoped"]]
+    exc = result.get("exceptions") or {}
+    if exc.get("excepted"):
+        lines += ["", f"## Documented exceptions (left out of the gate and the score): {len(exc['excepted'])}", "",
+                  "| Advisory | Finding | Package | Severity | Until | Reason |", "|---|---|---|---|---|---|"]
+        lines += [f"| {e['id']} | {e['tool']} `{e['rule_id']}` | {e['package']} | {e['severity']} | {e['until']} | {e['reason']} |"
+                  for e in exc["excepted"]]
+    if exc.get("expired"):
+        lines += ["", "Expired exceptions (counted again): " + ", ".join(exc["expired"]) + "."]
     lines += ["", "## Gating findings", ""]
     lines += [f"- [{f['severity']}] {f['tool']} `{f['rule_id']}` {f['file']}:{f['line'] or ''} {f['title']}"
               for f in result["gating_findings"]] or ["none"]
@@ -119,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--semgrep-rule-timeout", type=int,
                     help="semgrep's per-rule limit in seconds (default 30, or AIDW_SEMGREP_RULE_TIMEOUT_SECONDS)")
     sc.add_argument("--health-floor", type=int, help="exit 1 when the Code Health score is below this (or unmeasured)")
+    sc.add_argument("--exceptions", action="append", default=[], help="osv-scanner.toml with documented exceptions (repeatable)")
     sc.add_argument("--badge", help="also write the shields.io endpoint JSON here")
     sc.add_argument("--badges", help="also write every badge (codescan, Code Health, its legs) into this directory")
     sc.add_argument("--sarif", help="also write SARIF here")
@@ -168,7 +180,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.policy:
         from .policy import load_policy
         policy = load_policy(Path(args.policy))
-    result = scan(Path(args.path), tools=tools, policy=policy, severity_floor=args.severity_floor)
+    from .exceptions import load_all
+    result = scan(Path(args.path), tools=tools, policy=policy, severity_floor=args.severity_floor,
+                  exceptions=load_all(Path(p) for p in args.exceptions))
     render = {
         "json": lambda: json.dumps(result, indent=1, default=str) + "\n",
         "sarif": lambda: json.dumps(sarif(result), indent=1) + "\n",

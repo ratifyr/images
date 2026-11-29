@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from . import settings
+from .exceptions import disclosure, split_findings
 from .health import measure
 from ._copied import (
     Finding,
@@ -163,7 +164,8 @@ def _licence_adjustments(findings: list[Finding], root: Path) -> tuple[list[Find
 
 
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
-         severity_floor: str | None = None, concurrency: int = 3) -> dict[str, Any]:
+         severity_floor: str | None = None, concurrency: int = 3,
+         exceptions: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]] = ((), ())) -> dict[str, Any]:
     selected = [TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
     floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
@@ -178,6 +180,7 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         findings = [replace(f, file=f.file.lstrip("/")) if f.file.startswith("/") else f for f in findings]
         findings, direct = _licence_adjustments(findings, root)
         deduped, collapsed = dedupe(findings)
+        deduped, excepted = split_findings(deduped, exceptions[0])  # documented exceptions: out of gate and score
         ignored: frozenset[str] = frozenset()  # root rule: a clean, prepared tree
         health = sort_findings(code_health_findings(deduped, ignored_prefixes=ignored, scan_policy=policy))
         gating = [f for f in sort_findings(deduped) if is_gating(
@@ -198,6 +201,7 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "scoped": rows,
         "metrics": metrics,
         "health": measure(health, runs, metrics),
+        "exceptions": disclosure(excepted, exceptions[1]),
         "summary": {"findings": len(health), "gating": len(gating), "by_severity": by_severity, "degraded": degraded,
                     "deduped": collapsed, "all_findings": len(deduped)},
     }

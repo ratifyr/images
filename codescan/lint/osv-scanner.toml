@@ -3,5 +3,5 @@
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = 2027-02-27
+ignoreUntil = 2027-02-27T00:00:00Z
 reason = "minimatch 10.2.6 is what codescan's eslint plugins resolve (fixed in 11.0.1, a major they do not accept). The amplification needs an attacker-written glob pattern; codescan runs eslint with its own flat config and --no-inline-config, so no pattern comes from the scanned repository."
