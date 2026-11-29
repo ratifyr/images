@@ -1,7 +1,8 @@
 # Strict quality gate (owner decision 2026-11-29): this repository's own codescan Action and image scan
 # the tree -- security (semgrep, bandit, checkov, trivy, osv-scanner, gitleaks, eslint-security),
 # duplication (jscpd), complexity (lizard), docstrings (interrogate) -- and the build fails on any
-# medium-or-higher finding or a Code Health score below 100. The scan policy (.github/scan-policy.json:
+# low-or-higher finding (owner revision 2026-11-29: the severity floor is low, not medium) or a Code
+# Health score below 100. The scan policy (.github/scan-policy.json:
 # rule classes that misfire here, each with its reason) and the documented exceptions (osv-scanner.toml:
 # vendor-blocked advisories, expiring) are disclosed in the job summary. The scripts' self-checks run
 # under coverage with a floor of 80%; the image CLIs are tested by their L0 selftest and L1 smoke in
@@ -54,6 +55,7 @@ jobs:
           image: ${{ env.CODESCAN_IMAGE }}
           policy: .github/scan-policy.json
           exceptions: codescan/osv-scanner.toml codescan/lint/osv-scanner.toml
+          severity-floor: low
           health-floor: "100"
           fail-on-gating: "false" # SARIF and badges first, the verdict last
       - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "scopes": [
+    {
+      "tool": "checkov",
+      "rule_id": "CKV_DOCKER_7",
+      "paths": ["base-node/Dockerfile", "base-python/Dockerfile", "codescan/Dockerfile", "imagescan/Dockerfile", "scanbase/Dockerfile", "toolchain/Dockerfile"],
+      "reason": "checkov cannot resolve an ARG in FROM, so it reports every such base as unpinned. Each is a digest: CI passes the base digest it just tested; the rest default to a pinned ubuntu digest (as ratifyr's addendum 2)."
+    },
+    {
+      "tool": "checkov",
+      "rule_id": "CKV_DOCKER_2",
+      "paths": ["base/Dockerfile", "base-node/Dockerfile", "base-python/Dockerfile", "codescan/Dockerfile", "imagescan/Dockerfile", "scanbase/Dockerfile", "toolchain/Dockerfile"],
+      "reason": "No HEALTHCHECK: these are base layers and run-once CLI images (scanners, toolchain). None runs a long-lived service a health check could probe."
+    },
+    {
+      "tool": "trivy",
+      "rule_id": "DS-0026",
+      "paths": ["base/Dockerfile", "base-node/Dockerfile", "base-python/Dockerfile", "codescan/Dockerfile", "imagescan/Dockerfile", "scanbase/Dockerfile", "toolchain/Dockerfile"],
+      "reason": "trivy's HEALTHCHECK rule: same images, same reason (base layers and run-once CLI images; no long-lived service to probe)."
+    },
+    {
+      "tool": "checkov",
+      "rule_id": "CKV_GHA_7",
+      "paths": [".github/workflows/gc.yml"],
+      "reason": "gc's one dispatch input is the delete switch (dry run by default). It builds nothing, so an input cannot change a build output (as ratifyr's revoke.yml scope)."
+    },
+    {
+      "tool": "eslint-security",
+      "rule_id": "security/detect-non-literal-fs-filename",
+      "paths": ["scripts/license-policy.mjs", "scripts/license-policy.test.mjs", "codescan/lint/licenses.mjs"],
+      "reason": "CLI and build scripts that read and write the files they are given (SBOM, policy, a temp dir, /lock.json). license-policy.mjs is shared with ratifyr, which scopes the same two files."
+    },
+    {
+      "tool": "eslint-security",
+      "rule_id": "security/detect-object-injection",
+      "paths": ["codescan/lint/licenses.mjs"],
+      "reason": "Reads lock[name] for a fixed list of tool names from the image's own tools.lock.json at build time; no outside input reaches the key."
+    },
+    {
+      "tool": "eslint-security",
+      "rule_id": "sonarjs/no-os-command-from-path",
+      "paths": ["scripts/license-policy.test.mjs"],
+      "reason": "The test runs node from the CI runner's PATH, which is root-controlled (as ratifyr's CI-script scope)."
+    },
+    {
+      "tool": "bandit",
+      "rule_id": "B603",
+      "paths": ["codescan/src/codescan", "imagescan/src/imagescan", "scripts/drift-pins.py"],
+      "reason": "Scanner images run tools by design: fixed argv lists, or codescan's copied tool command templates via sh -c with the work dir as the only variable. No shell=True (B602 stays on)."
+    },
+    {
+      "tool": "bandit",
+      "rule_id": "B404",
+      "paths": ["codescan/src/codescan/scan.py", "imagescan/src/imagescan/__main__.py", "scripts/drift-pins.py"],
+      "reason": "Flags any import of subprocess. Running scanners is what these modules do; every call is covered by the B603 scope's reason."
+    },
+    {
+      "tool": "bandit",
+      "rule_id": "B607",
+      "paths": ["codescan/src/codescan/scan.py", "scripts/drift-pins.py"],
+      "reason": "sh and gh resolve on the image's or CI runner's PATH, both root-owned."
+    },
+    {
+      "tool": "bandit",
+      "rule_id": "B606",
+      "paths": ["codescan/src/codescan/__main__.py"],
+      "reason": "`codescan selftest` replaces itself with the image's own root-owned selftest script: os.execv of a fixed path, no shell."
+    },
+    {
+      "tool": "bandit",
+      "rule_id": "B310",
+      "paths": ["scripts/drift-pins.py", "scripts/lock-refresh.py"],
+      "reason": "urlopen of fixed https URLs only: api.github.com, and the upstream checksum files tools.lock.json names (each archive is then sha256-checked). Never file: or a user-supplied URL."
+    },
+    {
+      "tool": "semgrep",
+      "rule_id": "opt.aidw.semgrep-rules.malicious-code-ruleset.obfuscation.python.generic-obfuscation-operators",
+      "paths": ["scripts/release-sources.py", "codescan/src/codescan/_copied.py"],
+      "reason": "The malicious-code pack's operator rule matches a package-URL regex and jscpd's ignore globs (**/...): plain data. Both files are shared or verbatim ratifyr text."
+    }
+  ]
+}
