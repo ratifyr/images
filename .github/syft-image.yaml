@@ -11,3 +11,9 @@ file:
     globs: []
   executable:
     globs: []
+# Ubuntu's ELF package notes name the SOURCE package (gcc-14 inside libgcc_s.so.1) with no license.
+# syft drops them when a dpkg package owns the file, but chisel's dpkg status has no file lists, so on
+# the chiselled bases they stayed as license-less duplicates of libgcc-s1/libstdc++6 and failed the
+# license gate. Every ELF note comes from a distro package the dpkg cataloger already records.
+select-catalogers:
+  - "-elf-binary-package-cataloger"
