@@ -1,7 +1,7 @@
 #!/bin/sh
 # L0 selftest (design section U): offline, as the platform user, under 2 minutes.
 # - every tool in tools.txt answers its version command with the locked version
-# - both vulnerability databases are present
+# - both vulnerability databases are present, and the CA bundle (TLS)
 # - the telemetry/offline env keys are set
 # - /licenses/<tool>/LICENSE non-empty, THIRD-PARTY-NOTICES.md names every tool
 # - running as uid 10001; nothing under /opt/ratifyr or /licenses is writable by others
@@ -24,6 +24,7 @@ done < /opt/ratifyr/tools.txt
 [ -n "$(find /opt/ratifyr/data/grype -name 'vulnerability.db' 2>/dev/null)" ] && ok "grype DB present" || bad "grype DB missing"
 [ -s /licenses/LICENSE ] && ok "/licenses/LICENSE" || bad "/licenses/LICENSE missing"
 [ -s /opt/ratifyr/sbom.spdx.json ] && ok "SBOM baked" || bad "SBOM missing"
+[ -s /etc/ssl/certs/ca-certificates.crt ] && ok "CA bundle (TLS for cosign and DB refresh)" || bad "no CA bundle: /etc/ssl/certs/ca-certificates.crt"
 
 for k in TRIVY_SKIP_VERSION_CHECK=true GRYPE_CHECK_FOR_APP_UPDATE=false SYFT_CHECK_FOR_APP_UPDATE=false DO_NOT_TRACK=1 TRIVY_SKIP_DB_UPDATE=true GRYPE_DB_AUTO_UPDATE=false; do
   n="${k%%=*}"; v="${k#*=}"

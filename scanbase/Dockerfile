@@ -75,7 +75,10 @@ ENV PATH="/opt/ratifyr/bin:/opt/ratifyr/tools/trivy/bin:/opt/ratifyr/tools/syft/
 # useradd exists on ubuntu:24.04; the chiselled base swap replaces this line with a copied passwd entry.
 # No chown/chmod over /opt/ratifyr here: COPY already lands root-owned, and a recursive chown would
 # copy the 5 GB of databases into a second layer (the sandbox image's 1 GB chown layer, again).
-RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin ratifyr
+# ca-certificates: plain ubuntu:24.04 ships no CA bundle, and cosign, a networked trivy/grype DB refresh
+# (TRIVY_SKIP_DB_UPDATE=false) and the sandbox's session-start scan-data refresh all need TLS (codescan and
+# imagescan install it as well). The selftest asserts the bundle.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \n    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives \n    && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin ratifyr
 USER 10001
 WORKDIR /work
 ENTRYPOINT ["/opt/ratifyr/bin/scanbase"]
