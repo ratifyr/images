@@ -996,20 +996,18 @@
     },
     {
       "id": "CVE-2026-78661",
-      "package": "golang.org/x/net in cosign, gh, scc",
+      "package": "golang.org/x/net in cosign, scc",
       "images": [
         "codescan",
         "imagescan",
-        "scanbase",
-        "toolchain"
+        "scanbase"
       ],
       "paths": [
         "opt/ratifyr/sbom.spdx.json",
         "opt/ratifyr/tools/cosign/bin/cosign",
-        "opt/ratifyr/tools/scc/bin/scc",
-        "usr/local/bin/gh"
+        "opt/ratifyr/tools/scc/bin/scc"
       ],
-      "statement": "cosign 3.1.4 (2026-10-20) is the newest release and still carries golang.org/x/net 0.61.0; no release carries 0.62.0. It verifies signatures and attestations. Fixed in gh 2.105.0 (golang.org/x/net 0.62.0), published 2026-11-18: inside the 7-day cool-off until 2026-11-25, when the lock bump moves it. Expires early so it cannot linger. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "statement": "cosign 3.1.4 (2026-10-20) carries golang.org/x/net 0.61.0; 3.1.5 (2026-11-24) carries 0.62.0 but is inside the 7-day cool-off until 2026-12-01, when the lock bump moves it. It verifies signatures and attestations. Expires early so it cannot linger. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -1017,17 +1015,12 @@
           "pin": "tools.lock.json:tools.cosign.version"
         },
         {
-          "tool": "gh",
-          "version": "2.104.0",
-          "pin": "tools.lock.json:tools.gh.version"
-        },
-        {
           "tool": "scc",
           "version": "4.1.0",
           "pin": "tools.lock.json:tools.scc.version"
         }
       ],
-      "judged_on": "2026-11-23",
+      "judged_on": "2026-11-30",
       "expired_at": "2026-12-07T00:00:00Z"
     },
     {

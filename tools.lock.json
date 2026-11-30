@@ -122,12 +122,12 @@
       "signature": {"type": "minisign", "sig_url": "https://github.com/jdx/mise/releases/download/v{version}/SHASUMS256.txt.minisig", "public_key": "RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ", "key_source": "https://raw.githubusercontent.com/jdx/mise/main/minisign.pub (key id 64113EDF160FDEC2, recorded 2026-11-23)", "note": "toolchain image; SHASUMS256.txt verified with minisign by scripts/verify-upstream.sh (upstream also publishes packslip.sigstore.json). Releases inside the 7-day cool-off on 2026-11-21: 2026.11.9-2026.11.12."}
     },
     "gh": {
-      "version": "2.104.0", "datasource": "github-releases", "package": "cli/cli", "extract_version": "^v(?<version>.*)$",
+      "version": "2.105.0", "datasource": "github-releases", "package": "cli/cli", "extract_version": "^v(?<version>.*)$",
       "url_template": "https://github.com/cli/cli/releases/download/v{version}/gh_{version}_linux_{arch}.tar.gz",
       "checksums_url": "https://github.com/cli/cli/releases/download/v{version}/gh_{version}_checksums.txt",
-      "sha256": {"amd64": "98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e", "arm64": "cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3"},
+      "sha256": {"amd64": "79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f", "arm64": "b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02"},
       "license": "MIT", "license_url": "https://raw.githubusercontent.com/cli/cli/v{version}/LICENSE", "license_sha256": "6da4adc42392c8485e40b4251c7e332fc3352df1947c9ffade71dd60b14a7a4f",
-      "signature": {"type": "github-attestation", "repo": "cli/cli", "note": "toolchain image; every pinned asset verified with `gh attestation verify --repo cli/cli` by scripts/verify-upstream.sh. 2.105.0 (2026-11-18) is inside the 7-day cool-off."}
+      "signature": {"type": "github-attestation", "repo": "cli/cli", "note": "toolchain image; every pinned asset verified with `gh attestation verify --repo cli/cli` by scripts/verify-upstream.sh. 2.106.0 (2026-11-25) is inside the 7-day cool-off until 2026-12-02."}
     },
     "npm": {
       "version": "11.21.2", "datasource": "npm", "package": "npm",
