@@ -75,7 +75,7 @@ RUN set -eux; V=/opt/ratifyr/codescan/venv; python3 -m venv --copies "$V"; rm "$
       if [ -z "$(find "/out/licenses/$t" -mindepth 1 -print -quit)" ]; then \
         url="$(jq -r ".tools[\"$t\"].license_url // empty" /lock.json | sed "s/{version}/$(jq -r ".tools[\"$t\"].version" /lock.json)/g")"; \
         [ -n "$url" ] || { echo "no license file in $d and no license_url in the lock for $t" >&2; exit 1; }; \
-        curl -fsSL --retry 3 -o "/out/licenses/$t/LICENSE" "$url"; \
+        curl -fsSL --retry 3 --retry-all-errors -o "/out/licenses/$t/LICENSE" "$url"; \
         echo "$(jq -r ".tools[\"$t\"].license_sha256" /lock.json)  /out/licenses/$t/LICENSE" | sha256sum -c - >/dev/null \
           || { echo "LICENSE sha256 mismatch for $t" >&2; exit 1; }; \
       fi; \

@@ -24,7 +24,7 @@ for t in "$@"; do
   [ -n "$v" ] && [ "$want" != "null" ] || { echo "lock: $t has no version/sha256 for $arch"; exit 1; }
   url="$(url_for "$t")"; file="/tmp/dl/${url##*/}"
   echo "== $t $v ($arch) <- $url"
-  curl -fsSL --retry 3 -o "$file" "$url"
+  curl -fsSL --retry 3 --retry-all-errors -o "$file" "$url"
   echo "$want  $file" | sha256sum -c - >/dev/null || { echo "sha256 mismatch for $t"; exit 1; }
   mkdir -p "$out/$t/bin" "$lic/$t"
   case "$file" in
@@ -37,7 +37,7 @@ for t in "$@"; do
   # license: from the archive when present, else the pinned tag; always checked against the lock
   lsha="$(field "$t" license_sha256)"
   if [ -f "$out/$t/LICENSE" ]; then mv "$out/$t/LICENSE" "$lic/$t/LICENSE"; else
-    curl -fsSL --retry 3 -o "$lic/$t/LICENSE" "$(field "$t" license_url | sed "s/{version}/$v/g")"; fi
+    curl -fsSL --retry 3 --retry-all-errors -o "$lic/$t/LICENSE" "$(field "$t" license_url | sed "s/{version}/$v/g")"; fi
   echo "$lsha  $lic/$t/LICENSE" | sha256sum -c - >/dev/null || { echo "LICENSE sha256 mismatch for $t"; exit 1; }
   for n in NOTICE NOTICE.md NOTICE.txt README.md; do [ -f "$out/$t/$n" ] && mv "$out/$t/$n" "$lic/$t/$n" || true; done
   find "$out/$t" -mindepth 1 -maxdepth 1 ! -name bin -exec rm -rf {} +   # archive leftovers (contrib/, docs)
@@ -50,15 +50,15 @@ for t in "$@"; do
   typ="$(jq -r ".tools[\"$t\"].signature.type" "$lock")"
   [ "$typ" = "sigstore-bundle" ] || [ "$typ" = "cosign-keyless" ] || { echo "   $t: no upstream signature declared"; continue; }
   v="$(field "$t" version)"
-  sums="/tmp/dl/$t.sums"; curl -fsSL --retry 3 -o "$sums" "$(field "$t" checksums_url | sed "s/{version}/$v/g")"
+  sums="/tmp/dl/$t.sums"; curl -fsSL --retry 3 --retry-all-errors -o "$sums" "$(field "$t" checksums_url | sed "s/{version}/$v/g")"
   ident="$(jq -r ".tools[\"$t\"].signature.identity_regexp" "$lock")"; issuer="$(jq -r ".tools[\"$t\"].signature.issuer" "$lock")"
   if [ "$typ" = "sigstore-bundle" ]; then
-    curl -fsSL --retry 3 -o "$sums.bundle" "$(jq -r ".tools[\"$t\"].signature.bundle_url" "$lock" | sed "s/{version}/$v/g")"
+    curl -fsSL --retry 3 --retry-all-errors -o "$sums.bundle" "$(jq -r ".tools[\"$t\"].signature.bundle_url" "$lock" | sed "s/{version}/$v/g")"
     if ! msg="$("$cosign" verify-blob --bundle "$sums.bundle" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$sums" 2>&1)"; then
       echo "$t: upstream bundle did not verify:"; echo "$msg" | tail -8; exit 1; fi
   else
-    curl -fsSL --retry 3 -o "$sums.sig" "$(jq -r ".tools[\"$t\"].signature.sig_url" "$lock" | sed "s/{version}/$v/g")"
-    curl -fsSL --retry 3 -o "$sums.pem" "$(jq -r ".tools[\"$t\"].signature.cert_url" "$lock" | sed "s/{version}/$v/g")"
+    curl -fsSL --retry 3 --retry-all-errors -o "$sums.sig" "$(jq -r ".tools[\"$t\"].signature.sig_url" "$lock" | sed "s/{version}/$v/g")"
+    curl -fsSL --retry 3 --retry-all-errors -o "$sums.pem" "$(jq -r ".tools[\"$t\"].signature.cert_url" "$lock" | sed "s/{version}/$v/g")"
     if ! msg="$("$cosign" verify-blob --signature "$sums.sig" --certificate "$sums.pem" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$sums" 2>&1)"; then
       echo "$t: upstream signature did not verify:"; echo "$msg" | tail -8; exit 1; fi
   fi

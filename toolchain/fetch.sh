@@ -15,7 +15,7 @@ set -euo pipefail
 arch="$1"
 lock=/lock.json
 mkdir -p /out/opt/dotnet /out/usr/local/bin /out/licenses /pbs /nupkg /tmp/dl
-get() { curl -fsSL --retry 3 -o "$2" "$1"; }
+get() { curl -fsSL --retry 3 --retry-all-errors -o "$2" "$1"; }
 # url_template expansion: {version}, {build}, {arch}, {arch_*} (the entry's arch_map value for $arch)
 url() {  # <jq path to entry>
   local e="$1" a
