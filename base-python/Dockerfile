@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY tools.lock.json /lock.json
 RUN set -eu; \
     v="$(jq -r .tools.cpython.version /lock.json)"; want="$(jq -r .tools.cpython.sha256.all /lock.json)"; \
-    curl -fsSL --retry 3 -o /tmp/py.tar.xz "https://www.python.org/ftp/python/$v/Python-$v.tar.xz"; \
+    curl -fsSL --retry 3 --retry-all-errors -o /tmp/py.tar.xz "https://www.python.org/ftp/python/$v/Python-$v.tar.xz"; \
     echo "$want  /tmp/py.tar.xz" | sha256sum -c - >/dev/null; \
     mkdir /src; tar -xJf /tmp/py.tar.xz -C /src --strip-components=1; rm /tmp/py.tar.xz
 WORKDIR /src

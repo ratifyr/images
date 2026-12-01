@@ -41,17 +41,17 @@ for name, t in lock["tools"].items():
     print("\x1f".join([name, s["type"], sub(t["checksums_url"]), sub(s.get("bundle_url", "")), sub(s.get("sig_url", "")), sub(s.get("cert_url", "")), s["identity_regexp"], s["issuer"], hashes]))
 PY
 while IFS=$'\x1f' read -r name typ sums bundle sig cert ident issuer hashes; do
-  curl -fsSL -o "$tmp/$name.sums" "$sums"
+  curl -fsSL --retry 3 --retry-all-errors -o "$tmp/$name.sums" "$sums"
   if [ "$typ" = "sigstore-bundle" ]; then
-    curl -fsSL -o "$tmp/$name.bundle" "$bundle"
+    curl -fsSL --retry 3 --retry-all-errors -o "$tmp/$name.bundle" "$bundle"
     if cosign verify-blob --bundle "$tmp/$name.bundle" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$tmp/$name.sums" >/dev/null 2>&1; then
       echo "ok   $name: checksums bundle verified ($ident)"
     else
       echo "FAIL $name: bundle did not verify"; fail=1
     fi
   else
-    curl -fsSL -o "$tmp/$name.sig" "$sig"
-    curl -fsSL -o "$tmp/$name.pem" "$cert"
+    curl -fsSL --retry 3 --retry-all-errors -o "$tmp/$name.sig" "$sig"
+    curl -fsSL --retry 3 --retry-all-errors -o "$tmp/$name.pem" "$cert"
     if cosign verify-blob --signature "$tmp/$name.sig" --certificate "$tmp/$name.pem" --certificate-identity-regexp "$ident" --certificate-oidc-issuer "$issuer" "$tmp/$name.sums" >/dev/null 2>&1; then
       echo "ok   $name: checksums signature verified ($ident)"
     else
@@ -81,8 +81,8 @@ for name, t in lock["tools"].items():
 PY
 while IFS=$'\x1f' read -r name typ a b c d; do
   if [ "$typ" = "minisign" ]; then
-    curl -fsSL -o "$tmp/$name.sums" "$a"
-    curl -fsSL -o "$tmp/$name.minisig" "$b"
+    curl -fsSL --retry 3 --retry-all-errors -o "$tmp/$name.sums" "$a"
+    curl -fsSL --retry 3 --retry-all-errors -o "$tmp/$name.minisig" "$b"
     if minisign_ok "$tmp/$name.sums" "$tmp/$name.minisig" "$c"; then
       echo "ok   $name: checksums minisign verified"
       for h in $d; do
@@ -93,7 +93,7 @@ while IFS=$'\x1f' read -r name typ a b c d; do
     fi
   else
     asset="$tmp/$name-$(basename "$a")"
-    curl -fsSL -o "$asset" "$a"
+    curl -fsSL --retry 3 --retry-all-errors -o "$asset" "$a"
     if [ "$(sha256sum "$asset" | cut -d' ' -f1)" != "$c" ]; then
       echo "FAIL $name: $(basename "$a") does not match the lock's sha256"; fail=1
     elif gh attestation verify "$asset" --repo "$b" >/dev/null 2>&1; then

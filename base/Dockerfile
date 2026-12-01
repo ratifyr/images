@@ -16,10 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY tools.lock.json /lock.json
 RUN set -eu; \
     v="$(jq -r '.tools.chisel.version' /lock.json)"; want="$(jq -r ".tools.chisel.sha256[\"$TARGETARCH\"]" /lock.json)"; \
-    curl -fsSL --retry 3 -o /tmp/chisel.tgz "https://github.com/canonical/chisel/releases/download/v$v/chisel_v${v}_linux_${TARGETARCH}.tar.gz"; \
+    curl -fsSL --retry 3 --retry-all-errors -o /tmp/chisel.tgz "https://github.com/canonical/chisel/releases/download/v$v/chisel_v${v}_linux_${TARGETARCH}.tar.gz"; \
     echo "$want  /tmp/chisel.tgz" | sha256sum -c - >/dev/null; tar -xzf /tmp/chisel.tgz -C /usr/local/bin chisel; rm /tmp/chisel.tgz; \
     w="$(jq -r '.tools["chisel-wrapper"].version' /lock.json)"; ws="$(jq -r '.tools["chisel-wrapper"].sha256.all' /lock.json)"; \
-    curl -fsSL --retry 3 -o /usr/local/bin/chisel-wrapper "https://raw.githubusercontent.com/canonical/rocks-toolbox/v$w/chisel-wrapper"; \
+    curl -fsSL --retry 3 --retry-all-errors -o /usr/local/bin/chisel-wrapper "https://raw.githubusercontent.com/canonical/rocks-toolbox/v$w/chisel-wrapper"; \
     echo "$ws  /usr/local/bin/chisel-wrapper" | sha256sum -c - >/dev/null; chmod 0755 /usr/local/bin/chisel-wrapper
 # Slice definitions: upstream chisel-releases at the locked commit, plus the slices it lacks.
 RUN set -eu; sha="$(jq -r '.chisel_releases.currentDigest' /lock.json)"; \

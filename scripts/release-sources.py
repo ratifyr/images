@@ -35,6 +35,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,13 +57,32 @@ def _https_only_opener() -> urllib.request.OpenerDirector:
 _HTTPS_ONLY = _https_only_opener()
 
 
-def http_get(url: str) -> bytes:
-    """Fetches an https URL through the https-only opener; any other scheme raises ValueError."""
+RETRIES = 3  # Launchpad and PyPI answer 503 for minutes at a time; a 4xx is never retried
+
+
+def http_get(url: str, *, pause: float = 10.0, send=None) -> bytes:
+    """Fetches an https URL through the https-only opener (`send` replaces it in the selftest); any other scheme
+    raises ValueError. A 5xx or 429 reply, or a network error, is retried RETRIES times after pause, 2*pause, ...
+    seconds, then raised."""
     if urllib.parse.urlsplit(url).scheme != "https":
         raise ValueError(f"refusing a non-https source URL: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with _HTTPS_ONLY.open(req, timeout=120) as resp:
-        return resp.read()
+    send = send or _HTTPS_ONLY.open
+    for attempt in range(RETRIES + 1):
+        try:
+            with send(req, timeout=120) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:  # before URLError, its base class
+            if attempt == RETRIES or (exc.code < 500 and exc.code != 429):
+                raise
+        except urllib.error.URLError as exc:
+            if attempt == RETRIES or not isinstance(exc.reason, OSError):
+                raise
+        except OSError:  # timeouts and resets while reading
+            if attempt == RETRIES:
+                raise
+        time.sleep(pause * (attempt + 1))
+    raise AssertionError("unreachable")
 
 
 def parse_purl(purl: str) -> dict:
@@ -380,6 +400,24 @@ def _selftest_https_only() -> None:
         raise AssertionError("the https-only opener opened an http URL")
     except urllib.error.URLError as exc:
         assert "unknown url type" in str(exc.reason), exc
+    # retries: a 503 then 200 succeeds on the second try; a 404 fails at once; RETRIES 503s in a row fail.
+    import io
+    for codes, want, calls in (([503, 200], b"ok", 2), ([404, 200], 404, 1), ([503] * (RETRIES + 1), 503, RETRIES + 1)):
+        replies, sent = list(codes), []
+
+        def fake_send(req, timeout, replies=replies, sent=sent):
+            """One scripted reply per call: 200 is a body, anything else an HTTPError."""
+            sent.append(req.full_url)
+            code = replies.pop(0)
+            if code != 200:
+                raise urllib.error.HTTPError(req.full_url, code, "fake", {}, None)
+            return io.BytesIO(b"ok")
+
+        try:
+            got = http_get("https://example.invalid/a.tar.gz", pause=0, send=fake_send)
+        except urllib.error.HTTPError as exc:
+            got = exc.code
+        assert (got, len(sent)) == (want, calls), (codes, got, len(sent))
     assert parse_purl("pkg:npm/%40scope/pkg@1.0.0")["namespace"] == "@scope"
     assert _go_escape("github.com/BurntSushi/toml") == "github.com/!burnt!sushi/toml"
 
