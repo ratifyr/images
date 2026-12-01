@@ -22,8 +22,11 @@ DB_TOOLS = frozenset({"trivy", "osv-scanner"})
 
 
 def _plant_secret(tree: Path) -> None:
-    """Write a fresh GitHub-token-shaped string into the fixture (generated, never committed)."""
-    token = "ghp_" + "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+    """Write a fresh GitHub-token-shaped string into the fixture (generated, never committed). The 36 characters
+    are drawn without repeats and never from "ghp", so the token's character entropy is always log2(40) = 5.32:
+    sonarjs/no-hardcoded-secrets flags at 5.0, and independent draws (repeats) landed on both sides of it."""
+    alphabet = [c for c in string.ascii_letters + string.digits if c not in "ghp"]
+    token = "ghp_" + "".join(secrets.SystemRandom().sample(alphabet, 36))
     (tree / "app" / "settings.js").write_text(f'module.exports = {{ githubToken: "{token}" }};\n', encoding="utf-8")
 
 

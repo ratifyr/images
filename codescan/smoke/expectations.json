@@ -28,13 +28,14 @@
    },
    "eslint-security": {
     "status": "ok",
-    "count": 19,
+    "count": 20,
     "rule_ids": [
      "security/detect-child-process",
      "security/detect-eval-with-expression",
      "security/detect-non-literal-fs-filename",
      "security/detect-object-injection",
-     "sonarjs/code-eval"
+     "sonarjs/code-eval",
+     "sonarjs/no-hardcoded-secrets"
     ]
    },
    "gitleaks": {
