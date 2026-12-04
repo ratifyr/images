@@ -168,9 +168,11 @@ jobs:
           echo "date=$d" >> "$GITHUB_OUTPUT"
           t="ghcr.io/$OWNER/$IMAGE:$d,ghcr.io/$OWNER/$IMAGE:latest"
           [ -n "$VERSION_TAG" ] && t="$t,ghcr.io/$OWNER/$IMAGE:$VERSION_TAG"
+          # Docker Hub namespace = the GitHub owner, as on ghcr. DOCKERHUB_USERNAME is only the login: a free
+          # Docker organization has no organization access tokens, so a member's personal token pushes.
           if [ -n "$DOCKERHUB_USERNAME" ]; then
-            t="$t,docker.io/$DOCKERHUB_USERNAME/$IMAGE:$d,docker.io/$DOCKERHUB_USERNAME/$IMAGE:latest"
-            [ -n "$VERSION_TAG" ] && t="$t,docker.io/$DOCKERHUB_USERNAME/$IMAGE:$VERSION_TAG"
+            t="$t,docker.io/$OWNER/$IMAGE:$d,docker.io/$OWNER/$IMAGE:latest"
+            [ -n "$VERSION_TAG" ] && t="$t,docker.io/$OWNER/$IMAGE:$VERSION_TAG"
           fi
           echo "tags=$t" >> "$GITHUB_OUTPUT"
       - name: push (multi-arch)
@@ -217,11 +219,11 @@ jobs:
         if: inputs.push && env.DOCKERHUB_USERNAME != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: docker.io/${{ env.DOCKERHUB_USERNAME }}/${{ inputs.image }}
+          subject-name: docker.io/${{ github.repository_owner }}/${{ inputs.image }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
       - name: cosign keyless sign (Docker Hub copy)
         if: inputs.push && env.DOCKERHUB_USERNAME != ''
         env:
-          REF: docker.io/${{ env.DOCKERHUB_USERNAME }}/${{ inputs.image }}@${{ steps.push.outputs.digest }}
+          REF: docker.io/${{ github.repository_owner }}/${{ inputs.image }}@${{ steps.push.outputs.digest }}
         run: cosign sign --yes "$REF"
