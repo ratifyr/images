@@ -996,32 +996,23 @@
     },
     {
       "id": "CVE-2026-78661",
-      "package": "golang.org/x/net in cosign, scc",
+      "package": "golang.org/x/net in scc",
       "images": [
-        "codescan",
-        "imagescan",
-        "scanbase"
+        "codescan"
       ],
       "paths": [
-        "opt/ratifyr/sbom.spdx.json",
-        "opt/ratifyr/tools/cosign/bin/cosign",
         "opt/ratifyr/tools/scc/bin/scc"
       ],
-      "statement": "cosign 3.1.4 (2026-10-20) carries golang.org/x/net 0.61.0; 3.1.5 (2026-11-24) carries 0.62.0 but is inside the 7-day cool-off until 2026-12-01, when the lock bump moves it. It verifies signatures and attestations. Expires early so it cannot linger. scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
+      "statement": "scc 4.1.0 (2026-09-07) is the newest release; it is built with these Go and module versions, and no release carries the fixes. codescan runs it only to count lines in the scanned files.",
       "judged_against": [
-        {
-          "tool": "cosign",
-          "version": "3.1.4",
-          "pin": "tools.lock.json:tools.cosign.version"
-        },
         {
           "tool": "scc",
           "version": "4.1.0",
           "pin": "tools.lock.json:tools.scc.version"
         }
       ],
-      "judged_on": "2026-11-30",
-      "expired_at": "2026-12-07T00:00:00Z"
+      "judged_on": "2026-12-04",
+      "expired_at": "2027-02-28T00:00:00Z"
     },
     {
       "id": "CVE-2026-78667",

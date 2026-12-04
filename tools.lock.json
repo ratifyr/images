@@ -28,10 +28,10 @@
       "signature": {"type": "sigstore-bundle", "bundle_url": "https://github.com/anchore/grype/releases/download/v{version}/grype_{version}_checksums.txt.sigstore.json", "identity_regexp": "^https://github.com/anchore/grype/", "issuer": "https://token.actions.githubusercontent.com"}
     },
     "cosign": {
-      "version": "3.1.4", "datasource": "github-releases", "package": "sigstore/cosign", "extract_version": "^v(?<version>.*)$",
+      "version": "3.1.6", "datasource": "github-releases", "package": "sigstore/cosign", "extract_version": "^v(?<version>.*)$",
       "url_template": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign-linux-{arch}",
       "checksums_url": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign_checksums.txt",
-      "sha256": {"amd64": "424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa", "arm64": "ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2"},
+      "sha256": {"amd64": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6", "arm64": "bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334"},
       "license": "Apache-2.0", "license_url": "https://raw.githubusercontent.com/sigstore/cosign/v{version}/LICENSE", "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "signature": {"type": "sigstore-bundle", "bundle_url": "https://github.com/sigstore/cosign/releases/download/v{version}/cosign_checksums.txt.sigstore.json", "identity_regexp": "^keyless@projectsigstore\\.iam\\.gserviceaccount\\.com$", "issuer": "https://accounts.google.com", "note": "cosign releases are signed by Sigstore's GCP release identity, not a GitHub workflow (observed 2026-11-20)"}
     },
