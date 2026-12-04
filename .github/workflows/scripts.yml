@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths: ["scripts/**", "license-policy.json", ".trivyignore.yaml", "SECURITY.md", "tools.lock.json", "imagescan/policies/**", ".github/workflows/scripts.yml"]
 permissions: {}
+# bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
+defaults:
+  run:
+    shell: bash
 jobs:
   shared-scripts:
     runs-on: ubuntu-latest

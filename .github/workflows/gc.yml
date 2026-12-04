@@ -15,6 +15,10 @@ on:
         type: boolean
         default: false
 permissions: {}
+# bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
+defaults:
+  run:
+    shell: bash
 jobs:
   gc:
     runs-on: ubuntu-latest

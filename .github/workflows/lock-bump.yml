@@ -9,6 +9,10 @@ on:
   schedule:
     - cron: "17 2 * * *" # nightly guard: the lock still matches the upstream checksum files
 permissions: {}
+# bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
+defaults:
+  run:
+    shell: bash
 jobs:
   refresh-and-verify:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

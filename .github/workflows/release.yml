@@ -41,6 +41,10 @@ on:
         description: "the pushed image's digest (bases.yml builds base-python and base-node FROM base@digest)"
         value: ${{ jobs.build.outputs.digest }}
 permissions: {}
+# bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
+defaults:
+  run:
+    shell: bash
 jobs:
   build:
     # workflow_call from this repository's own workflows only; a fork PR never reaches a push.

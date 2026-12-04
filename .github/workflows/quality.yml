@@ -18,6 +18,10 @@ on:
   workflow_dispatch:
 
 permissions: {}
+# bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
+defaults:
+  run:
+    shell: bash
 
 env:
   CODESCAN_IMAGE: ghcr.io/ratifyr/codescan@sha256:d5d6f28db91d8c6e7f8514caae64c35646bdd18d27a56238f085578f66316875

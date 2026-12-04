@@ -10,6 +10,10 @@ on:
     - cron: "23 5 * * 2"
 
 permissions: {}
+# bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   analyze:
