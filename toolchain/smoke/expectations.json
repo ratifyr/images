@@ -8,7 +8,8 @@
     {"name": "python-3.15-pytest", "kind": "python-pytest", "major": "3.15", "expect": "pass"},
     {"name": "python-3.14-pytest", "kind": "python-pytest", "major": "3.14", "expect": "pass"},
     {"name": "stack-dotnet-webapi", "kind": "dotnet-webapi", "major": "11", "expect": "pass"},
-    {"name": "stack-fastapi", "kind": "fastapi", "major": "3.15", "expect": "pass"},
+    {"name": "stack-fastapi", "kind": "fastapi", "major": "3.15", "expect": "fail",
+     "reason": "Upstream break, 2026-12-04: opentelemetry-api 1.46.0 (published 17:20 UTC) changed get_logger(), and fastapi 0.165.1 (which requires opentelemetry-api>=1.44.0, no upper bound) calls it the old way, so a fresh pip install of fastapi fails a plain TestClient test with TypeError: get_logger() takes 1 positional argument. Reproduced off the image (Python 3.13); opentelemetry-api 1.45.3 passes. Not a toolchain fault. When a fixed fastapi or opentelemetry-api ships, this case passes, the smoke reports it, and expect goes back to pass."},
     {"name": "stack-nextjs", "kind": "nextjs", "major": "26", "expect": "pass"}
   ]
 }
