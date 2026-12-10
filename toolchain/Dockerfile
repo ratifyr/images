@@ -83,8 +83,10 @@ ENV DOTNET_ROOT=/opt/dotnet \
     PATH=/opt/ratifyr/bin:/usr/local/share/mise/shims:/opt/dotnet-tools:/opt/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # .NET runtime dependencies (libicu74, liblttng-ust1t64, libssl3t64, zlib1g, tzdata), build tools, Ubuntu's
 # python3 for platform scripts (no pip: python3-pip drags in a setuptools trivy flags, and uv covers it),
-# and the libraries Playwright's chromium-headless-shell links on 24.04.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# and the libraries Playwright's chromium-headless-shell links on 24.04. apt-get upgrade: the pinned
+# ubuntu digest moves only every few weeks, so this line is what carries Ubuntu's security updates for
+# the packages the base already has (libc6, ...) into the daily rebuild.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
       ca-certificates curl git build-essential python3 xz-utils unzip tzdata \
       libicu74 liblttng-ust1t64 libssl3t64 zlib1g \
       libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 libdrm2 \

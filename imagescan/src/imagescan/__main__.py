@@ -358,7 +358,7 @@ def markdown(result: dict) -> str:
     opened = [f for c in result["checks"] for f in c.get("open", [])]
     if opened:
         lines += ["", f"Open findings: {len(opened)}, already in the image this build replaces (fixed upstream, "
-                  "waiting for the fix to reach the lock):", ""] + [f"- {f}" for f in opened]
+                  "not yet in this image):", ""] + [f"- {f}" for f in opened]
     return "\n".join(lines) + "\n"
 
 

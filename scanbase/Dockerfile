@@ -77,8 +77,11 @@ ENV PATH="/opt/ratifyr/bin:/opt/ratifyr/tools/trivy/bin:/opt/ratifyr/tools/syft/
 # copy the 5 GB of databases into a second layer (the sandbox image's 1 GB chown layer, again).
 # ca-certificates: plain ubuntu:24.04 ships no CA bundle, and cosign, a networked trivy/grype DB refresh
 # (TRIVY_SKIP_DB_UPDATE=false) and the sandbox's session-start scan-data refresh all need TLS (codescan and
-# imagescan install it as well). The selftest asserts the bundle.
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# imagescan install it as well). The selftest asserts the bundle. apt-get upgrade: the pinned ubuntu
+# digest moves only every few weeks, so this line is what carries Ubuntu's security updates for the
+# packages the base already has (libc6, ...) into the daily rebuild -- and into codescan and imagescan,
+# which build on this image.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives \
     && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin ratifyr
 USER 10001
