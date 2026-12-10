@@ -31,6 +31,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from unittest import mock
 from urllib.parse import quote
 
 HOME = Path(os.environ.get("IMAGESCAN_HOME", "/opt/ratifyr/imagescan"))
@@ -408,25 +409,20 @@ def _selfcheck_baseline() -> None:
             json.dumps({"Results": [{"Target": argv[-1], "Vulnerabilities": reports[argv[-1]]}]}), encoding="utf-8")
         return subprocess.CompletedProcess(argv, 1, "", "")
     policy = {"image": "x", "trivy": {"severity": "HIGH,CRITICAL", "timeout": "1m"}}
-    real = globals()["_run"]
-    globals()["_run"] = fake_run
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            def run(target: str, base: str | None) -> dict:
-                """check_trivy in a fresh work directory."""
-                work = Path(tmp, f"{target}-{base}")
-                work.mkdir()
-                return check_trivy(target, False, policy, work, base)
-            same = run("same", "old")
-            assert same["status"] == "pass" and same["open"] == [found["CVE-1 tar"].replace("7.5.22", "7.5.23")], same
-            worse = run("worse", "old")
-            assert worse["status"] == "fail" and "1 not in old: CVE-2 libc6" in worse["detail"], worse
-            gone = run("same", "gone")
-            assert gone["status"] == "fail" and "could not be scanned" in gone["detail"], gone
-            alone = run("worse", None)
-            assert alone["status"] == "fail" and "CVE-2 libc6" in alone["detail"] and "open" not in alone, alone
-    finally:
-        globals()["_run"] = real
+    with mock.patch(f"{__name__}._run", fake_run), tempfile.TemporaryDirectory() as tmp:
+        def run(target: str, base: str | None) -> dict:
+            """check_trivy in a fresh work directory."""
+            work = Path(tmp, f"{target}-{base}")
+            work.mkdir()
+            return check_trivy(target, False, policy, work, base)
+        same = run("same", "old")
+        assert same["status"] == "pass" and same["open"] == [found["CVE-1 tar"].replace("7.5.22", "7.5.23")], same
+        worse = run("worse", "old")
+        assert worse["status"] == "fail" and "1 not in old: CVE-2 libc6" in worse["detail"], worse
+        gone = run("same", "gone")
+        assert gone["status"] == "fail" and "could not be scanned" in gone["detail"], gone
+        alone = run("worse", None)
+        assert alone["status"] == "fail" and "CVE-2 libc6" in alone["detail"] and "open" not in alone, alone
     md = markdown({"image": "i", "policy": "x", "summary": {"status": "pass"}, "checks": [same]})
     assert "Open findings: 1" in md and "- CVE-1 tar 7.5.23" in md, md
 
