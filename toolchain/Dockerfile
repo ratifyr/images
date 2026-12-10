@@ -105,11 +105,15 @@ RUN --mount=type=bind,from=fetch,source=/nupkg,target=/nupkg \
     DOTNET_CLI_HOME=/tmp/dh NUGET_PACKAGES=/tmp/np dotnet tool install --tool-path /opt/dotnet-tools --configfile /tmp/nuget.config --version "$v" dotnet-ef; \
     dotnet --list-sdks; dotnet-ef --version; \
     rm -rf /tmp/* /tmp/.[!.]*
-# CPython: uv installs the two checked archives from a local mirror (and checks its own embedded sha256).
+# CPython: uv installs the two checked archives from a local mirror, against a downloads list written from
+# the lock (uv-downloads.py: uv's embedded list follows the uv release, not the lock's build).
 RUN --mount=type=bind,from=fetch,source=/pbs,target=/pbs \
     --mount=type=bind,source=tools.lock.json,target=/lock.json \
+    --mount=type=bind,source=toolchain/uv-downloads.py,target=/uv-downloads.py \
     set -eux; \
     newest="$(python3 -c 'import json; print(next(e["major"] for e in json.load(open("/lock.json"))["sdks"]["python"] if e["default"]))')"; \
+    python3 /uv-downloads.py /lock.json "$(dpkg --print-architecture)" > /tmp/pbs.json; \
+    UV_PYTHON_DOWNLOADS_JSON_URL=/tmp/pbs.json \
     UV_PYTHON_INSTALL_MIRROR=file:///pbs UV_PYTHON_BIN_DIR=/usr/local/bin UV_CACHE_DIR=/tmp/uvc UV_NO_PROGRESS=1 \
       python3 -c 'import json, subprocess; subprocess.run(["uv", "python", "install", *(e["version"] for e in json.load(open("/lock.json"))["sdks"]["python"])], check=True)'; \
     ln -s "python$newest" /usr/local/bin/python; \
