@@ -74,8 +74,10 @@ runs:
         for f in $IN_EXCEPTIONS; do args+=(--exceptions "/src/$f"); done
         if [ -n "$IN_POLICY" ]; then args+=(--policy "/src/$IN_POLICY"); fi
         if [ -n "$IN_TOOLS" ]; then args+=(--tools "$IN_TOOLS"); fi
-        docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" -v "$out:/out" "$IN_IMAGE" "${args[@]}"
-        code=$?
+        # `|| code=$?`: Actions runs this with bash -e, so a bare non-zero exit (gating findings) would end
+        # the step here, before the outputs, the SARIF upload and the summary that say what was found.
+        code=0
+        docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" -v "$out:/out" "$IN_IMAGE" "${args[@]}" || code=$?
         {
           echo "json=$out/codescan.json"; echo "sarif=$out/codescan.sarif"; echo "badge=$out/badge.json"; echo "exit-code=$code"
           echo "badges=$out/badges"
