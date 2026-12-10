@@ -9,6 +9,6 @@
     {"name": "uv",          "path": "/usr/local/bin/uv",                      "version_from": "tools.lock.json uv"},
     {"name": "mise",        "path": "/usr/local/bin/mise",                    "version_from": "tools.lock.json mise"},
     {"name": "gh",          "path": "/usr/local/bin/gh",                      "version_from": "tools.lock.json gh"},
-    {"name": "git",         "path": "/usr/bin/git",                           "version_from": "apt (ubuntu 24.04)"}
+    {"name": "git",         "path": "/usr/bin/git",                           "version_from": "apt (ubuntu 26.04)"}
   ]
 }

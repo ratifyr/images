@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # ratifyr base-node: base + the Node.js 22 binary from the pinned official node:22-slim image (Renovate
 # moves the digest). Only the runtime: no npm, no corepack (build stages bring their own). The official
-# binary is built for older glibc and runs on Ubuntu 24.04's; it bundles its own ICU and OpenSSL.
+# binary is built for older glibc and runs on Ubuntu 26.04's; it bundles its own ICU and OpenSSL.
 # Build context = the repository root; BASE (required) = the base image (CI passes the digest it just
 # published; locally `--build-arg BASE=ratifyr-base:dev`).
 ARG BASE
@@ -10,7 +10,7 @@ FROM node:22-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8
 FROM ${BASE} AS baseimg
 
 # ---- notices for the whole image (base packages + Node.js) ----
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS notices
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS notices
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq python3 && rm -rf /var/lib/apt/lists/*
@@ -29,7 +29,7 @@ FROM ${BASE}
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=notices /rootfs/licenses/ /licenses/
 LABEL org.opencontainers.image.title="base-node" \
-      org.opencontainers.image.description="Chiselled Ubuntu 24.04 + the Node.js 22 runtime; no shell, no npm; non-root. Part of ratifyr/images (MIT)." \
+      org.opencontainers.image.description="Chiselled Ubuntu 26.04 + the Node.js 22 runtime; no shell, no npm; non-root. Part of ratifyr/images (MIT)." \
       org.opencontainers.image.source="https://github.com/ratifyr/images" \
       org.opencontainers.image.vendor="Bancroftway Systems" \
       org.opencontainers.image.licenses="MIT"

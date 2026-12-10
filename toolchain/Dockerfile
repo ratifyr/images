@@ -2,7 +2,7 @@
 # toolchain: what a generated repository builds and tests with -- the two newest GA majors of .NET,
 # Node.js and Python (tools.lock.json `sdks`; the newest of each is the default), uv, mise, gh, git,
 # build-essential and the shared libraries a headless Chromium needs (the browser itself belongs to the
-# project's own Playwright). Full Ubuntu 24.04 with apt, on purpose: the one fat image. Apt packages are
+# project's own Playwright). Full Ubuntu 26.04 with apt, on purpose: the one fat image. Apt packages are
 # unpinned (the image digest is the pin; the daily rebuild carries Ubuntu's security updates); every
 # other download is checked against the lock (toolchain/fetch.sh). The runtimes are root-owned and
 # read-only for every user:
@@ -18,7 +18,7 @@
 #                                        `python3` stays Ubuntu's 3.12 for platform scripts
 # Not here, by policy: framework CLIs (Angular, Next.js, TypeScript, Prettier ...; projects pin their
 # own), vercel/wrangler, PowerShell, az (no bundled stack uses it). Build context = the repository root.
-ARG UBUNTU=ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
+ARG UBUNTU=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 # ---- fetch: every SDK and binary from the lock, checksum-checked ----
 FROM ${UBUNTU} AS fetch
@@ -81,14 +81,14 @@ ENV DOTNET_ROOT=/opt/dotnet \
     LANG=C.UTF-8 \
     HOME=/tmp \
     PATH=/opt/ratifyr/bin:/usr/local/share/mise/shims:/opt/dotnet-tools:/opt/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# .NET runtime dependencies (libicu74, liblttng-ust1t64, libssl3t64, zlib1g, tzdata), build tools, Ubuntu's
+# .NET runtime dependencies (libicu78, liblttng-ust1t64, libssl3t64, zlib1g, tzdata), build tools, Ubuntu's
 # python3 for platform scripts (no pip: python3-pip drags in a setuptools trivy flags, and uv covers it),
-# and the libraries Playwright's chromium-headless-shell links on 24.04. apt-get upgrade: the pinned
+# and the libraries Playwright's chromium-headless-shell links on 26.04. apt-get upgrade: the pinned
 # ubuntu digest moves only every few weeks, so this line is what carries Ubuntu's security updates for
 # the packages the base already has (libc6, ...) into the daily rebuild.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
       ca-certificates curl git build-essential python3 xz-utils unzip tzdata \
-      libicu74 liblttng-ust1t64 libssl3t64 zlib1g \
+      libicu78 liblttng-ust1t64 libssl3t64 zlib1g \
       libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 libdrm2 \
       libxkbcommon0 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libasound2t64 \
       libpango-1.0-0 libcairo2 libx11-6 libxcb1 libglib2.0-0t64 \
@@ -169,7 +169,7 @@ RUN --mount=type=bind,from=syft,source=/out/opt/ratifyr/tools/syft/bin/syft,targ
 FROM assembled
 COPY --from=notices /tmp/THIRD-PARTY-NOTICES.md /licenses/THIRD-PARTY-NOTICES.md
 LABEL org.opencontainers.image.title="toolchain" \
-      org.opencontainers.image.description="Ubuntu 24.04 with the two newest GA majors of .NET, Node.js and Python, uv, mise, gh, git and build tools; runtimes root-owned and read-only; telemetry off. Part of ratifyr/images (MIT)." \
+      org.opencontainers.image.description="Ubuntu 26.04 with the two newest GA majors of .NET, Node.js and Python, uv, mise, gh, git and build tools; runtimes root-owned and read-only; telemetry off. Part of ratifyr/images (MIT)." \
       org.opencontainers.image.source="https://github.com/ratifyr/images" \
       org.opencontainers.image.vendor="Bancroftway Systems" \
       org.opencontainers.image.licenses="MIT"

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # ratifyr base-python: base + CPython (tools.lock.json `cpython`, the 3.12 line) built from source on
-# ubuntu:24.04 against the system OpenSSL 3.0 -- the one OpenSSL the base carries. Ubuntu's own 3.12.3
+# ubuntu:26.04 against the system OpenSSL 3.5 -- the one OpenSSL the base carries. Ubuntu's own 3.12.3
 # cannot compile the agent ("too many statically nested blocks") and python:3.12-slim's interpreter
 # brings its own OpenSSL 3.3 (Phase 1 spike). No pip installed (`python -m venv` still bootstraps one
 # from the bundled ensurepip wheel); no tkinter, idlelib, turtle or the stdlib test suite.
@@ -8,7 +8,7 @@
 # published; locally `--build-arg BASE=ratifyr-base:dev`).
 ARG BASE
 
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS build
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl jq xz-utils \
       libssl-dev zlib1g-dev libbz2-dev liblzma-dev libffi-dev libsqlite3-dev uuid-dev \
@@ -37,7 +37,7 @@ RUN set -eu; \
 FROM ${BASE} AS baseimg
 
 # ---- notices for the whole image (base packages + CPython) ----
-FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289 AS notices
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS notices
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq python3 && rm -rf /var/lib/apt/lists/*
@@ -55,7 +55,7 @@ FROM ${BASE}
 COPY --from=build /out/usr/local/ /usr/local/
 COPY --from=notices /rootfs/licenses/ /licenses/
 LABEL org.opencontainers.image.title="base-python" \
-      org.opencontainers.image.description="Chiselled Ubuntu 24.04 + CPython 3.12 built against the system OpenSSL 3.0; no shell, no pip; non-root. Part of ratifyr/images (MIT)." \
+      org.opencontainers.image.description="Chiselled Ubuntu 26.04 + CPython 3.12 built against the system OpenSSL 3.5; no shell, no pip; non-root. Part of ratifyr/images (MIT)." \
       org.opencontainers.image.source="https://github.com/ratifyr/images" \
       org.opencontainers.image.vendor="Bancroftway Systems" \
       org.opencontainers.image.licenses="MIT"

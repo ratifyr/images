@@ -1,16 +1,16 @@
 # syntax=docker/dockerfile:1.7
 # scanbase: trivy (+DB), syft, grype (+DB), cosign under /opt/ratifyr/tools/<tool>/, licenses under
 # /licenses/, telemetry off, non-root. Build context = the repository root (the lock and scripts are
-# shared). The final stage's base is one ARG: the Phase 1 spike confirmed the chiselled Ubuntu 24.04
+# shared). The final stage's base is one ARG: the Phase 1 spike confirmed the chiselled Ubuntu 26.04
 # family (no distroless fallback), so BASE becomes ghcr.io/ratifyr/ratifyr-base/base@sha256:... once
 # that image exists. Rule carried from the spike: every package copied into a chiselled image needs
 # its /var/lib/dpkg/status.d/<pkg> entry or scanners do not see it (the Go binaries here are found by
 # trivy's binary analyzer and do not need one). Until the swap, the useradd line below is the only
 # ubuntu-specific step.
-ARG BASE=ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
+ARG BASE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 # ---- fetch: download every tool from tools.lock.json, verify sha256, verify upstream signatures ----
-FROM ubuntu:24.04 AS fetch
+FROM ubuntu:26.04 AS fetch
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \
@@ -72,10 +72,10 @@ ENV PATH="/opt/ratifyr/bin:/opt/ratifyr/tools/trivy/bin:/opt/ratifyr/tools/syft/
     SYFT_CHECK_FOR_APP_UPDATE=false \
     DO_NOT_TRACK=1 \
     HOME=/tmp
-# useradd exists on ubuntu:24.04; the chiselled base swap replaces this line with a copied passwd entry.
+# useradd exists on ubuntu:26.04; the chiselled base swap replaces this line with a copied passwd entry.
 # No chown/chmod over /opt/ratifyr here: COPY already lands root-owned, and a recursive chown would
 # copy the 5 GB of databases into a second layer (the sandbox image's 1 GB chown layer, again).
-# ca-certificates: plain ubuntu:24.04 ships no CA bundle, and cosign, a networked trivy/grype DB refresh
+# ca-certificates: plain ubuntu:26.04 ships no CA bundle, and cosign, a networked trivy/grype DB refresh
 # (TRIVY_SKIP_DB_UPDATE=false) and the sandbox's session-start scan-data refresh all need TLS (codescan and
 # imagescan install it as well). The selftest asserts the bundle. apt-get upgrade: the pinned ubuntu
 # digest moves only every few weeks, so this line is what carries Ubuntu's security updates for the

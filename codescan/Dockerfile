@@ -11,7 +11,7 @@ ARG NODE_IMAGE=node:22.23.2-bookworm-slim@sha256:48e4b67d85f87bd551df43704e24d25
 FROM ${BASE} AS scanbase
 
 # ---- github-release binaries from the lock (sha256 checked, LICENSE fetched and checked) ----
-FROM ubuntu:24.04 AS fetch
+FROM ubuntu:26.04 AS fetch
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \
@@ -36,7 +36,7 @@ RUN set -eux; mkdir -p /seed /out/opt/ratifyr/data/osv; \
     chmod -R a+rX,go-w,a-x+X /out/opt/ratifyr/data/osv
 
 # ---- semgrep rule packs at the lock's commit SHAs: LICENSE checked against the lock, no non-permissive text ----
-FROM ubuntu:24.04 AS rules
+FROM ubuntu:26.04 AS rules
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git jq \
     && rm -rf /var/lib/apt/lists/*
@@ -58,7 +58,7 @@ RUN set -eux; R=/out/opt/ratifyr/codescan/semgrep-rules; mkdir -p "$R" /out/lice
     chmod -R a+rX,go-w /out
 
 # ---- Python scanners: one venv, every wheel hash-checked (--require-hashes), the package installed into it ----
-FROM ubuntu:24.04 AS pytools
+FROM ubuntu:26.04 AS pytools
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates curl jq \
     && rm -rf /var/lib/apt/lists/*
@@ -106,7 +106,7 @@ RUN set -eux; npm ci --ignore-scripts --no-audit --no-fund --omit=dev; find node
     chmod -R a+rX,go-w /opt/ratifyr/codescan /out
 
 # ---- data: SBOM of everything codescan adds plus scanbase's tools, generated notices, manifest ----
-FROM ubuntu:24.04 AS data
+FROM ubuntu:26.04 AS data
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends python3 jq ca-certificates \
     && rm -rf /var/lib/apt/lists/*

@@ -11,7 +11,7 @@ ARG BASE
 FROM ${BASE} AS scanbase
 
 # ---- github-release binaries from the lock (sha256 checked, LICENSE fetched and checked, root-owned) ----
-FROM ubuntu:24.04 AS fetch
+FROM ubuntu:26.04 AS fetch
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq python3 \
@@ -21,7 +21,7 @@ COPY scripts/fetch.sh /fetch.sh
 RUN /fetch.sh "$TARGETARCH" dockle hadolint
 
 # ---- data: SBOM of imagescan's tools plus scanbase's, generated notices, manifest ----
-FROM ubuntu:24.04 AS data
+FROM ubuntu:26.04 AS data
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends python3 jq ca-certificates \
     && rm -rf /var/lib/apt/lists/*

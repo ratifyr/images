@@ -1,5 +1,5 @@
 {
   "image": "base",
-  "_doc": "Chiselled Ubuntu 24.04 packages only (base/slices.txt); no tool binaries. chisel and chisel-wrapper run in the builder stage and are not installed.",
+  "_doc": "Chiselled Ubuntu 26.04 packages only (base/slices.txt); no tool binaries. chisel and chisel-wrapper run in the builder stage and are not installed.",
   "tools": []
 }

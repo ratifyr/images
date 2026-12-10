@@ -145,7 +145,7 @@
       "signature": {"type": "nuget-repository", "note": "toolchain image; the major follows the newest .NET SDK (sdks.dotnet default). sha512 is NuGet's packageHash (catalog, published 2026-11-10); the Dockerfile checks the downloaded nupkg against it and installs from that file only."}
     }
   },
-  "chisel_releases": {"_doc": "Upstream slice definitions for Ubuntu 24.04 (AGPL-3.0), read in the base images' builder stage only; base/slices/ adds the four upstream lacks.", "datasource": "git-refs", "package": "https://github.com/canonical/chisel-releases", "branch": "ubuntu-24.04", "currentDigest": "5c5c46f9f06372790c75cdc811c8ebe84b02bee8"},
+  "chisel_releases": {"_doc": "Upstream slice definitions for Ubuntu 26.04 (AGPL-3.0), read in the base images' builder stage only; base/slices/ adds the three upstream lacks.", "datasource": "git-refs", "package": "https://github.com/canonical/chisel-releases", "branch": "ubuntu-26.04", "currentDigest": "2e07b7ce5cf1dbbb69416d4582763044575e5511"},
   "rule_packs": {
     "elttam-semgrep-rules":  {"datasource": "git-refs", "package": "https://github.com/elttam/semgrep-rules.git", "branch": "main", "currentDigest": "244268562cc92d33f54b8a60a187df5520f91b26", "subdirs": ["rules/generic", "rules/yaml"], "license": "MIT", "license_grep": "MIT", "license_sha256": "95dd948e1f028656671830bc15534102ade7394fe0fd251c9b6438839a34560f"},
     "apiiro-malicious-code":  {"datasource": "git-refs", "package": "https://github.com/apiiro/malicious-code-ruleset.git", "branch": "main", "currentDigest": "a21246b666f34db899f0e33add7237ed70fab790", "subdirs": ["dynamic_execution", "obfuscation"], "license": "MIT", "license_grep": "MIT", "license_sha256": "57e70e13c88a1f58d0fa4b35df8fe438dd63627cb68ac9128d9ab610ae84cac0"}

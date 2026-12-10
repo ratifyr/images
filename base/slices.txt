@@ -1,4 +1,4 @@
-# Slices cut into ratifyr-base (Ubuntu 24.04). One per line; `#` comments. Every slice's package keeps
+# Slices cut into ratifyr-base (Ubuntu 26.04). One per line; `#` comments. Every slice's package keeps
 # its copyright file (each package's essential copyright slice), and chisel-wrapper writes the dpkg
 # status database so trivy, grype and syft see every package.
 base-files_base

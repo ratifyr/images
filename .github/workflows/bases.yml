@@ -1,4 +1,4 @@
-# The chiselled Ubuntu 24.04 bases: base first, then base-python and base-node FROM the digest it just
+# The chiselled Ubuntu 26.04 bases: base first, then base-python and base-node FROM the digest it just
 # published (never a tag). Rebuilt when their inputs change (slices, lock, Dockerfiles; Renovate moves
 # the ubuntu/node digests and the cpython/chisel versions) and weekly, so Ubuntu security updates in
 # the sliced packages reach the images. Images that build on a base (scanbase, codescan, ...) pin its

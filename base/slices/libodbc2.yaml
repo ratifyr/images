@@ -1,18 +1,18 @@
 # Vendored by ratifyr/images (MIT, like the rest of this repository) because canonical/chisel-releases
-# (ubuntu-24.04) has no slice for this package. Contents taken from `dpkg-deb -c` of the noble package
-# on 2026-11-21. The package itself stays under its own license, recorded in the copyright file the
+# (ubuntu-26.04) has no slice for this package. Contents taken from `dpkg-deb -c` of the resolute package
+# on 2026-12-10. The package itself stays under its own license, recorded in the copyright file the
 # copyright slice keeps. Drop this file once upstream adds the package (the build then fails on the
 # duplicate, which is the reminder).
 package: libodbc2
 
 essential:
-  - libodbc2_copyright
+  libodbc2_copyright:
 
 slices:
   libs:
     essential:
-      - libc6_libs
-      - libltdl7_libs
+      libc6_libs:
+      libltdl7_libs:
     contents:
       /usr/lib/*-linux-*/libodbc.so.2*:
 

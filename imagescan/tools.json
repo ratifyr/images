@@ -5,7 +5,7 @@
     {"name": "syft",   "from": "scanbase"},
     {"name": "grype",  "from": "scanbase"},
     {"name": "cosign", "from": "scanbase"},
-    {"name": "python", "from": "ubuntu:24.04 apt python3 (TODO: ratifyr-base/python with the chiselled swap)", "path": "/usr/bin/python3"},
+    {"name": "python", "from": "ubuntu:26.04 apt python3 (TODO: ratifyr-base/python with the chiselled swap)", "path": "/usr/bin/python3"},
     {"name": "dockle",   "path": "/opt/ratifyr/tools/dockle/bin/dockle"},
     {"name": "hadolint", "path": "/opt/ratifyr/tools/hadolint/bin/hadolint"}
   ]
