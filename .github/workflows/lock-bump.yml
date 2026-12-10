@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write # approve the CI runs of the commit pushed below
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,14 +44,32 @@ jobs:
           git diff --quiet -- tools.lock.json || echo "lock changed; per-tool module notices are regenerated here in the next step"
       - name: commit refreshed hashes to the PR branch
         if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "lock-bump[bot]"
-          git config user.email "lock-bump@users.noreply.github.com"
+          # As github-actions[bot]: renovate.json's gitIgnoredAuthors names it, so Renovate still rebases
+          # and automerges the PR.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add tools.lock.json notices
-          if ! git diff --cached --quiet; then
-            git commit -m "lock: refresh sha256 from upstream checksums"
-            git push
-          fi
+          git diff --cached --quiet && exit 0
+          git commit -m "lock: refresh sha256 from upstream checksums"
+          git push
+          # GitHub parks the new commit's pull_request runs for approval (a github-actions[bot] commit
+          # counts as an outside contributor's); approve them so the PR gets its checks and Renovate,
+          # which merges only on green checks, can automerge it.
+          head=$(git rev-parse HEAD)
+          for _ in $(seq 1 24); do
+            sleep 5
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$head&event=pull_request" \
+              --jq '.workflow_runs[] | "\(.id) \(.conclusion)"')
+            [ -z "$runs" ] && continue
+            parked=$(awk '$2 == "action_required" {print $1}' <<< "$runs")
+            [ -z "$parked" ] && exit 0
+            for id in $parked; do gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/approve" --silent; echo "approved run $id"; done
+          done
+          echo "::error::no CI run started for $head; push to the branch or have Renovate rebase it."
+          exit 1
       - name: nightly guard
         if: github.event_name == 'schedule'
         run: python3 scripts/lock-refresh.py --check

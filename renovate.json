@@ -9,6 +9,12 @@
   "labels": ["lock-bump"],
   "automergeType": "pr",
   "platformAutomerge": false,
+  "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
+  "vulnerabilityAlerts": {
+    "description": "Security fixes: no 7-day wait, automerge once every check is green (L0 + L1 catch a breaking one).",
+    "labels": ["lock-bump", "security"],
+    "automerge": true
+  },
   "packageRules": [
     {
       "description": "Tools in tools.lock.json: patch/minor automerge once the L0+L1 checks are green and the 7-day cool-off has passed (required checks live in the branch ruleset; verify-upstream runs in lock-bump.yml).",
@@ -18,14 +24,14 @@
     },
     {
       "description": "Majors wait for a human after L0 + L1 + L1.5.",
-      "matchManagers": ["custom.regex", "docker", "github-actions"],
+      "matchManagers": ["custom.regex", "dockerfile", "github-actions"],
       "matchUpdateTypes": ["major"],
       "automerge": false,
       "labels": ["lock-bump", "needs-human"]
     },
     {
       "description": "Base-image digests move daily; patch/minor automerge like tools.",
-      "matchManagers": ["docker"],
+      "matchManagers": ["dockerfile"],
       "matchUpdateTypes": ["digest", "pin", "patch", "minor"],
       "automerge": true
     },
