@@ -3,3 +3,6 @@
 # checkov 3.3.16 (and 3.4.11, the newest) pins asteval==1.0.6; 1.0.9 fixes two sandbox escapes
 # (PYSEC-2026-3807, GHSA-9w56-46f6-3qhx) and checkov evaluates scanned repositories' expressions with it.
 asteval==1.0.10
+# semgrep 1.185.0 (and 1.189.0, the newest) pins wcmatch~=8.3; 11.2 fixes GHSA-53pm-wgxf-c6qf. codescan's
+# image build (L0 selftest, L1 smoke with semgrep on the fixtures) passed with it on PR #3.
+wcmatch==11.2
