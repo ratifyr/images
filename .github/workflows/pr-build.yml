@@ -2,13 +2,15 @@
 # with the push off: build, L0 selftest, L1 smoke, imagescan gate, SBOM + license gate, corresponding
 # source. Renovate automerges only on green checks, so a bump that breaks an image never reaches main
 # and the daily rebuild. A tools.lock.json bump whose sha256 fields are still the previous version's
-# builds nothing: lock-bump.yml commits the refreshed hashes, and this check builds on that commit.
+# builds nothing: lock-bump.yml commits the refreshed hashes, and this check builds on that commit (lock-bump
+# dispatches it on the PR branch when GitHub starts no run for a commit its token pushed).
 name: Image build check
 on:
   pull_request:
+  workflow_dispatch: {}
 permissions: {}
 concurrency:
-  group: image-build-${{ github.event.pull_request.number }}
+  group: image-build-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 # bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
 defaults:
@@ -17,7 +19,7 @@ defaults:
 jobs:
   plan:
     # Same-repository branches only: the build below needs a token a fork PR does not get.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,16 +28,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2 # the PR merge commit and its base
+          fetch-depth: 0 # main too: the change is measured from where the branch left it
           persist-credentials: false
       - name: images this change touches
         id: plan
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
-          git show HEAD^1:tools.lock.json > "$RUNNER_TEMP/base-lock.json"
-          images=$(git diff --name-only HEAD^1 HEAD | python3 scripts/pr-images.py "$OWNER" "$RUNNER_TEMP/base-lock.json")
-          if [ "$images" != "[]" ] && ! git diff --quiet HEAD^1 HEAD -- tools.lock.json; then
+          base=$(git merge-base origin/main HEAD)
+          git show "$base:tools.lock.json" > "$RUNNER_TEMP/base-lock.json"
+          images=$(git diff --name-only "$base" HEAD | python3 scripts/pr-images.py "$OWNER" "$RUNNER_TEMP/base-lock.json")
+          if [ "$images" != "[]" ] && ! git diff --quiet "$base" HEAD -- tools.lock.json; then
             code=0; out=$(python3 scripts/lock-refresh.py --check) || code=$?
             echo "$out"
             if [ "$code" -ne 0 ] && grep -q ' -> ' <<< "$out"; then

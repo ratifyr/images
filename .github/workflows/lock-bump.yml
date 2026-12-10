@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: write # approve the CI runs of the commit pushed below
+      actions: write # approve (or dispatch) the CI runs of the commit pushed below
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,11 +55,13 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -m "lock: refresh sha256 from upstream checksums"
           git push
-          # GitHub parks the new commit's pull_request runs for approval (a github-actions[bot] commit
-          # counts as an outside contributor's); approve them so the PR gets its checks and Renovate,
-          # which merges only on green checks, can automerge it.
+          # A commit this token pushes may get pull_request runs that GitHub parks for approval (a
+          # github-actions[bot] commit counts as an outside contributor's): approve them. Or it may get none
+          # at all (a GITHUB_TOKEN push is not guaranteed to start workflows; 2026-12-10, PR #5): then
+          # dispatch the two checks that gate the merge on the branch, so their check runs land on this
+          # commit, which is the one Renovate reads before it automerges.
           head=$(git rev-parse HEAD)
-          for _ in $(seq 1 24); do
+          for _ in $(seq 1 18); do
             sleep 5
             runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$head&event=pull_request" \
               --jq '.workflow_runs[] | "\(.id) \(.conclusion)"')
@@ -68,8 +70,11 @@ jobs:
             [ -z "$parked" ] && exit 0
             for id in $parked; do gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/approve" --silent; echo "approved run $id"; done
           done
-          echo "::error::no CI run started for $head; push to the branch or have Renovate rebase it."
-          exit 1
+          [ -n "$runs" ] && exit 0
+          for wf in quality.yml pr-build.yml; do
+            gh workflow run "$wf" --ref "$GITHUB_HEAD_REF"
+            echo "::notice::no pull_request run started for $head; dispatched $wf on $GITHUB_HEAD_REF"
+          done
       - name: nightly guard
         if: github.event_name == 'schedule'
         run: python3 scripts/lock-refresh.py --check
