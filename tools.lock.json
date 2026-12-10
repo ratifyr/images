@@ -106,6 +106,7 @@
     "uv": {
       "version": "0.13.8", "datasource": "github-releases", "package": "astral-sh/uv",
       "url_template": "https://github.com/astral-sh/uv/releases/download/{version}/uv-{arch_uv}-unknown-linux-gnu.tar.gz",
+      "checksums_url": "https://github.com/astral-sh/uv/releases/download/{version}/sha256.sum",
       "arch_map": {"amd64": "x86_64", "arm64": "aarch64"},
       "sha256": {"amd64": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91", "arm64": "74f2f5c6024d397481db228db8fc25eed420db192243f88438c118e7e013e585"},
       "license": "MIT OR Apache-2.0", "license_url": "https://raw.githubusercontent.com/astral-sh/uv/{version}/LICENSE-MIT", "license_sha256": "860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c",
