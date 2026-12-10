@@ -58,7 +58,7 @@ jobs:
           path: scan-src
           image: ${{ env.CODESCAN_IMAGE }}
           policy: .github/scan-policy.json
-          exceptions: codescan/osv-scanner.toml codescan/lint/osv-scanner.toml
+          exceptions: codescan/osv-scanner.toml
           severity-floor: low
           health-floor: "100"
           fail-on-gating: "false" # SARIF and badges first, the verdict last
