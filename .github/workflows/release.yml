@@ -3,7 +3,7 @@
 # (fetched before the push; pushed beside the image as <image>-sources:<tag>) -> push -> SLSA Build L2
 # provenance + cosign keyless signature. Tags: :YYYY.MM.DD, :vX.Y.Z (when given) and :latest on
 # ghcr and Docker Hub. Never claims SLSA L3 (GitHub-hosted runner, no isolated builder).
-name: release-image
+name: Build and publish one image
 on:
   workflow_call:
     inputs:
@@ -87,7 +87,25 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A build can fail for a moment outside it: an Ubuntu mirror lists a package version before the
+      # pool serves it (404, 2026-12-09), a registry or download host times out. One retry, 5 minutes
+      # on, from buildx's cache; a real failure fails both attempts.
       - name: build (loaded locally) for the tests
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ inputs.image }}/Dockerfile
+          load: true
+          tags: ratifyr-${{ inputs.image }}:ci
+          build-args: ${{ inputs.build_args }}
+          provenance: false
+      - name: wait before the retry
+        if: steps.build.outcome == 'failure'
+        run: echo "::warning::the build failed; retrying in 5 minutes" && sleep 300
+      - name: build again (retry)
+        if: steps.build.outcome == 'failure'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -119,12 +137,25 @@ jobs:
         env:
           IMAGE: ${{ inputs.image }}
           OWNER: ${{ github.repository_owner }}
+          VERSION_TAG: ${{ inputs.version_tag }}
         run: |
           # imagescan gates itself with this run's build; every other image with the published imagescan.
           # The policy (imagescan/policies/<image>.json) and the accepted findings (.trivyignore.yaml) come
           # from this checkout, so a change to either gates the run that makes it. Any failure blocks the push.
           if [ "$IMAGE" = imagescan ]; then scanner="ratifyr-imagescan:ci"; else scanner="ghcr.io/$OWNER/imagescan:latest"; fi
-          IMAGESCAN="$scanner" bash scripts/imagescan-gate.sh "$IMAGE" "ratifyr-$IMAGE:ci" imagescan-out | tee -a "$GITHUB_STEP_SUMMARY"
+          # trivy fails only on findings the published image lacks (imagescan scan --baseline): a finding
+          # both have was not caused by this build, and blocking it would leave the published image -- same
+          # finding, older data -- in place. Shared findings are raised as a warning below and clear when
+          # the fix reaches the image. Nothing published yet, or a vX.Y.Z release: every finding fails.
+          baseline="ghcr.io/$OWNER/$IMAGE:latest"
+          [ -n "$VERSION_TAG" ] && baseline=""
+          # ponytail: a published imagescan older than --baseline gates the old way; drop once all have it.
+          docker run --rm "$scanner" scan --help | grep -q -- --baseline || baseline=""
+          BASELINE="$baseline" IMAGESCAN="$scanner" bash scripts/imagescan-gate.sh "$IMAGE" "ratifyr-$IMAGE:ci" imagescan-out \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -q '^Open findings:' "imagescan-out/imagescan-$IMAGE.md"; then
+            echo "::warning title=$IMAGE ships open findings::$(grep -c '^- ' "imagescan-out/imagescan-$IMAGE.md") findings its previous release also had; fixed upstream, not yet in this image (job summary lists them)"
+          fi
       - name: bootstrap -- this image is NOT gated by imagescan
         if: ${{ inputs.bootstrap }}
         env:

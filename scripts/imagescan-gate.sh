@@ -9,6 +9,8 @@
 #   IMAGESCAN  the imagescan image (release.yml: this run's build for imagescan itself, the published
 #              one otherwise); default ratifyr-imagescan:dev
 #   PYTHON     the Python for trivyignore.py; default python3 (on Windows: PYTHON="uv run --no-project python")
+#   BASELINE   the published image this build replaces (imagescan scan --baseline): trivy then fails only
+#              on findings the baseline lacks; unset = every finding fails
 # Writes <out-dir>/imagescan-<name>.md (printed too). Exit: imagescan's -- 0 every check passed,
 # 1 a gating check failed, 2 a check could not run.
 set -euo pipefail
@@ -25,11 +27,13 @@ read -ra py <<< "${PYTHON:-python3}"
 host_path() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }); }
 export MSYS_NO_PATHCONV=1
 
+baseline=()
+[ -n "${BASELINE:-}" ] && baseline=(--baseline "$BASELINE")
 rc=0
 docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$(host_path "$out")/trivyignore-$name.yaml:/policy/trivyignore-$name.yaml:ro" \
   -v "$(host_path "$root"):/src:ro" -v "$(host_path "$out"):/out" \
   "${IMAGESCAN:-ratifyr-imagescan:dev}" scan "$image" --policy "/src/imagescan/policies/$name.json" \
-  --dockerfile "/src/$name/Dockerfile" --format md --out "/out/imagescan-$name.md" || rc=$?
+  --dockerfile "/src/$name/Dockerfile" --format md --out "/out/imagescan-$name.md" "${baseline[@]}" || rc=$?
 [ -s "$out/imagescan-$name.md" ] && cat "$out/imagescan-$name.md"
 exit "$rc"

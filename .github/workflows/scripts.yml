@@ -1,6 +1,6 @@
 # The license scripts shared with ai-dev-workflow: byte-identical to the committed manifest (the same
 # scripts/shared-scripts.sha256 is committed there; see CONTRIBUTING.md), and their own checks pass.
-name: scripts
+name: Shared license scripts check
 on:
   pull_request:
     paths: ["scripts/**", "license-policy.json", ".trivyignore.yaml", "SECURITY.md", "tools.lock.json", "imagescan/policies/**", ".github/workflows/scripts.yml"]

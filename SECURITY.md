@@ -12,6 +12,10 @@ before the build) and released only after `scripts/imagescan-gate.sh` passes wit
 (`imagescan/policies/<image>.json`): its unpacked size budget, trivy (vulnerabilities, secrets,
 misconfigurations; unfixed findings are not counted), dockle and hadolint. The license gate
 (`scripts/image-license-gate.sh`) and the corresponding-source fetch follow; any failure blocks the push.
+A daily rebuild's trivy check fails only on findings the published `:latest` lacks: a finding both have
+was not caused by the rebuild, and blocking it would keep the older image, with the same finding, in
+place. Those open findings are listed in the run's summary and raised as a warning until the fix reaches
+the image. A first release and every `vX.Y.Z` release fail on any finding.
 Severity floors: every severity for the chiselled bases (`base`, `base-python`, `base-node`), HIGH and
 CRITICAL for the tool images (`toolchain`, `scanbase`, `codescan`, `imagescan`). hadolint's DL3008
 (pin apt package versions) is not a gate: apt packages are unpinned on purpose -- the image digest is the

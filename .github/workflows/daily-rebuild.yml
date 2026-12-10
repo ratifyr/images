@@ -1,7 +1,7 @@
 # Scanner data goes stale daily: scanbase, codescan and imagescan rebuild every day even with no tool bump; toolchain
 # rebuilds daily for Ubuntu security updates
 # (design section U). Each build gets a :YYYY.MM.DD tag; manifest.json inside records every DB version.
-name: daily-rebuild
+name: Daily image rebuild
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -57,8 +57,12 @@ jobs:
       id-token: write
       attestations: write
   # toolchain: apt packages are unpinned on purpose (the image digest is the pin), so the daily rebuild is
-  # what carries Ubuntu's security updates; SDK versions move only through tools.lock.json.
+  # what carries Ubuntu's security updates; SDK versions move only through tools.lock.json. Gated by
+  # today's imagescan (its scan knows --baseline); still runs when that rebuild fails, so Ubuntu's
+  # security updates never wait on it.
   toolchain:
+    needs: imagescan
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/release.yml
     with:
       image: toolchain

@@ -7,7 +7,7 @@
 # vendor-blocked advisories, expiring) are disclosed in the job summary. The scripts' self-checks run
 # under coverage with a floor of 80%; the image CLIs are tested by their L0 selftest and L1 smoke in
 # release.yml. On main, the badges are published to the `badges` branch beside drift.json.
-name: quality
+name: Code quality
 
 on:
   push:

@@ -2,7 +2,7 @@
 # sha256 fields from the upstream checksum files, verifies the declared signatures (a signed upstream
 # that does not verify fails the PR), regenerates the per-tool notices for changed entries and
 # commits them to the PR branch. Same-repository branches only; a fork PR gets no token.
-name: lock-bump
+name: Tool version bump check
 on:
   pull_request:
     paths: [tools.lock.json]

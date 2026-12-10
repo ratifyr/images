@@ -1,7 +1,7 @@
 # OpenSSF Scorecard: scores the repository's supply-chain practices, publishes the result for the
 # README badge and uploads the findings to code scanning. A workflow of its own because published
 # results forbid a top-level env block and any non-allow-listed action in this job.
-name: Scorecard
+name: OpenSSF Scorecard
 
 on:
   push:

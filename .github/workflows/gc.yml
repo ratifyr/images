@@ -4,7 +4,7 @@
 # touched (GPLv2 section 3 / GPLv3 section 6: the source must outlive the binary offer). Dry run by
 # default: the schedule only prints the plan; deleting needs a manual run with delete=true. If
 # ratifyr's lock cannot be read, nothing is deleted.
-name: gc
+name: Clean up old image tags
 on:
   schedule:
     - cron: "30 4 * * *"

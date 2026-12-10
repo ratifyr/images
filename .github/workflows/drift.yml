@@ -1,7 +1,7 @@
 # Weekly: red when any pin is more than 30 days behind the latest stable upstream release, when the
 # newest published scanbase DB is older than 2 days, or when a published v* image has no
 # <image>-sources:<tag> artifact. Writes badges/drift.json (shields endpoint) on the badges branch.
-name: drift
+name: Weekly version drift check
 on:
   schedule:
     - cron: "0 6 * * 1"

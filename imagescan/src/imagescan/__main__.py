@@ -203,13 +203,33 @@ def trivy_counts(doc: dict) -> dict:
     return counts
 
 
-def check_trivy(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
-    """The trivy check: vulnerabilities, secrets and misconfigurations at the policy's severities."""
-    t = policy["trivy"]
-    ignore = t.get("ignorefile")
-    if ignore and not Path(ignore).is_file():
-        return {"name": "trivy", "status": "error", "detail": f"the policy names the ignore file {ignore}, which is not mounted"}
-    out = work / "trivy.json"
+def trivy_findings(doc: dict) -> dict[str, str]:
+    """The gating findings in a trivy JSON report: identity (what it is, where) -> one readable line.
+    The identity leaves out the installed version, so a finding the baseline already had is the same
+    finding after a rebuild moved the package to another still-affected version."""
+    found: dict[str, str] = {}
+    for res in doc.get("Results") or []:
+        target = res.get("Target", "")
+        for v in res.get("Vulnerabilities") or []:
+            found[f"{v.get('VulnerabilityID')} {v.get('PkgName')}"] = (
+                f"{v.get('VulnerabilityID')} {v.get('PkgName')} {v.get('InstalledVersion')} -> "
+                f"{v.get('FixedVersion') or 'no fix'} ({v.get('Severity')})")
+        for s in res.get("Secrets") or []:
+            found[f"secret {s.get('RuleID')} {target}"] = f"secret {s.get('RuleID')} in {target} ({s.get('Severity')})"
+        for m in res.get("Misconfigurations") or []:
+            if m.get("Status") == "FAIL":
+                found[f"{m.get('ID')} {target}"] = f"{m.get('ID')} in {target} ({m.get('Severity')})"
+    return found
+
+
+def _listing(lines: list[str], cap: int = 30) -> str:
+    """Findings for a report cell: sorted, at most `cap`, then how many more."""
+    lines = sorted(lines)
+    return "; ".join(lines[:cap]) + (f"; and {len(lines) - cap} more" if len(lines) > cap else "")
+
+
+def _trivy_argv(t: dict, ignore: str | None, out: Path, cache_flags: list[str], target: str, is_tar: bool) -> list[str]:
+    """trivy's command line for one image under the policy's trivy section."""
     argv = ["trivy", "image", "--scanners", t.get("scanners", "vuln,secret,misconfig"), "--severity", t["severity"],
             "--timeout", t["timeout"], "--exit-code", "1", "--format", "json", "--output", str(out), "--skip-check-update"]
     argv += ["--ignore-unfixed"] if t.get("ignore_unfixed", True) else []
@@ -217,15 +237,44 @@ def check_trivy(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
     # Files that are not the image's software: a tool's own known-bad test fixtures, and the SBOM files an
     # image ships about binaries trivy already scans directly (otherwise every finding counts twice).
     argv += [a for f in t.get("skip_files", []) for a in ("--skip-files", f)]
+    return argv + cache_flags + (["--input", target] if is_tar else [target])
+
+
+def check_trivy(target: str, is_tar: bool, policy: dict, work: Path, baseline: str | None = None) -> dict:
+    """The trivy check: vulnerabilities, secrets and misconfigurations at the policy's severities.
+
+    With a baseline (the image this build replaces, scanned with the same data and policy) it fails only
+    on findings the baseline does not have: a finding both share was not caused by this build, and
+    refusing the build would keep the baseline -- the same finding and older data -- in place. Those
+    shared findings are reported as `open` (release.yml raises them as a warning); they clear when the
+    upstream fix reaches the lock. A baseline that cannot be scanned leaves the check failing."""
+    t = policy["trivy"]
+    ignore = t.get("ignorefile")
+    if ignore and not Path(ignore).is_file():
+        return {"name": "trivy", "status": "error", "detail": f"the policy names the ignore file {ignore}, which is not mounted"}
     cache_flags, env = _trivy_cache(t, work)
-    argv += cache_flags
-    argv += ["--input", target] if is_tar else [target]
-    r = _run(argv, env)
+    out = work / "trivy.json"
+    r = _run(_trivy_argv(t, ignore, out, cache_flags, target, is_tar), env)
     if r.returncode not in (0, 1) or not out.is_file():
         return {"name": "trivy", "status": "error", "detail": (r.stderr or r.stdout).strip()[-600:]}
-    counts = trivy_counts(json.loads(out.read_text(encoding="utf-8")))
-    return {"name": "trivy", "status": "pass" if r.returncode == 0 else "fail",
-            "detail": f"{sum(counts.values())} findings at {t['severity']}: {counts}" if counts else f"none at {t['severity']}"}
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    counts, found = trivy_counts(doc), trivy_findings(doc)
+    if r.returncode == 0:
+        return {"name": "trivy", "status": "pass", "detail": f"none at {t['severity']}"}
+    head = f"{sum(counts.values())} findings at {t['severity']}: {counts}"
+    if not baseline:
+        return {"name": "trivy", "status": "fail", "detail": f"{head}: {_listing(list(found.values()))}"}
+    base_out = work / "trivy-baseline.json"
+    rb = _run(_trivy_argv(t, ignore, base_out, cache_flags, baseline, False), env)
+    if rb.returncode not in (0, 1) or not base_out.is_file():
+        return {"name": "trivy", "status": "fail", "detail": f"{head}: {_listing(list(found.values()))}; the baseline "
+                f"{baseline} could not be scanned, so none can be judged pre-existing: {(rb.stderr or rb.stdout).strip()[-300:]}"}
+    new = sorted(set(found) - set(trivy_findings(json.loads(base_out.read_text(encoding="utf-8")))))
+    if new:
+        return {"name": "trivy", "status": "fail",
+                "detail": f"{head}; {len(new)} not in {baseline}: {_listing([found[k] for k in new])}"}
+    return {"name": "trivy", "status": "pass", "open": sorted(found.values()),
+            "detail": f"{head}, every one already in {baseline} (open, not caused by this build): {_listing(list(found.values()))}"}
 
 
 def check_dockle(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
@@ -278,12 +327,13 @@ def write_sbom(target: str, is_tar: bool, out: str) -> dict:
 
 # --- scan --------------------------------------------------------------------------------------------
 
-def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | None = None) -> dict:
+def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | None = None,
+         baseline: str | None = None) -> dict:
     """Run every check on one image (reference or tar) under a policy; the result with a summary."""
     is_tar = Path(target).is_file()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        checks = [check_size(target, is_tar, policy), check_trivy(target, is_tar, policy, work),
+        checks = [check_size(target, is_tar, policy), check_trivy(target, is_tar, policy, work, baseline),
                   check_dockle(target, is_tar, policy, work)]
         checks += [check_hadolint(dockerfile, policy)] if dockerfile else []
         checks += [write_sbom(target, is_tar, sbom)] if sbom else []
@@ -305,6 +355,10 @@ def markdown(result: dict) -> str:
     lines = [f"# imagescan: {result['image']} (policy {result['policy']})", "", f"Result: **{s['status']}**.", "",
              "| Check | Status | Detail |", "|---|---|---|"]
     lines += [f"| {c['name']} | {c['status']} | {str(c['detail']).replace('|', '/')} |" for c in result["checks"]]
+    opened = [f for c in result["checks"] for f in c.get("open", [])]
+    if opened:
+        lines += ["", f"Open findings: {len(opened)}, already in the image this build replaces (fixed upstream, "
+                  "waiting for the fix to reach the lock):", ""] + [f"- {f}" for f in opened]
     return "\n".join(lines) + "\n"
 
 
@@ -330,7 +384,51 @@ def selfcheck() -> None:
         {"Severity": "HIGH", "Status": "PASS"}, {"Severity": "LOW", "Status": "FAIL"}]}]})
     assert counts == {"HIGH": 1, "LOW": 1}, counts
     assert exit_code({"summary": {"status": "incomplete"}}) == 2
+    _selfcheck_baseline()
     print("imagescan selfcheck: ok")
+
+
+def _selfcheck_baseline() -> None:
+    """check_trivy against a baseline, with trivy stubbed: shared findings pass as open, a new one fails,
+    an unscannable baseline fails, and without a baseline every finding is named."""
+    def vuln(cve: str, pkg: str, ver: str) -> dict:
+        """One trivy vulnerability record."""
+        return {"VulnerabilityID": cve, "PkgName": pkg, "InstalledVersion": ver, "FixedVersion": "9", "Severity": "HIGH"}
+    reports = {"old": [vuln("CVE-1", "tar", "7.5.22")], "same": [vuln("CVE-1", "tar", "7.5.23")],
+               "worse": [vuln("CVE-1", "tar", "7.5.22"), vuln("CVE-2", "libc6", "2.39")]}
+    found = trivy_findings({"Results": [{"Target": "t", "Vulnerabilities": reports["old"], "Misconfigurations": [
+        {"ID": "DS001", "Status": "PASS", "Severity": "HIGH"}]}]})
+    assert list(found) == ["CVE-1 tar"] and "7.5.22 -> 9" in found["CVE-1 tar"], found
+
+    def fake_run(argv: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
+        """trivy stand-in: writes the named image's report; `gone` cannot be scanned."""
+        if argv[-1] == "gone":
+            return subprocess.CompletedProcess(argv, 2, "", "MANIFEST_UNKNOWN")
+        Path(argv[argv.index("--output") + 1]).write_text(
+            json.dumps({"Results": [{"Target": argv[-1], "Vulnerabilities": reports[argv[-1]]}]}), encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 1, "", "")
+    policy = {"image": "x", "trivy": {"severity": "HIGH,CRITICAL", "timeout": "1m"}}
+    real = globals()["_run"]
+    globals()["_run"] = fake_run
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            def run(target: str, base: str | None) -> dict:
+                """check_trivy in a fresh work directory."""
+                work = Path(tmp, f"{target}-{base}")
+                work.mkdir()
+                return check_trivy(target, False, policy, work, base)
+            same = run("same", "old")
+            assert same["status"] == "pass" and same["open"] == [found["CVE-1 tar"].replace("7.5.22", "7.5.23")], same
+            worse = run("worse", "old")
+            assert worse["status"] == "fail" and "1 not in old: CVE-2 libc6" in worse["detail"], worse
+            gone = run("same", "gone")
+            assert gone["status"] == "fail" and "could not be scanned" in gone["detail"], gone
+            alone = run("worse", None)
+            assert alone["status"] == "fail" and "CVE-2 libc6" in alone["detail"] and "open" not in alone, alone
+    finally:
+        globals()["_run"] = real
+    md = markdown({"image": "i", "policy": "x", "summary": {"status": "pass"}, "checks": [same]})
+    assert "Open findings: 1" in md and "- CVE-1 tar 7.5.23" in md, md
 
 
 # --- smoke (L1): a known-bad image tar and its clean twin, built here ----------------------------------
@@ -401,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--dockerfile", help="also lint this Dockerfile with hadolint")
     sc.add_argument("--format", choices=("json", "md"), default="json")
     sc.add_argument("--out")
+    sc.add_argument("--baseline", help="the published image this build replaces: trivy fails only on findings it lacks")
     sm = sub.add_parser("smoke")
     sm.add_argument("dir", nargs="?", default=str(HOME / "smoke"))
     for name in ("version", "tools", "selftest", "selfcheck"):
@@ -419,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "smoke":
         return smoke(Path(args.dir))
-    result = scan(args.target, load_policy(args.policy), args.sbom, args.dockerfile)
+    result = scan(args.target, load_policy(args.policy), args.sbom, args.dockerfile, args.baseline)
     text = json.dumps(result, indent=2) + "\n" if args.format == "json" else markdown(result)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

@@ -3,7 +3,7 @@
 # the ubuntu/node digests and the cpython/chisel versions) and weekly, so Ubuntu security updates in
 # the sliced packages reach the images. Images that build on a base (scanbase, codescan, ...) pin its
 # digest in their own Dockerfile; Renovate's docker manager moves it.
-name: bases
+name: Build base images
 on:
   push:
     branches: [main]
