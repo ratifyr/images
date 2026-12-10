@@ -34,35 +34,42 @@ def lock_changes(old: dict, new: dict) -> set:
 
 
 def received(root: Path, image: str) -> set:
+    """Tools the image gets by COPY --from another image (its tools.json "from" entries)."""
     f = root / image / "tools.json"
     return {t["name"] for t in json.loads(f.read_text(encoding="utf-8"))["tools"] if "from" in t} if f.is_file() else set()
 
 
+def by_path(f: str, imgs: list, text: dict) -> set:
+    """Images one changed file (other than tools.lock.json) touches."""
+    m = re.fullmatch(r"imagescan/policies/([^/]+)\.json", f)
+    out = {i for i in imgs if i in (f.split("/")[0], m and m.group(1)) or ("/" in f and f in text[i])}
+    return out | {"imagescan"} if f in WORKFLOWS else out
+
+
+def by_lock(root: Path, imgs: list, text: dict, old_lock: dict, new_lock: dict) -> set:
+    """Images that install a changed tools.lock.json entry; all of them for an entry none names."""
+    out = set()
+    for name in lock_changes(old_lock, new_lock):
+        pat = re.compile(rf"(^|[^A-Za-z0-9_.-]){re.escape(name)}([^A-Za-z0-9_-]|$)", re.M)
+        # A tool an image receives "from" its parent (tools.json) changes only when the parent rebuilds.
+        out |= {i for i in imgs if pat.search(text[i]) and name not in received(root, i)} or set(imgs)
+    return out
+
+
 def plan(root: Path, changed: list, old_lock: dict, new_lock: dict) -> list:
+    """The images to build for these changed paths, sorted."""
     imgs = sorted(p.parent.name for p in root.glob("*/Dockerfile"))
     text = {i: "\n".join(p.read_text(encoding="utf-8", errors="replace")
                          for p in (root / i).iterdir() if p.is_file() and (p.name == "Dockerfile" or p.suffix == ".sh"))
             for i in imgs}
-    out = set()
-    for f in changed:
-        if f.split("/")[0] in imgs:
-            out.add(f.split("/")[0])
-        m = re.fullmatch(r"imagescan/policies/([^/]+)\.json", f)
-        if m and m.group(1) in imgs:
-            out.add(m.group(1))
-        if f in WORKFLOWS:
-            out.add("imagescan")
-        if "/" in f:
-            out |= {i for i in imgs if f in text[i]}
+    out = set().union(*(by_path(f, imgs, text) for f in changed))
     if "tools.lock.json" in changed:
-        for name in lock_changes(old_lock, new_lock):
-            pat = re.compile(rf"(^|[^A-Za-z0-9_.-]){re.escape(name)}([^A-Za-z0-9_-]|$)", re.M)
-            # A tool an image receives "from" its parent (tools.json) changes only when the parent rebuilds.
-            out |= {i for i in imgs if pat.search(text[i]) and name not in received(root, i)} or set(imgs)
+        out |= by_lock(root, imgs, text, old_lock, new_lock)
     return sorted(out)
 
 
 def matrix(images: list, owner: str) -> list:
+    """pr-build.yml matrix rows: the image and its BASE build argument (the parent's published :latest)."""
     return [{"image": i, "build_args": f"BASE=ghcr.io/{owner}/{PARENT[i]}:latest" if i in PARENT else ""} for i in images]
 
 
@@ -76,6 +83,7 @@ def main(owner: str, base_lock: str = "") -> None:
 
 
 def selftest() -> None:
+    """Path, lock and matrix rules on a throwaway tree."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for img, body in {"scanbase": 'RUN /fetch.sh "$A" trivy syft\nCOPY scripts/fetch.sh /fetch.sh',
