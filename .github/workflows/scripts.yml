@@ -35,6 +35,7 @@ jobs:
           python3 scripts/drift-pins.py --selftest
           python3 scripts/drift-data.py --selftest
           python3 scripts/gc-plan.py --selftest
+          python3 scripts/pr-images.py --selftest
           bash scripts/verify-upstream.sh --selftest
       - name: accepted image findings (schema, expiry, drift) and SECURITY.md's table are current
         run: |

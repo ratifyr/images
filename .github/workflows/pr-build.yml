@@ -1,0 +1,67 @@
+# Pull requests: every image the change touches (scripts/pr-images.py picks them) goes through release.yml
+# with the push off: build, L0 selftest, L1 smoke, imagescan gate, SBOM + license gate, corresponding
+# source. Renovate automerges only on green checks, so a bump that breaks an image never reaches main
+# and the daily rebuild. A tools.lock.json bump whose sha256 fields are still the previous version's
+# builds nothing: lock-bump.yml commits the refreshed hashes, and this check builds on that commit.
+name: Image build check
+on:
+  pull_request:
+permissions: {}
+concurrency:
+  group: image-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+# bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
+defaults:
+  run:
+    shell: bash
+jobs:
+  plan:
+    # Same-repository branches only: the build below needs a token a fork PR does not get.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the PR merge commit and its base
+          persist-credentials: false
+      - name: images this change touches
+        id: plan
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          git show HEAD^1:tools.lock.json > "$RUNNER_TEMP/base-lock.json"
+          images=$(git diff --name-only HEAD^1 HEAD | python3 scripts/pr-images.py "$OWNER" "$RUNNER_TEMP/base-lock.json")
+          if [ "$images" != "[]" ] && ! git diff --quiet HEAD^1 HEAD -- tools.lock.json; then
+            code=0; out=$(python3 scripts/lock-refresh.py --check) || code=$?
+            echo "$out"
+            if [ "$code" -ne 0 ] && grep -q ' -> ' <<< "$out"; then
+              echo "::notice::tools.lock.json still carries the previous version's sha256 fields; lock-bump commits the refreshed ones and this check builds on that commit"
+              images="[]"
+            elif [ "$code" -ne 0 ]; then
+              exit "$code"
+            fi
+          fi
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          echo "images: $images" | tee -a "$GITHUB_STEP_SUMMARY"
+  build:
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
+    uses: ./.github/workflows/release.yml
+    with:
+      image: ${{ matrix.image }}
+      build_args: ${{ matrix.build_args }}
+      push: false
+    # release.yml's build job declares these; with push: false nothing is pushed, signed or attested.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write

@@ -97,13 +97,13 @@ jobs:
           cov() { uvx --from "coverage==$COVERAGE_VERSION" coverage "$@"; }
           for s in "sbom_licenses.py --selfcheck" "notices.py --selfcheck" "release-sources.py --selftest" \
                    "trivyignore.py --selftest" "lock-components.py --selftest" "drift-pins.py --selftest" \
-                   "drift-data.py --selftest" "gc-plan.py --selftest"; do
-            # shellcheck disable=SC2086 -- the script and its flag are two words on purpose
+                   "drift-data.py --selftest" "gc-plan.py --selftest" "pr-images.py --selftest"; do
+            # shellcheck disable=SC2086 # the script and its flag are two words on purpose
             cov run --branch -a scripts/$s
           done
           pct=$(cov report --include='scripts/*' --format=total)
           mkdir -p badges
-          color=$([ "$pct" -ge 90 ] && echo brightgreen || ([ "$pct" -ge "$COVERAGE_FLOOR" ] && echo green || echo red))
+          if [ "$pct" -ge 90 ]; then color=brightgreen; elif [ "$pct" -ge "$COVERAGE_FLOOR" ]; then color=green; else color=red; fi
           printf '{"schemaVersion":1,"label":"coverage","message":"%s%%","color":"%s"}\n' "$pct" "$color" > badges/coverage.json
           cov report -m --include='scripts/*' --fail-under "$COVERAGE_FLOOR"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

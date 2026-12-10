@@ -65,6 +65,11 @@ and Docker Hub as `:YYYY.MM.DD`, `:vX.Y.Z` and `:latest`, attaches SLSA Build **
 `cosign verify ghcr.io/ratifyr/<image>@<digest> --certificate-identity-regexp '^https://github.com/ratifyr/images/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
 or `gh attestation verify oci://ghcr.io/ratifyr/<image>@<digest> --owner ratifyr`.
 
+On every pull request, `pr-build.yml` runs `release.yml` with the push off for each image the change
+touches (`scripts/pr-images.py` picks them: the image's directory, a file its Dockerfile copies, its
+imagescan policy, or a `tools.lock.json` entry it installs). Renovate automerges only once those are
+green, so a bump that breaks an image stays out of `main`.
+
 ## Licenses inside the images
 
 Every image carries `/licenses/LICENSE` (MIT, this repository), `/licenses/THIRD-PARTY-NOTICES.md`
