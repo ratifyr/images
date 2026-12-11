@@ -12,7 +12,7 @@
       "signature": {"type": "sigstore-bundle", "bundle_url": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_checksums.txt.sigstore.json", "identity_regexp": "^https://github.com/aquasecurity/trivy/", "issuer": "https://token.actions.githubusercontent.com"}
     },
     "syft": {
-      "version": "1.57.1", "datasource": "github-releases", "package": "anchore/syft", "extract_version": "^v(?<version>.*)$",
+      "version": "1.57.2", "datasource": "github-releases", "package": "anchore/syft", "extract_version": "^v(?<version>.*)$",
       "url_template": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_linux_{arch}.tar.gz",
       "checksums_url": "https://github.com/anchore/syft/releases/download/v{version}/syft_{version}_checksums.txt",
       "sha256": {"amd64": "bf52519eb57f675d47c07d43213cb6dff6449f3d6d1147ff6701ed91f44eef0c", "arm64": "aa3d3e07344f590bcce8d31043b752daa76c8a56c2aa34ceeee63c6168152582"},
