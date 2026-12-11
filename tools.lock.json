@@ -362,12 +362,12 @@
         "arm64": "aarch64"
       },
       "sha256": {
-        "amd64": "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91",
-        "arm64": "74f2f5c6024d397481db228db8fc25eed420db192243f88438c118e7e013e585"
+        "amd64": "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+        "arm64": "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
       },
       "license": "MIT OR Apache-2.0",
       "license_url": "https://raw.githubusercontent.com/astral-sh/uv/{version}/LICENSE-MIT",
-      "license_sha256": "860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c",
+      "license_sha256": "1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3",
       "license_apache_url": "https://raw.githubusercontent.com/astral-sh/uv/{version}/LICENSE-APACHE",
       "license_apache_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "signature": {
