@@ -352,7 +352,7 @@
       }
     },
     "uv": {
-      "version": "0.13.8",
+      "version": "0.13.13",
       "datasource": "github-releases",
       "package": "astral-sh/uv",
       "url_template": "https://github.com/astral-sh/uv/releases/download/{version}/uv-{arch_uv}-unknown-linux-gnu.tar.gz",
