@@ -1,16 +1,31 @@
 #!/usr/bin/env python3
 """Re-resolve the sha256 fields in tools.lock.json from each tool's upstream checksums file (after
 Renovate bumped `version`). Only github-releases entries with `checksums_url` and `url_template`.
-Stdlib only; needs network. `--check` exits 1 if anything would change (nightly guard)."""
+With `--base <previous tools.lock.json>` (lock-bump.yml passes the PR's base), a tool whose version
+moved also gets its license hashes (`license*_sha256`) refreshed, but only when the license text
+changed in its copyright lines alone; any other change keeps the old hash, so the build stays red
+until a person compares the two texts. Stdlib only; needs network. `--check` exits 1 if anything
+would change (nightly guard). `--selftest` runs offline."""
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import re
 import sys
+import tempfile
 import urllib.request
+from collections.abc import Callable
 
 LOCK = pathlib.Path(__file__).resolve().parents[1] / "tools.lock.json"
+# A copyright/attribution line: "Copyright (c) 2025-2026 Astral Software Inc.", "(c) 2026 X", "© X".
+_COPYRIGHT = re.compile(r"^\s*(?:copyright\b|\(c\)|©)", re.IGNORECASE)
+
+
+def fetch(url: str) -> bytes:
+    """One HTTPS GET (the lock's URLs are all https)."""
+    with urllib.request.urlopen(url, timeout=60) as r:  # nosec B310 -- https URLs from the lock only
+        return r.read()
 
 
 def asset_name(tool: dict, arch: str) -> str:
@@ -22,36 +37,145 @@ def asset_name(tool: dict, arch: str) -> str:
     return tool["url_template"].format(**fmt).rsplit("/", 1)[1]
 
 
-def main() -> int:
-    """Re-resolve every github-releases sha256 from the upstream checksum files (--check: report only)."""
-    check = "--check" in sys.argv
-    lock = json.loads(LOCK.read_text(encoding="utf-8"))
-    changed = []
+def refresh_sha256(lock: dict, changed: list[str], get: Callable[[str], bytes] | None = None) -> str | None:
+    """Re-resolve every github-releases archive sha256 from its upstream checksum file; an error text
+    when a checksum line is missing."""
+    get = get or fetch
     for name, t in lock["tools"].items():
         if t.get("datasource") != "github-releases" or not t.get("checksums_url") or not t.get("url_template"):
             continue
         if "{arch}" in t["checksums_url"]:  # one sha384 file per archive (chisel): not a sha256 list, refreshed by hand
             continue
-        with urllib.request.urlopen(t["checksums_url"].format(version=t["version"]), timeout=60) as r:
-            sums = r.read().decode()
+        sums = get(t["checksums_url"].format(version=t["version"])).decode()
         # "sha  name", "sha *name" (binary mode) or "sha  ./name" (mise)
         table = {line.split()[1].lstrip("*").removeprefix("./"): line.split()[0] for line in sums.splitlines() if len(line.split()) >= 2}
         for arch in ("amd64", "arm64"):
             want = table.get(asset_name(t, arch))
             if want is None:
-                print(f"{name}: no checksum line for {asset_name(t, arch)}")
-                return 1
+                return f"{name}: no checksum line for {asset_name(t, arch)}"
             if t["sha256"].get(arch) != want:
                 changed.append(f"{name}[{arch}] {t['sha256'].get(arch)} -> {want}")
                 t["sha256"][arch] = want
+    return None
+
+
+def license_terms(text: bytes) -> list[str]:
+    """A license text without its copyright lines, whitespace-normalised: what its terms say."""
+    lines = text.decode("utf-8", errors="replace").splitlines()
+    return [" ".join(line.split()) for line in lines if line.strip() and not _COPYRIGHT.match(line)]
+
+
+def refresh_licenses(lock: dict, base: dict, changed: list[str], get: Callable[[str], bytes] | None = None) -> list[str]:
+    """For each tool whose version moved since `base`: a license text whose new hash differs gets that
+    hash when only its copyright lines changed (and the old text still matches the old hash); any other
+    change keeps the old hash and is returned for a person to review."""
+    get = get or fetch
+    review = []
+    for name, t in lock["tools"].items():
+        old = base.get("tools", {}).get(name)
+        if not old or old.get("version") == t["version"]:
+            continue
+        for key in [k for k in t if k.startswith("license") and k.endswith("_url") and "{version}" in t[k]]:
+            sha_key = key[: -len("_url")] + "_sha256"
+            new_url = t[key].format(version=t["version"])
+            new_text = get(new_url)
+            want = hashlib.sha256(new_text).hexdigest()
+            if sha_key not in t or want == t[sha_key]:
+                continue
+            old_url = old.get(key, t[key]).format(version=old["version"])
+            old_text = get(old_url)
+            if hashlib.sha256(old_text).hexdigest() == old.get(sha_key) and license_terms(new_text) == license_terms(old_text):
+                changed.append(f"{name} {sha_key} {t[sha_key]} -> {want} (only its copyright lines changed)")
+                t[sha_key] = want
+            else:
+                review.append(f"{name}: {key} changed beyond its copyright lines; compare {old_url} with {new_url}")
+    return review
+
+
+def main(argv: list[str]) -> int:
+    """Refresh the archive (and, with --base, license) hashes; --check reports only."""
+    check = "--check" in argv
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    changed: list[str] = []
+    error = refresh_sha256(lock, changed)
+    if error:
+        print(error)
+        return 1
+    if "--base" in argv:
+        base = json.loads(pathlib.Path(argv[argv.index("--base") + 1]).read_text(encoding="utf-8"))
+        for line in refresh_licenses(lock, base, changed):
+            print(f"::error::{line}")
     if changed:
         print("\n".join(changed))
         if check:
             return 1
         LOCK.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(changed)} sha256 fields {'would change' if check else 'updated'}")
+    print(f"{len(changed)} hash fields {'would change' if check else 'updated'}")
     return 0
 
 
+def _sha(data: bytes) -> str:
+    """sha256 hex of `data`."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def selftest() -> None:
+    """Offline: a copyright-only change is taken, a terms change is not, and the archive hashes refresh."""
+    mit = b"MIT License\n\nCopyright (c) 2025 Astral Software Inc.\n\nPermission is hereby granted, free of charge\n"
+    mit_new = mit.replace(b"(c) 2025 Astral Software Inc.\n", b"(c) 2025-2026 Astral Software Inc.\nCopyright (c) 2026 OpenAI\n")
+    busl = b"Business Source License 1.1\n\nCopyright (c) 2026 OpenAI\n"
+    url = "https://example.test/{version}/LICENSE"
+    texts = {url.format(version="1"): mit, url.format(version="2"): mit_new, url.format(version="3"): busl}
+    base = {"tools": {"t": {"version": "1", "license_url": url, "license_sha256": _sha(mit)}}}
+    lock = {"tools": {"t": {"version": "2", "license_url": url, "license_sha256": _sha(mit)}}}
+    changed: list[str] = []
+    assert refresh_licenses(lock, base, changed, texts.__getitem__) == [] and lock["tools"]["t"]["license_sha256"] == _sha(mit_new), changed
+    lock["tools"]["t"].update(version="3", license_sha256=_sha(mit))
+    review = refresh_licenses(lock, base, [], texts.__getitem__)
+    assert review and lock["tools"]["t"]["license_sha256"] == _sha(mit), review
+    # An unchanged version is never fetched; a base whose text no longer matches its own hash is reviewed.
+    assert refresh_licenses(base, base, [], {}.__getitem__) == []
+    lock["tools"]["t"].update(version="2", license_sha256=_sha(mit))
+    assert refresh_licenses(lock, {"tools": {"t": {**base["tools"]["t"], "license_sha256": "0" * 64}}}, [], texts.__getitem__)
+    # Archive hashes: refreshed from the checksum file, and a missing line is an error.
+    tool = {"datasource": "github-releases", "version": "2", "url_template": "https://e.test/{version}/t-{arch}.tgz",
+            "checksums_url": "https://e.test/{version}/sums", "sha256": {"amd64": "old", "arm64": "b"}}
+    sums = {"https://e.test/2/sums": b"a  t-amd64.tgz\nb *t-arm64.tgz\n"}
+    changed = []
+    assert refresh_sha256({"tools": {"t": tool}}, changed, sums.__getitem__) is None and tool["sha256"]["amd64"] == "a", changed
+    sums = {"https://e.test/2/sums": b"a  t-amd64.tgz\n"}
+    assert "no checksum line" in (refresh_sha256({"tools": {"t": tool}}, [], sums.__getitem__) or "")
+    _selftest_main(tool, base, texts)
+    print("lock-refresh selftest OK")
+
+
+def _selftest_main(tool: dict, base: dict, texts: dict) -> None:
+    """main() on a throwaway lock: --check reports, a run writes, --base takes the copyright-only change,
+    a missing checksum line fails."""
+    global LOCK, fetch
+    saved = LOCK, fetch
+    with tempfile.TemporaryDirectory() as tmp:
+        LOCK = pathlib.Path(tmp) / "tools.lock.json"
+        base_path = pathlib.Path(tmp) / "base.json"
+        base_path.write_text(json.dumps(base), encoding="utf-8")
+        tool = {**tool, "sha256": {"amd64": "old", "arm64": "b"}, "license_url": base["tools"]["t"]["license_url"],
+                "license_sha256": base["tools"]["t"]["license_sha256"]}
+        LOCK.write_text(json.dumps({"tools": {"t": tool}}), encoding="utf-8")
+        fetch = {**texts, "https://e.test/2/sums": b"a  t-amd64.tgz\nb  t-arm64.tgz\n"}.__getitem__
+        try:
+            assert main(["--check"]) == 1 and json.loads(LOCK.read_text(encoding="utf-8"))["tools"]["t"]["sha256"]["amd64"] == "old"
+            assert main(["--base", str(base_path)]) == 0
+            written = json.loads(LOCK.read_text(encoding="utf-8"))["tools"]["t"]
+            assert written["sha256"]["amd64"] == "a" and written["license_sha256"] == _sha(texts[base["tools"]["t"]["license_url"].format(version="2")])
+            assert main(["--check"]) == 0
+            fetch = {"https://e.test/2/sums": b""}.__getitem__
+            assert main([]) == 1
+        finally:
+            LOCK, fetch = saved
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] == ["--selftest"]:
+        selftest()
+        sys.exit(0)
+    sys.exit(main(sys.argv[1:]))

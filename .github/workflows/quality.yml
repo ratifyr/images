@@ -97,7 +97,8 @@ jobs:
           cov() { uvx --from "coverage==$COVERAGE_VERSION" coverage "$@"; }
           for s in "sbom_licenses.py --selfcheck" "notices.py --selfcheck" "release-sources.py --selftest" \
                    "trivyignore.py --selftest" "lock-components.py --selftest" "drift-pins.py --selftest" \
-                   "drift-data.py --selftest" "gc-plan.py --selftest" "pr-images.py --selftest"; do
+                   "drift-data.py --selftest" "gc-plan.py --selftest" "pr-images.py --selftest" \
+                   "lock-refresh.py --selftest"; do
             # shellcheck disable=SC2086 # the script and its flag are two words on purpose
             cov run --branch -a scripts/$s
           done

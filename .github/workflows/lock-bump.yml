@@ -27,8 +27,17 @@ jobs:
           ref: ${{ github.head_ref || github.ref }}
           persist-credentials: true
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
-      - name: re-resolve sha256 from the upstream checksum files
-        run: python3 scripts/lock-refresh.py
+      - name: re-resolve sha256 from the upstream checksum files (and license hashes whose change is copyright lines only)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=()
+          if [ -n "$BASE_SHA" ]; then
+            git fetch -q --depth=1 origin "$BASE_SHA"
+            git show "$BASE_SHA:tools.lock.json" > "$RUNNER_TEMP/base-lock.json"
+            base=(--base "$RUNNER_TEMP/base-lock.json")
+          fi
+          python3 scripts/lock-refresh.py "${base[@]}"
       - name: verify upstream signatures (D11)
         env:
           GH_TOKEN: ${{ github.token }} # gh attestation verify (uv, gh)
