@@ -223,9 +223,9 @@ bc-jsonpath-ng==1.6.1 \
     --hash=sha256:2c85bb1d194376808fe1fc49558dd484e39024b15c719995e22de811e6ba4dc8 \
     --hash=sha256:6ea4e379c4400a511d07605b8d981950292dd098a5619d143328af4e841a2320
     # via checkov
-bc-python-hcl2==0.4.3 \
-    --hash=sha256:b0cce4cea16823f7da7fefa0f8177dfb91f51a1befe64ef59d8fe4d5ac616eec \
-    --hash=sha256:fae62b2a41a675ad330d134d82576526db755f72bbd0e5a850de3d85fc24c40e
+bc-python-hcl2==0.4.5 \
+    --hash=sha256:62a2cab872757c0183fd92270c5ea013820c197de889a195ab107148406c8e27 \
+    --hash=sha256:b5df1c92ec504f8964e7123fa79eda23f6f1a4d025ea1b964d304f162a3154cb
     # via checkov
 beartype==0.23.1 \
     --hash=sha256:4461b4dc57e3fdd6c8a8464b22cf118002eea107c33e9fef651c69068ab3cce3 \
