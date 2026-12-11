@@ -8,7 +8,7 @@
   "internalChecksFilter": "strict",
   "labels": ["lock-bump"],
   "automergeType": "pr",
-  "platformAutomerge": false,
+  "platformAutomerge": true,
   "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
   "vulnerabilityAlerts": {
     "description": "Security fixes: no 7-day wait, automerge once every check is green (L0 + L1 catch a breaking one).",
@@ -80,16 +80,16 @@
       "enabled": false
     },
     {
-      "description": "codescan's Python venv (codescan/requirements.in, hash-pinned codescan/requirements.txt via uv pip compile) and Node toolchain (codescan/lint/package-lock.json): patch/minor automerge after L0+L1. Keep tools.lock.json's semgrep/checkov/bandit/lizard/interrogate/jscpd/eslint versions equal to these; the codescan selftest fails on a mismatch.",
+      "description": "codescan's Python venv (codescan/requirements.in, hash-pinned codescan/requirements.txt via uv pip compile; Renovate bumps a pin in it with the pip_requirements manager) and Node toolchain (codescan/lint/package-lock.json): patch/minor automerge after L0+L1. Keep tools.lock.json's semgrep/checkov/bandit/lizard/interrogate/jscpd/eslint versions equal to these; the codescan selftest fails on a mismatch.",
       "matchFileNames": ["codescan/**"],
-      "matchManagers": ["pip-compile", "npm"],
+      "matchManagers": ["pip-compile", "pip_requirements", "npm"],
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true
     },
     {
       "description": "codescan majors (eslint 10.x is one the shared flat config has not been checked against) wait for a human after L0 + L1 + L1.5.",
       "matchFileNames": ["codescan/**"],
-      "matchManagers": ["pip-compile", "npm"],
+      "matchManagers": ["pip-compile", "pip_requirements", "npm"],
       "matchUpdateTypes": ["major"],
       "automerge": false,
       "labels": ["lock-bump", "needs-human"]

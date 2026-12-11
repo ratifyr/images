@@ -25,6 +25,7 @@ jobs:
       contents: read
     outputs:
       images: ${{ steps.plan.outputs.images }}
+      stale: ${{ steps.plan.outputs.stale }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +45,7 @@ jobs:
             if [ "$code" -ne 0 ] && grep -q ' -> ' <<< "$out"; then
               echo "::notice::tools.lock.json still carries the previous version's sha256 fields; lock-bump commits the refreshed ones and this check builds on that commit"
               images="[]"
+              echo "stale=true" >> "$GITHUB_OUTPUT"
             elif [ "$code" -ne 0 ]; then
               exit "$code"
             fi
@@ -68,3 +70,22 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+  # The one check the main ruleset requires (the build jobs' names change with the images a PR touches):
+  # red when any build failed, and red while tools.lock.json still carries the previous version's
+  # sha256 fields, so GitHub's auto-merge waits for lock-bump's commit instead of merging stale hashes.
+  verdict:
+    name: build verdict
+    needs: [plan, build]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: every touched image built and passed its gates
+        env:
+          PLAN: ${{ needs.plan.result }}
+          BUILD: ${{ needs.build.result }}
+          STALE: ${{ needs.plan.outputs.stale }}
+        run: |
+          echo "plan: $PLAN, build: $BUILD, stale lock hashes: ${STALE:-false}"
+          if [ "$STALE" = true ]; then echo "::error::waiting for lock-bump's refreshed sha256 fields"; exit 1; fi
+          for r in "$PLAN" "$BUILD"; do case "$r" in success|skipped) ;; *) exit 1 ;; esac; done
