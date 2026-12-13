@@ -10,7 +10,8 @@
 #              one otherwise); default ratifyr-imagescan:dev
 #   PYTHON     the Python for trivyignore.py; default python3 (on Windows: PYTHON="uv run --no-project python")
 #   BASELINE   the published image this build replaces (imagescan scan --baseline): trivy then fails only
-#              on findings the baseline lacks; unset = every finding fails
+#              on findings the baseline lacks, and the size check over budget only on more than 5% growth
+#              over it; unset = every finding and any size over budget fails
 # Writes <out-dir>/imagescan-<name>.md (printed too). Exit: imagescan's -- 0 every check passed,
 # 1 a gating check failed, 2 a check could not run.
 set -euo pipefail

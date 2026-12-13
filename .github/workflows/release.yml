@@ -163,6 +163,10 @@ jobs:
           if grep -q '^Open findings:' "imagescan-out/imagescan-$IMAGE.md"; then
             echo "::warning title=$IMAGE ships open findings::$(grep -c '^- ' "imagescan-out/imagescan-$IMAGE.md") findings its previous release also had; fixed upstream, not yet in this image (job summary lists them)"
           fi
+          # Over its size budget but within the growth one rebuild may add over the published image (the
+          # scanner databases and Ubuntu's updates grow every day): published, and the budget wants raising.
+          over="$(grep '^Over budget:' "imagescan-out/imagescan-$IMAGE.md" || true)"
+          [ -z "$over" ] || echo "::warning title=$IMAGE is over its size budget::${over#Over budget: }"
       - name: bootstrap -- this image is NOT gated by imagescan
         if: ${{ inputs.bootstrap }}
         env:

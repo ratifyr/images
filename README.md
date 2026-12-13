@@ -136,7 +136,9 @@ uncompressed layers, the same number as `docker history`) against `max_size_mb`;
 (vulnerabilities, secrets and misconfigurations at the policy's severity floor, unfixed findings
 ignored, with the caller's per-image ignore file); **dockle**; **hadolint** (only with `--dockerfile`);
 and **sbom** (only with `--sbom`: SPDX JSON written with `.github/syft-image.yaml`, the release syft
-settings). The SBOM is not a gate here: the release's license step judges it with the shared
+settings). With `--baseline <published image>` (the image this build replaces), trivy fails only on
+findings the baseline lacks, and an image over its size budget fails only when it grew more than 5%
+over the baseline (otherwise it passes, and the Markdown report says `Over budget:`). The SBOM is not a gate here: the release's license step judges it with the shared
 `scripts/image-license-gate.sh`, which needs node and the Docker CLI on the runner. A `docker save`
 tar needs nothing else; an image reference is read from the daemon, so mount
 `/var/run/docker.sock` and run with access to it (`--user 0`, or `--group-add` the socket's group).

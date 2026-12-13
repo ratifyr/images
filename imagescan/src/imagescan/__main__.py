@@ -10,7 +10,8 @@ reference is read from the Docker daemon: mount /var/run/docker.sock and run wit
 
 Checks, each from the policy file (policies/*.json; schema in the README):
   size      the unpacked filesystem -- the sum of the image's uncompressed layers (`docker history`
-            sizes for a reference) -- against max_size_mb
+            sizes for a reference) -- against max_size_mb; with --baseline, over it fails only on more than
+            5% growth over the baseline
   trivy     vuln/secret/misconfig at the policy's severity floor, unfixed ignored, with the caller's
             per-image ignore file mounted where the policy names it (missing file = incomplete)
   dockle    at the policy's exit level, with its accepted file names and ignored checkpoints
@@ -162,14 +163,50 @@ def daemon_bytes(ref: str) -> int:
     return sum(int(layer.get("Size") or 0) for layer in json.loads(body))
 
 
-def check_size(target: str, is_tar: bool, policy: dict) -> dict:
-    """The size check: unpacked megabytes against the policy's max_size_mb."""
+GROWTH_TOLERANCE = 0.05  # ponytail: one share for every image; a policy key if an image needs its own
+
+
+def check_size(target: str, is_tar: bool, policy: dict, work: Path | None = None, baseline: str | None = None) -> dict:
+    """The size check: unpacked megabytes against the policy's max_size_mb.
+
+    With a baseline (the image this build replaces) an image over its budget fails only when it grew more
+    than GROWTH_TOLERANCE over the baseline. Scanner databases and Ubuntu's updates grow an image a little
+    every day; refusing that build keeps the baseline -- nearly as big, older data -- in place, while a
+    build that bloats the image (a duplicated layer, a cache left behind) still fails. Such a pass carries
+    `over_budget`, which release.yml raises as a warning: raise max_size_mb. Runs after check_trivy."""
     try:
         n = tar_bytes(target) if is_tar else daemon_bytes(target)
     except (OSError, ValueError, KeyError, tarfile.TarError) as exc:
         return {"name": "size", "status": "error", "detail": str(exc)}
     mb, cap = n // 1_000_000, policy["max_size_mb"]
-    return {"name": "size", "status": "pass" if mb <= cap else "fail", "detail": f"{mb} MB unpacked (budget {cap} MB)"}
+    detail = f"{mb} MB unpacked (budget {cap} MB)"
+    if mb <= cap or not baseline:
+        return {"name": "size", "status": "pass" if mb <= cap else "fail", "detail": detail}
+    return _size_growth(policy, work, baseline, detail)
+
+
+def _layers_bytes(doc: dict | None) -> int:
+    """trivy's measure of the image a report is about: the sum of its unpacked layers; 0 when unknown."""
+    return int(((doc or {}).get("Metadata") or {}).get("Size") or 0)
+
+
+def _size_growth(policy: dict, work: Path, baseline: str, detail: str) -> dict:
+    """An over-budget image judged by its growth over the baseline. Both sides are trivy's measure (the
+    build's report from check_trivy, the baseline's shared with it), so the two numbers compare."""
+    built_path = work / "trivy.json"
+    built = json.loads(built_path.read_text(encoding="utf-8")) if built_path.is_file() else None
+    base, why = _baseline_report(policy["trivy"], work, baseline)
+    new, old = _layers_bytes(built), _layers_bytes(base)
+    if not (new and old):
+        return {"name": "size", "status": "fail", "detail": f"{detail}; its growth over {baseline} cannot be "
+                f"judged: {why or 'no trivy report gives the image size'}"}
+    grew, pct = (new - old) // 1_000_000, round(GROWTH_TOLERANCE * 100)
+    if new - old > old * GROWTH_TOLERANCE:
+        return {"name": "size", "status": "fail",
+                "detail": f"{detail}; {grew:+} MB over {baseline}, more than the {pct}% one rebuild may grow"}
+    return {"name": "size", "status": "pass", "detail": f"{detail}; {grew:+} MB over {baseline} (within {pct}%)",
+            "over_budget": f"{policy['image']}: {detail}, {grew:+} MB over {baseline}, within the {pct}% one "
+                           f"rebuild may grow; raise max_size_mb in its policy"}
 
 
 # --- tools -------------------------------------------------------------------------------------------
@@ -187,8 +224,9 @@ def _trivy_cache(policy_trivy: dict, work: Path) -> tuple[list[str], dict | None
     if policy_trivy.get("java_db", "skip") != "download":
         return [], None
     cache = work / "trivy-cache"
-    cache.mkdir()
-    (cache / "db").symlink_to(Path(os.environ.get("TRIVY_CACHE_DIR", "/opt/ratifyr/data/trivy")) / "db")
+    if not cache.is_dir():  # a second trivy run in the same scan (the baseline) shares it
+        cache.mkdir()
+        (cache / "db").symlink_to(Path(os.environ.get("TRIVY_CACHE_DIR", "/opt/ratifyr/data/trivy")) / "db")
     return ["--cache-dir", str(cache)], {**os.environ, "TRIVY_SKIP_JAVA_DB_UPDATE": "false"}
 
 
@@ -241,6 +279,19 @@ def _trivy_argv(t: dict, ignore: str | None, out: Path, cache_flags: list[str], 
     return argv + cache_flags + (["--input", target] if is_tar else [target])
 
 
+def _baseline_report(t: dict, work: Path, baseline: str) -> tuple[dict | None, str]:
+    """trivy over the baseline under the same policy, once per scan (the trivy and size checks both read
+    it): its report, or None and why it could not be scanned."""
+    out = work / "trivy-baseline.json"
+    if not out.is_file():
+        cache_flags, env = _trivy_cache(t, work)
+        r = _run(_trivy_argv(t, t.get("ignorefile"), out, cache_flags, baseline, False), env)
+        if r.returncode not in (0, 1) or not out.is_file():
+            out.unlink(missing_ok=True)
+            return None, (r.stderr or r.stdout).strip()[-300:]
+    return json.loads(out.read_text(encoding="utf-8")), ""
+
+
 def check_trivy(target: str, is_tar: bool, policy: dict, work: Path, baseline: str | None = None) -> dict:
     """The trivy check: vulnerabilities, secrets and misconfigurations at the policy's severities.
 
@@ -265,12 +316,11 @@ def check_trivy(target: str, is_tar: bool, policy: dict, work: Path, baseline: s
     head = f"{sum(counts.values())} findings at {t['severity']}: {counts}"
     if not baseline:
         return {"name": "trivy", "status": "fail", "detail": f"{head}: {_listing(list(found.values()))}"}
-    base_out = work / "trivy-baseline.json"
-    rb = _run(_trivy_argv(t, ignore, base_out, cache_flags, baseline, False), env)
-    if rb.returncode not in (0, 1) or not base_out.is_file():
+    base, why = _baseline_report(t, work, baseline)
+    if base is None:
         return {"name": "trivy", "status": "fail", "detail": f"{head}: {_listing(list(found.values()))}; the baseline "
-                f"{baseline} could not be scanned, so none can be judged pre-existing: {(rb.stderr or rb.stdout).strip()[-300:]}"}
-    new = sorted(set(found) - set(trivy_findings(json.loads(base_out.read_text(encoding="utf-8")))))
+                f"{baseline} could not be scanned, so none can be judged pre-existing: {why}"}
+    new = sorted(set(found) - set(trivy_findings(base)))
     if new:
         return {"name": "trivy", "status": "fail",
                 "detail": f"{head}; {len(new)} not in {baseline}: {_listing([found[k] for k in new])}"}
@@ -334,8 +384,8 @@ def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | N
     is_tar = Path(target).is_file()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        checks = [check_size(target, is_tar, policy), check_trivy(target, is_tar, policy, work, baseline),
-                  check_dockle(target, is_tar, policy, work)]
+        trivy = check_trivy(target, is_tar, policy, work, baseline)  # first: the size check reads its reports
+        checks = [check_size(target, is_tar, policy, work, baseline), trivy, check_dockle(target, is_tar, policy, work)]
         checks += [check_hadolint(dockerfile, policy)] if dockerfile else []
         checks += [write_sbom(target, is_tar, sbom)] if sbom else []
     failed = [c["name"] for c in checks if c["status"] == "fail"]
@@ -360,6 +410,7 @@ def markdown(result: dict) -> str:
     if opened:
         lines += ["", f"Open findings: {len(opened)}, already in the image this build replaces (fixed upstream, "
                   "not yet in this image):", ""] + [f"- {f}" for f in opened]
+    lines += [line for c in result["checks"] if c.get("over_budget") for line in ("", f"Over budget: {c['over_budget']}")]
     return "\n".join(lines) + "\n"
 
 
@@ -386,6 +437,7 @@ def selfcheck() -> None:
     assert counts == {"HIGH": 1, "LOW": 1}, counts
     assert exit_code({"summary": {"status": "incomplete"}}) == 2
     _selfcheck_baseline()
+    _selfcheck_size()
     print("imagescan selfcheck: ok")
 
 
@@ -425,6 +477,38 @@ def _selfcheck_baseline() -> None:
         assert alone["status"] == "fail" and "CVE-2 libc6" in alone["detail"] and "open" not in alone, alone
     md = markdown({"image": "i", "policy": "x", "summary": {"status": "pass"}, "checks": [same]})
     assert "Open findings: 1" in md and "- CVE-1 tar 7.5.23" in md, md
+
+
+def _selfcheck_size() -> None:
+    """check_size over budget, with the daemon and trivy stubbed: within GROWTH_TOLERANCE of the baseline it
+    passes with `over_budget`; more growth, an unscannable baseline or no baseline fails."""
+    mb = {"build": 1040, "old": 1000, "lean": 900}  # what the daemon and trivy measure, in MB
+
+    def trivy_stub(argv: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
+        """trivy stand-in: a findings-free report carrying the named image's size; `gone` cannot be scanned."""
+        if argv[-1] == "gone":
+            return subprocess.CompletedProcess(argv, 2, "", "MANIFEST_UNKNOWN")
+        Path(argv[argv.index("--output") + 1]).write_text(json.dumps({"Metadata": {"Size": mb[argv[-1]] * 10**6}}), encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    policy = {"image": "x", "max_size_mb": 1000, "trivy": {"severity": "HIGH", "timeout": "1m"}}
+    with mock.patch(f"{__name__}._run", trivy_stub), mock.patch(f"{__name__}.daemon_bytes", lambda ref: mb[ref] * 10**6), \
+            tempfile.TemporaryDirectory() as tmp:
+        def size(base: str | None, budget: int = 1000) -> dict:
+            """check_size of `build` after check_trivy, in a fresh work directory."""
+            work = Path(tmp, f"{base}-{budget}")
+            work.mkdir()
+            check_trivy("build", False, policy, work, base)
+            return check_size("build", False, {**policy, "max_size_mb": budget}, work, base)
+        grew = size("old")
+        assert grew["status"] == "pass" and "+40 MB over old" in grew["over_budget"], grew
+        assert "Over budget: x: 1040 MB" in markdown({"image": "i", "policy": "x", "summary": {"status": "pass"}, "checks": [grew]})
+        bloated = size("lean")
+        assert bloated["status"] == "fail" and "+140 MB over lean, more than the 5%" in bloated["detail"], bloated
+        gone = size("gone")
+        assert gone["status"] == "fail" and "MANIFEST_UNKNOWN" in gone["detail"], gone
+        assert size(None)["status"] == "fail"
+        roomy = size("old", 2000)
+        assert roomy["status"] == "pass" and "over_budget" not in roomy, roomy
 
 
 # --- smoke (L1): a known-bad image tar and its clean twin, built here ----------------------------------
@@ -495,7 +579,8 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--dockerfile", help="also lint this Dockerfile with hadolint")
     sc.add_argument("--format", choices=("json", "md"), default="json")
     sc.add_argument("--out")
-    sc.add_argument("--baseline", help="the published image this build replaces: trivy fails only on findings it lacks")
+    sc.add_argument("--baseline", help="the published image this build replaces: trivy fails only on findings it lacks, "
+                    "an over-budget size only on more than 5%% growth over it")
     sm = sub.add_parser("smoke")
     sm.add_argument("dir", nargs="?", default=str(HOME / "smoke"))
     for name in ("version", "tools", "selftest", "selfcheck"):

@@ -15,7 +15,10 @@ misconfigurations; unfixed findings are not counted), dockle and hadolint. The l
 A daily rebuild's trivy check fails only on findings the published `:latest` lacks: a finding both have
 was not caused by the rebuild, and blocking it would keep the older image, with the same finding, in
 place. Those open findings are listed in the run's summary and raised as a warning until the fix reaches
-the image. A first release and every `vX.Y.Z` release fail on any finding.
+the image. A first release and every `vX.Y.Z` release fail on any finding. The size budget works the
+same way: a daily rebuild over its budget fails only when it grew more than 5% over the published
+`:latest` (the scanner databases and Ubuntu's updates grow an image a little every day; a duplicated
+layer or a cache left behind is a step), and is otherwise published with a warning to raise the budget.
 Severity floors: every severity for the chiselled bases (`base`, `base-python`, `base-node`), HIGH and
 CRITICAL for the tool images (`toolchain`, `scanbase`, `codescan`, `imagescan`). hadolint's DL3008
 (pin apt package versions) is not a gate: apt packages are unpinned on purpose -- the image digest is the
