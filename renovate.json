@@ -80,7 +80,7 @@
       "enabled": false
     },
     {
-      "description": "codescan's Python venv (codescan/requirements.in, hash-pinned codescan/requirements.txt via uv pip compile; Renovate bumps a pin in it with the pip_requirements manager) and Node toolchain (codescan/lint/package-lock.json): patch/minor automerge after L0+L1. Keep tools.lock.json's semgrep/checkov/bandit/lizard/interrogate/jscpd/eslint versions equal to these; the codescan selftest fails on a mismatch.",
+      "description": "codescan's Python venvs (codescan/requirements.in and requirements-bandit.in, hash-pinned requirements.txt and requirements-bandit.txt via uv pip compile; Renovate bumps a pin in it with the pip_requirements manager) and Node toolchain (codescan/lint/package-lock.json): patch/minor automerge after L0+L1. Keep tools.lock.json's semgrep/checkov/bandit/lizard/interrogate/jscpd/eslint versions equal to these; the codescan selftest fails on a mismatch.",
       "matchFileNames": ["codescan/**"],
       "matchManagers": ["pip-compile", "pip_requirements", "npm"],
       "matchUpdateTypes": ["minor", "patch"],
@@ -96,7 +96,7 @@
     }
   ],
   "pip-compile": {
-    "managerFilePatterns": ["/^codescan/requirements\\.txt$/"]
+    "managerFilePatterns": ["/^codescan/requirements\\.txt$/", "/^codescan/requirements-bandit\\.txt$/"]
   },
   "customManagers": [
     {

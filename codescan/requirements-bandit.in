@@ -1,0 +1,5 @@
+# bandit alone, in its own environment (/opt/ratifyr/codescan/bandit), at the tools.lock.json version.
+# ratifyr's workspace runs bandit for its quick checks and takes this one directory, never the other
+# scanners' shared venv. requirements-bandit.txt is generated from this file with hashes for every wheel
+# (uv pip compile --universal --generate-hashes) and installed with --require-hashes.
+bandit==1.9.4

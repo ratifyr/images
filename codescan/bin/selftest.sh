@@ -15,7 +15,8 @@ bad()  { echo "FAIL $1"; fail=1; }
 C=/opt/ratifyr/codescan
 bin() {
   case "$1" in
-    semgrep|checkov|bandit|lizard|interrogate) echo "$C/venv/bin/$1" ;;
+    semgrep|checkov|lizard|interrogate) echo "$C/venv/bin/$1" ;;
+    bandit) echo "$C/bandit/bin/bandit" ;;
     jscpd) echo "$C/node/bin/node $C/lint/node_modules/jscpd/run-jscpd.js" ;;
     eslint) echo "$C/node/bin/node $C/lint/node_modules/eslint/bin/eslint.js" ;;
     *) echo "/opt/ratifyr/tools/$1/bin/$1" ;;
@@ -37,6 +38,9 @@ for sha in $(sed -n 's/.*"\([0-9a-f]\{40\}\)".*/\1/p' "$C/manifest.json"); do
   grep -q " $sha " "$C/semgrep-rules/MANIFEST" && ok "rule pack $sha" || bad "rule pack $sha not in MANIFEST"
 done
 [ -L /opt/aidw/semgrep-rules ] && [ -n "$(find /opt/aidw/semgrep-rules/ -name '*.yaml' | head -1)" ] && ok "rule ids at /opt/aidw/semgrep-rules" || bad "/opt/aidw/semgrep-rules missing"
+[ "$(readlink -f /usr/local/bin/node)" = "$C/node/bin/node" ] && ok "node at /usr/local/bin/node" || bad "/usr/local/bin/node is not codescan's node"
+[ "$(readlink -f /usr/local/bin/bandit)" = "$C/bandit/bin/bandit" ] && ok "bandit at /usr/local/bin/bandit" || bad "/usr/local/bin/bandit is not codescan's bandit"
+[ -x "$C/bandit/bin/bandit" ] && [ ! -e "$C/venv/bin/bandit" ] && ok "bandit in its own venv only" || bad "bandit is not (only) in $C/bandit"
 [ -s "$C/sbom.spdx.json" ] && ok "codescan SBOM baked" || bad "codescan SBOM missing"
 
 for k in SEMGREP_SEND_METRICS=off SEMGREP_ENABLE_VERSION_CHECK=0 npm_config_update_notifier=false DO_NOT_TRACK=1; do

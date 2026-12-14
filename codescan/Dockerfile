@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # codescan: FROM scanbase (trivy+DB, syft, grype+DB, cosign) plus semgrep with the two MIT rule packs (never the
-# registry packs), checkov, bandit, lizard, interrogate (one hash-pinned venv), jscpd and the eslint-security
+# registry packs), checkov, lizard, interrogate (one hash-pinned venv), bandit (a venv of its own), jscpd and the eslint-security
 # toolchain (one integrity-pinned npm tree), osv-scanner with its offline databases, scc and gitleaks, under
 # /opt/ratifyr/codescan/ and /opt/ratifyr/tools/. CLI: `codescan scan|tools|version|selftest|smoke|badge`.
 # Build context = the repository root. BASE (required): the scanbase digest CI just published
@@ -57,20 +57,27 @@ RUN set -eux; R=/out/opt/ratifyr/codescan/semgrep-rules; mkdir -p "$R" /out/lice
     test -n "$(find "$R" \( -name '*.yaml' -o -name '*.yml' \) -print -quit)"; \
     chmod -R a+rX,go-w /out
 
-# ---- Python scanners: one venv, every wheel hash-checked (--require-hashes), the package installed into it ----
+# ---- Python scanners: one venv, every wheel hash-checked (--require-hashes), the package installed into it.
+# bandit gets a venv of its own (/opt/ratifyr/codescan/bandit): ratifyr's workspace runs bandit in its quick
+# checks and takes that one directory, never semgrep's and checkov's ----
 FROM ubuntu:26.04 AS pytools
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates curl jq \
     && rm -rf /var/lib/apt/lists/*
-COPY codescan/requirements.txt /requirements.txt
+COPY codescan/requirements.txt codescan/requirements-bandit.txt /
 COPY tools.lock.json /lock.json
 # License text: from the wheel's dist-info, else (semgrep's wheel carries none) the lock's license_url
 # at the pinned tag, checked against license_sha256.
-RUN set -eux; V=/opt/ratifyr/codescan/venv; python3 -m venv --copies "$V"; rm "$V/lib64"; \
-    "$V/bin/pip" install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r /requirements.txt; \
-    mkdir -p /out/licenses; site="$("$V/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"; \
+RUN set -eux; V=/opt/ratifyr/codescan/venv B=/opt/ratifyr/codescan/bandit; \
+    for v in "$V:/requirements.txt" "$B:/requirements-bandit.txt"; do \
+      python3 -m venv --copies "${v%%:*}"; rm "${v%%:*}/lib64"; \
+      "${v%%:*}/bin/pip" install --no-cache-dir --require-hashes --no-deps --only-binary=:all: -r "${v#*:}"; \
+    done; \
+    mkdir -p /out/licenses; purelib='import sysconfig; print(sysconfig.get_paths()["purelib"])'; \
+    site="$("$V/bin/python" -c "$purelib")"; bsite="$("$B/bin/python" -c "$purelib")"; \
     for t in semgrep checkov bandit lizard interrogate; do \
-      set -- "$site/$t"-*.dist-info; d="$1"; mkdir -p "/out/licenses/$t"; \
+      s="$site"; [ "$t" = bandit ] && s="$bsite"; \
+      set -- "$s/$t"-*.dist-info; d="$1"; mkdir -p "/out/licenses/$t"; \
       find "$d" \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -type f -exec cp {} "/out/licenses/$t/" \; ; \
       if [ -z "$(find "/out/licenses/$t" -mindepth 1 -print -quit)" ]; then \
         url="$(jq -r ".tools[\"$t\"].license_url // empty" /lock.json | sed "s/{version}/$(jq -r ".tools[\"$t\"].version" /lock.json)/g")"; \
@@ -81,7 +88,7 @@ RUN set -eux; V=/opt/ratifyr/codescan/venv; python3 -m venv --copies "$V"; rm "$
       fi; \
       [ -s "/out/licenses/$t/LICENSE" ] || { set -- "/out/licenses/$t"/*; cp "$1" "/out/licenses/$t/LICENSE"; }; \
     done; \
-    find "$V" -name '__pycache__' -prune -exec rm -rf {} +
+    find "$V" "$B" -name '__pycache__' -prune -exec rm -rf {} +; chmod -R a+rX,go-w "$B"
 COPY codescan/src/codescan /opt/ratifyr/codescan/codescan-src
 RUN set -eux; site="$(/opt/ratifyr/codescan/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"; \
     find /opt/ratifyr/codescan/codescan-src -name '__pycache__' -prune -exec rm -rf {} +; \
@@ -119,6 +126,7 @@ COPY --from=rules /out/licenses /out/licenses
 COPY --from=pytools /out/licenses /out/licenses
 COPY --from=nodetools /out/licenses /out/licenses
 COPY --from=pytools /opt/ratifyr/codescan/venv /scan/opt/ratifyr/codescan/venv
+COPY --from=pytools /opt/ratifyr/codescan/bandit /scan/opt/ratifyr/codescan/bandit
 COPY --from=nodetools /opt/ratifyr/codescan /scan/opt/ratifyr/codescan
 COPY --from=osvdb /out/opt/ratifyr/data/osv/DOWNLOADED_AT /osv-downloaded-at
 COPY tools.lock.json /lock.json
@@ -150,6 +158,7 @@ COPY --from=fetch /out/opt/ratifyr/tools /opt/ratifyr/tools
 COPY --from=osvdb /out/opt/ratifyr/data/osv /opt/ratifyr/data/osv
 COPY --from=rules /out/opt/ratifyr/codescan/semgrep-rules /opt/ratifyr/codescan/semgrep-rules
 COPY --from=pytools /opt/ratifyr/codescan/venv /opt/ratifyr/codescan/venv
+COPY --from=pytools /opt/ratifyr/codescan/bandit /opt/ratifyr/codescan/bandit
 COPY --from=nodetools /opt/ratifyr/codescan/lint /opt/ratifyr/codescan/lint
 COPY --from=nodetools /opt/ratifyr/codescan/node /opt/ratifyr/codescan/node
 COPY --from=data /out/opt/ratifyr/codescan/ /opt/ratifyr/codescan/
@@ -158,7 +167,12 @@ COPY --chmod=0755 codescan/bin/ /opt/ratifyr/codescan/bin/
 COPY codescan/smoke/ /opt/ratifyr/codescan/smoke/
 # semgrep prefixes every rule id with its --config path; the agent's ids (and the finding keys and scan-policy
 # scopes built on them) read opt.aidw.semgrep-rules.<pack>..., so the packs answer at that path too.
-RUN mkdir -p /opt/aidw && ln -s /opt/ratifyr/codescan/semgrep-rules /opt/aidw/semgrep-rules
+# ratifyr runs its full check in a container from this image, with the commands its workspace runs, and those
+# name node as /usr/local/bin/node (the workspace's newest Node) and bandit by its bare name, so codescan's node
+# and bandit answer there too.
+RUN mkdir -p /opt/aidw /usr/local/bin && ln -s /opt/ratifyr/codescan/semgrep-rules /opt/aidw/semgrep-rules \
+    && ln -s /opt/ratifyr/codescan/node/bin/node /usr/local/bin/node \
+    && ln -s /opt/ratifyr/codescan/bandit/bin/bandit /usr/local/bin/bandit
 ENV PATH="/opt/ratifyr/codescan/bin:/opt/ratifyr/bin:/opt/ratifyr/codescan/node/bin:/opt/ratifyr/tools/trivy/bin:/opt/ratifyr/tools/syft/bin:/opt/ratifyr/tools/grype/bin:/opt/ratifyr/tools/cosign/bin:/opt/ratifyr/tools/gitleaks/bin:/opt/ratifyr/tools/scc/bin:/opt/ratifyr/tools/osv-scanner/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     SEMGREP_SEND_METRICS=off \
     SEMGREP_ENABLE_VERSION_CHECK=0 \

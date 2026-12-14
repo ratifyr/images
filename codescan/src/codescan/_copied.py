@@ -39,7 +39,7 @@ _BIN: dict[str, str] = {
     "scc": f"{_T}/scc/bin/scc", "gitleaks": f"{_T}/gitleaks/bin/gitleaks", "osv-scanner": f"{_T}/osv-scanner/bin/osv-scanner",
     "trivy": f"{_T}/trivy/bin/trivy", "syft": f"{_T}/syft/bin/syft",
     "lizard": f"{_C}/venv/bin/lizard", "semgrep": f"{_C}/venv/bin/semgrep", "checkov": f"{_C}/venv/bin/checkov",
-    "interrogate": f"{_C}/venv/bin/interrogate", "bandit": f"{_C}/venv/bin/bandit", "jscpd": f"{_C}/node/bin/node {_C}/lint/node_modules/jscpd/run-jscpd.js",
+    "interrogate": f"{_C}/venv/bin/interrogate", "bandit": f"{_C}/bandit/bin/bandit", "jscpd": f"{_C}/node/bin/node {_C}/lint/node_modules/jscpd/run-jscpd.js",
 }
 SEMGREP_RULES_DIR = "/opt/aidw/semgrep-rules"
 OSV_DB_DIR = "/opt/ratifyr/data/osv"

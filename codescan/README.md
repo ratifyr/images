@@ -2,10 +2,16 @@
 
 Static code scanners as one CLI. `FROM scanbase` (trivy and its DB, syft, grype and its DB, cosign) plus
 semgrep with two MIT rule packs (elttam/semgrep-rules, apiiro/malicious-code-ruleset; never the Semgrep
-registry packs), checkov, bandit, lizard and interrogate in one hash-pinned venv, jscpd and the
-eslint-security toolchain in one integrity-pinned npm tree, osv-scanner with offline npm/NuGet/PyPI
-databases, scc and gitleaks. Everything lives under `/opt/ratifyr/codescan/` and `/opt/ratifyr/tools/`,
-license texts under `/licenses/`, telemetry off, uid 10001.
+registry packs), checkov, lizard and interrogate in one hash-pinned venv, bandit in a hash-pinned venv of
+its own, jscpd and the eslint-security toolchain in one integrity-pinned npm tree, osv-scanner with offline
+npm/NuGet/PyPI databases, scc and gitleaks. Everything lives under `/opt/ratifyr/codescan/` and
+`/opt/ratifyr/tools/`, license texts under `/licenses/`, telemetry off, uid 10001.
+
+ratifyr uses this image two ways: it runs its full check in a container started from it, with the same
+commands its workspace used to run (so codescan's node and bandit also answer at `/usr/local/bin/node` and
+`/usr/local/bin/bandit`), and its
+workspace takes only `/opt/ratifyr/codescan/bandit` and `/opt/ratifyr/codescan/lint` for the quick checks
+it runs while code is being written. That is why bandit has a venv of its own.
 
 ```
 codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
@@ -74,13 +80,15 @@ Settings the agent reads from Org Settings are environment variables here, with 
 ## Pins
 
 - Release binaries (osv-scanner, scc, gitleaks): `tools.lock.json`, sha256 checked by `scripts/fetch.sh`.
-- Python tools: `requirements.in` -> `requirements.txt` (`uv pip compile --universal --python-version 3.12
-  --generate-hashes`), installed with `--require-hashes --no-deps --only-binary=:all:`.
+- Python tools: `requirements.in` -> `requirements.txt` and `requirements-bandit.in` ->
+  `requirements-bandit.txt` (`uv pip compile --universal --python-version 3.12 --generate-hashes`), each
+  installed into its own venv with `--require-hashes --no-deps --only-binary=:all:`.
 - Node tools: `lint/package-lock.json` (integrity hashes), `npm ci --ignore-scripts`; node from the
   digest-pinned `node:22.23.2-bookworm-slim`.
 - Licenses missing from a package (semgrep's wheel, jscpd's tarball, node) are fetched at the pinned tag
   and checked against the lock's `license_sha256` (node: the Dockerfile's `NODE_LICENSE_SHA256`).
-- The versions in `tools.lock.json` must equal the ones in `requirements.txt` / `package-lock.json`;
+- The versions in `tools.lock.json` must equal the ones in `requirements.txt`, `requirements-bandit.txt` and
+  `package-lock.json`;
   the selftest fails on a mismatch.
 
 ## Tests

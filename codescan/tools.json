@@ -9,7 +9,7 @@
     {"name": "python", "from": "ubuntu:26.04 apt python3 (TODO: ratifyr-base/python with the chiselled swap)", "path": "/usr/bin/python3"},
     {"name": "semgrep",     "path": "/opt/ratifyr/codescan/venv/bin/semgrep"},
     {"name": "checkov",     "path": "/opt/ratifyr/codescan/venv/bin/checkov"},
-    {"name": "bandit",      "path": "/opt/ratifyr/codescan/venv/bin/bandit"},
+    {"name": "bandit",      "path": "/opt/ratifyr/codescan/bandit/bin/bandit"},
     {"name": "lizard",      "path": "/opt/ratifyr/codescan/venv/bin/lizard"},
     {"name": "interrogate", "path": "/opt/ratifyr/codescan/venv/bin/interrogate"},
     {"name": "jscpd",       "path": "/opt/ratifyr/codescan/lint/node_modules/jscpd/run-jscpd.js"},
