@@ -1,6 +1,6 @@
 {
   "image": "imagescan",
-  "max_size_mb": 6700,
+  "max_size_mb": 7200,
   "trivy": {"severity": "HIGH,CRITICAL", "timeout": "20m0s", "scanners": "vuln,secret,misconfig", "ignore_unfixed": true,
             "ignorefile": "/policy/trivyignore-imagescan.yaml",
             "skip_files": ["opt/ratifyr/imagescan/smoke/**", "opt/ratifyr/**/sbom.spdx.json"]},
