@@ -11,6 +11,13 @@
 [![complexity](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fcomplexity.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
 [![duplication](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fduplication.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
 [![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fcoverage.json)](https://github.com/ratifyr/images/actions/workflows/quality.yml)
+[![imagescan scanbase](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-scanbase.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
+[![imagescan codescan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-codescan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
+[![imagescan imagescan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-imagescan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
+[![imagescan toolchain](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-toolchain.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
+[![imagescan base](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
+[![imagescan base-python](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base-python.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
+[![imagescan base-node](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base-node.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
 [![License: MIT](https://img.shields.io/github/license/ratifyr/images)](LICENSE)
 
 Container images for scanning and building code, published by Bancroftway Systems under the MIT
@@ -126,6 +133,7 @@ Cases live in `toolchain/smoke/expectations.json` and change in the same commit 
 
 ```
 imagescan scan <image-ref|image.tar> --policy FILE [--sbom OUT] [--dockerfile FILE] [--format json|md] [--out FILE]
+               [--baseline IMAGE] [--badge FILE]
 imagescan notices <notices.py arguments>     # the shared THIRD-PARTY-NOTICES generator
 imagescan version | tools | selftest | selfcheck | smoke
 ```
@@ -138,7 +146,10 @@ ignored, with the caller's per-image ignore file); **dockle**; **hadolint** (onl
 and **sbom** (only with `--sbom`: SPDX JSON written with `.github/syft-image.yaml`, the release syft
 settings). With `--baseline <published image>` (the image this build replaces), trivy fails only on
 findings the baseline lacks, and an image over its size budget fails only when it grew more than 5%
-over the baseline (otherwise it passes, and the Markdown report says `Over budget:`). The SBOM is not a gate here: the release's license step judges it with the shared
+over the baseline (otherwise it passes, and the Markdown report says `Over budget:`). `--badge FILE`
+writes the result as a shields.io endpoint badge, labelled with the policy's image: `passed`, the checks
+that failed, or the checks that could not run, always marked `self-reported`; publish it where shields.io
+can read it, as with codescan's badges (this repository: the `badges` branch). The SBOM is not a gate here: the release's license step judges it with the shared
 `scripts/image-license-gate.sh`, which needs node and the Docker CLI on the runner. A `docker save`
 tar needs nothing else; an image reference is read from the daemon, so mount
 `/var/run/docker.sock` and run with access to it (`--user 0`, or `--group-add` the socket's group).

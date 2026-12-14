@@ -156,9 +156,12 @@ jobs:
           # the fix reaches the image. Nothing published yet, or a vX.Y.Z release: every finding fails.
           baseline="ghcr.io/$OWNER/$IMAGE:latest"
           [ -n "$VERSION_TAG" ] && baseline=""
-          # ponytail: a published imagescan older than --baseline gates the old way; drop once all have it.
-          docker run --rm "$scanner" scan --help | grep -q -- --baseline || baseline=""
-          BASELINE="$baseline" IMAGESCAN="$scanner" bash scripts/imagescan-gate.sh "$IMAGE" "ratifyr-$IMAGE:ci" imagescan-out \
+          # ponytail: a published imagescan older than --baseline / --badge gates the old way and writes no
+          # badge; drop the probe once every published imagescan has both.
+          usage="$(docker run --rm "$scanner" scan --help || true)"
+          grep -q -- --baseline <<< "$usage" || baseline=""
+          badge=1; grep -q -- --badge <<< "$usage" || badge=""
+          BASELINE="$baseline" BADGE="$badge" IMAGESCAN="$scanner" bash scripts/imagescan-gate.sh "$IMAGE" "ratifyr-$IMAGE:ci" imagescan-out \
             | tee -a "$GITHUB_STEP_SUMMARY"
           if grep -q '^Open findings:' "imagescan-out/imagescan-$IMAGE.md"; then
             echo "::warning title=$IMAGE ships open findings::$(grep -c '^- ' "imagescan-out/imagescan-$IMAGE.md") findings its previous release also had; fixed upstream, not yet in this image (job summary lists them)"
@@ -167,6 +170,14 @@ jobs:
           # scanner databases and Ubuntu's updates grow every day): published, and the budget wants raising.
           over="$(grep '^Over budget:' "imagescan-out/imagescan-$IMAGE.md" || true)"
           [ -z "$over" ] || echo "::warning title=$IMAGE is over its size budget::${over#Over budget: }"
+      # Passed or failed, the badge says so; daily-rebuild.yml and bases.yml publish it to the badges branch.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && !inputs.bootstrap }}
+        with:
+          name: badge-imagescan-${{ inputs.image }}
+          path: imagescan-out/badge-${{ inputs.image }}.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: bootstrap -- this image is NOT gated by imagescan
         if: ${{ inputs.bootstrap }}
         env:

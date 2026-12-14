@@ -1,5 +1,6 @@
 """imagescan CLI.
   imagescan scan <image-ref|image.tar> --policy FILE [--sbom OUT] [--dockerfile FILE] [--format json|md] [--out FILE]
+                 [--baseline IMAGE] [--badge FILE]
   imagescan notices <notices.py arguments...>      the shared THIRD-PARTY-NOTICES generator
   imagescan version | tools | selftest | selfcheck | smoke [dir]
 Exit: 0 every check passed, 1 a gating check failed, 2 a check could not run (the result is incomplete).
@@ -400,6 +401,16 @@ def exit_code(result: dict) -> int:
     return ("pass", "fail", "incomplete").index(result["summary"]["status"])
 
 
+def badge(result: dict) -> dict:
+    """The scan as a shields.io endpoint badge, labelled with the policy's image: passed, the checks that
+    failed, or the checks that could not run. Self-reported, like codescan's: whoever ran the scan wrote it."""
+    s = result["summary"]
+    message, color = {"pass": ("passed", "brightgreen"), "fail": (f"failed: {', '.join(s['failed'])}", "red"),
+                      "incomplete": (f"incomplete: {', '.join(s['errors'])}", "lightgrey")}[s["status"]]
+    return {"schemaVersion": 1, "label": f"imagescan {result['policy']}", "message": f"{message} · self-reported",
+            "color": color}
+
+
 def markdown(result: dict) -> str:
     """The result as a Markdown table for a job summary."""
     s = result["summary"]
@@ -436,6 +447,10 @@ def selfcheck() -> None:
         {"Severity": "HIGH", "Status": "PASS"}, {"Severity": "LOW", "Status": "FAIL"}]}]})
     assert counts == {"HIGH": 1, "LOW": 1}, counts
     assert exit_code({"summary": {"status": "incomplete"}}) == 2
+    for status, message, color in (("pass", "passed", "brightgreen"), ("fail", "failed: size, trivy", "red"),
+                                   ("incomplete", "incomplete: dockle", "lightgrey")):
+        b = badge({"policy": "x", "summary": {"status": status, "failed": ["size", "trivy"], "errors": ["dockle"]}})
+        assert b == {"schemaVersion": 1, "label": "imagescan x", "message": f"{message} · self-reported", "color": color}, b
     _selfcheck_baseline()
     _selfcheck_size()
     print("imagescan selfcheck: ok")
@@ -581,6 +596,7 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--out")
     sc.add_argument("--baseline", help="the published image this build replaces: trivy fails only on findings it lacks, "
                     "an over-budget size only on more than 5%% growth over it")
+    sc.add_argument("--badge", help="also write the result as a shields.io endpoint badge (JSON) here")
     sm = sub.add_parser("smoke")
     sm.add_argument("dir", nargs="?", default=str(HOME / "smoke"))
     for name in ("version", "tools", "selftest", "selfcheck"):
@@ -601,6 +617,8 @@ def main(argv: list[str] | None = None) -> int:
         return smoke(Path(args.dir))
     result = scan(args.target, load_policy(args.policy), args.sbom, args.dockerfile, args.baseline)
     text = json.dumps(result, indent=2) + "\n" if args.format == "json" else markdown(result)
+    if args.badge:
+        Path(args.badge).write_text(json.dumps(badge(result)) + "\n", encoding="utf-8")
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
     else:

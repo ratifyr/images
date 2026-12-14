@@ -66,3 +66,25 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+  # Each image's imagescan badge (passed or failed) to the badges branch, where the README shows it.
+  publish-badges:
+    needs: [base, base-python, base-node]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: badge-imagescan-*
+          merge-multiple: true
+          path: badges
+      - name: commit to the badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MESSAGE: imagescan badges for ${{ github.sha }}
+        run: bash scripts/publish-badges.sh badges
