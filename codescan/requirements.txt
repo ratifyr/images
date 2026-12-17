@@ -2549,9 +2549,9 @@ unidiff==1.0.1 \
     --hash=sha256:5e2ca461eda8a4c761ad0922e3e8a65742f359dc60301a3a055b70fd7c158680 \
     --hash=sha256:d9425bc516390c54743a1045b2c1c97f02d245a913a241dd499f958adb2df998
     # via bc-detect-secrets
-uritools==7.0.1 \
-    --hash=sha256:68ef533cebb6b5b6a79cc94c9e8c06d7521e3fe60a11f6689ec51795f25b4617 \
-    --hash=sha256:abf09f899b925fad05407d7f39061318c6be62cce065db727a024daadf96eebf
+uritools==7.0.3 \
+    --hash=sha256:4b3583376a3c050028ff618130f6d9aa5a4a53326a0642c9c1dad851dd82bfb4 \
+    --hash=sha256:d65981a3fd2e18972a67324834d7e8a013d5998835210b9d06355d6f987f58ce
     # via spdx-tools
 urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
