@@ -3,7 +3,7 @@
   "_doc": "One entry per tool. `version` is the only field Renovate moves (renovate.json customManagers match the version/datasource/package triple); scripts/lock-refresh.py re-resolves sha256 from the upstream checksum files and scripts/verify-upstream.sh verifies the declared signature before anything builds. Stable releases only.",
   "tools": {
     "trivy": {
-      "version": "0.76.2",
+      "version": "0.77.0",
       "datasource": "github-releases",
       "package": "aquasecurity/trivy",
       "extract_version": "^v(?<version>.*)$",
