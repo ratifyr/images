@@ -180,7 +180,7 @@
       }
     },
     "hadolint": {
-      "version": "2.15.1",
+      "version": "2.16.1",
       "datasource": "github-releases",
       "package": "hadolint/hadolint",
       "extract_version": "^v(?<version>.*)$",
