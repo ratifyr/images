@@ -144,9 +144,10 @@ uncompressed layers, the same number as `docker history`) against `max_size_mb`;
 (vulnerabilities, secrets and misconfigurations at the policy's severity floor, unfixed findings
 ignored, with the caller's per-image ignore file); **dockle**; **hadolint** (only with `--dockerfile`);
 and **sbom** (only with `--sbom`: SPDX JSON written with `.github/syft-image.yaml`, the release syft
-settings). With `--baseline <published image>` (the image this build replaces), trivy fails only on
-findings the baseline lacks, and an image over its size budget fails only when it grew more than 5%
-over the baseline (otherwise it passes, and the Markdown report says `Over budget:`). `--badge FILE`
+settings). Every trivy finding fails; an accepted one passes only through its entry in the ignore
+file. With `--baseline <published image>` (the image this build replaces), an image over its size budget
+fails only when it grew more than 5% over the baseline (otherwise it passes, and the Markdown report
+says `Over budget:`). `--badge FILE`
 writes the result as a shields.io endpoint badge, labelled with the policy's image: `passed`, the checks
 that failed, or the checks that could not run, always marked `self-reported`; publish it where shields.io
 can read it, as with codescan's badges (this repository: the `badges` branch). The SBOM is not a gate here: the release's license step judges it with the shared

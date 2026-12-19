@@ -58,7 +58,7 @@ jobs:
       attestations: write
   # toolchain: apt packages are unpinned on purpose (the image digest is the pin), so the daily rebuild is
   # what carries Ubuntu's security updates; SDK versions move only through tools.lock.json. Gated by
-  # today's imagescan (its scan knows --baseline); still runs when that rebuild fails, so Ubuntu's
+  # the published imagescan; still runs when today's imagescan rebuild fails, so Ubuntu's
   # security updates never wait on it.
   toolchain:
     needs: imagescan

@@ -14,7 +14,8 @@ Checks, each from the policy file (policies/*.json; schema in the README):
             sizes for a reference) -- against max_size_mb; with --baseline, over it fails only on more than
             5% growth over the baseline
   trivy     vuln/secret/misconfig at the policy's severity floor, unfixed ignored, with the caller's
-            per-image ignore file mounted where the policy names it (missing file = incomplete)
+            per-image ignore file mounted where the policy names it (missing file = incomplete); every
+            finding fails, also one the baseline has: an accepted finding passes only through that file
   dockle    at the policy's exit level, with its accepted file names and ignored checkpoints
   hadolint  only with --dockerfile
   sbom      only with --sbom: SPDX JSON written with the release syft settings (syft-image.yaml); not a
@@ -245,15 +246,15 @@ def trivy_counts(doc: dict) -> dict:
 
 def trivy_findings(doc: dict) -> dict[str, str]:
     """The gating findings in a trivy JSON report: identity (what it is, where) -> one readable line.
-    The identity leaves out the installed version, so a finding the baseline already had is the same
-    finding after a rebuild moved the package to another still-affected version."""
+    A vulnerability's line names the file that carries it (a binary, a deps.json), the path an accepted
+    finding's .trivyignore.yaml entry is scoped to."""
     found: dict[str, str] = {}
     for res in doc.get("Results") or []:
         target = res.get("Target", "")
         for v in res.get("Vulnerabilities") or []:
-            found[f"{v.get('VulnerabilityID')} {v.get('PkgName')}"] = (
+            found[f"{v.get('VulnerabilityID')} {v.get('PkgName')} {target}"] = (
                 f"{v.get('VulnerabilityID')} {v.get('PkgName')} {v.get('InstalledVersion')} -> "
-                f"{v.get('FixedVersion') or 'no fix'} ({v.get('Severity')})")
+                f"{v.get('FixedVersion') or 'no fix'} ({v.get('Severity')}) in {target}")
         for s in res.get("Secrets") or []:
             found[f"secret {s.get('RuleID')} {target}"] = f"secret {s.get('RuleID')} in {target} ({s.get('Severity')})"
         for m in res.get("Misconfigurations") or []:
@@ -281,8 +282,8 @@ def _trivy_argv(t: dict, ignore: str | None, out: Path, cache_flags: list[str], 
 
 
 def _baseline_report(t: dict, work: Path, baseline: str) -> tuple[dict | None, str]:
-    """trivy over the baseline under the same policy, once per scan (the trivy and size checks both read
-    it): its report, or None and why it could not be scanned."""
+    """trivy over the baseline under the same policy, for the size check's growth rule: its report, or
+    None and why it could not be scanned."""
     out = work / "trivy-baseline.json"
     if not out.is_file():
         cache_flags, env = _trivy_cache(t, work)
@@ -293,14 +294,12 @@ def _baseline_report(t: dict, work: Path, baseline: str) -> tuple[dict | None, s
     return json.loads(out.read_text(encoding="utf-8")), ""
 
 
-def check_trivy(target: str, is_tar: bool, policy: dict, work: Path, baseline: str | None = None) -> dict:
+def check_trivy(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
     """The trivy check: vulnerabilities, secrets and misconfigurations at the policy's severities.
 
-    With a baseline (the image this build replaces, scanned with the same data and policy) it fails only
-    on findings the baseline does not have: a finding both share was not caused by this build, and
-    refusing the build would keep the baseline -- the same finding and older data -- in place. Those
-    shared findings are reported as `open` (release.yml raises them as a warning); they clear when the
-    upstream fix reaches the lock. A baseline that cannot be scanned leaves the check failing."""
+    Every finding fails, also one the published image already has: no image ships with a fixable finding
+    (owner rule 2026-12-19). A finding no fix can reach -- the maker's newest signed binary still carries
+    it -- passes only through a dated, path-scoped entry in the ignore file."""
     t = policy["trivy"]
     ignore = t.get("ignorefile")
     if ignore and not Path(ignore).is_file():
@@ -315,18 +314,7 @@ def check_trivy(target: str, is_tar: bool, policy: dict, work: Path, baseline: s
     if r.returncode == 0:
         return {"name": "trivy", "status": "pass", "detail": f"none at {t['severity']}"}
     head = f"{sum(counts.values())} findings at {t['severity']}: {counts}"
-    if not baseline:
-        return {"name": "trivy", "status": "fail", "detail": f"{head}: {_listing(list(found.values()))}"}
-    base, why = _baseline_report(t, work, baseline)
-    if base is None:
-        return {"name": "trivy", "status": "fail", "detail": f"{head}: {_listing(list(found.values()))}; the baseline "
-                f"{baseline} could not be scanned, so none can be judged pre-existing: {why}"}
-    new = sorted(set(found) - set(trivy_findings(base)))
-    if new:
-        return {"name": "trivy", "status": "fail",
-                "detail": f"{head}; {len(new)} not in {baseline}: {_listing([found[k] for k in new])}"}
-    return {"name": "trivy", "status": "pass", "open": sorted(found.values()),
-            "detail": f"{head}, every one already in {baseline} (open, not caused by this build): {_listing(list(found.values()))}"}
+    return {"name": "trivy", "status": "fail", "detail": f"{head}: {_listing(list(found.values()))}"}
 
 
 def check_dockle(target: str, is_tar: bool, policy: dict, work: Path) -> dict:
@@ -385,7 +373,7 @@ def scan(target: str, policy: dict, sbom: str | None = None, dockerfile: str | N
     is_tar = Path(target).is_file()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        trivy = check_trivy(target, is_tar, policy, work, baseline)  # first: the size check reads its reports
+        trivy = check_trivy(target, is_tar, policy, work)  # first: the size check reads its report
         checks = [check_size(target, is_tar, policy, work, baseline), trivy, check_dockle(target, is_tar, policy, work)]
         checks += [check_hadolint(dockerfile, policy)] if dockerfile else []
         checks += [write_sbom(target, is_tar, sbom)] if sbom else []
@@ -417,10 +405,6 @@ def markdown(result: dict) -> str:
     lines = [f"# imagescan: {result['image']} (policy {result['policy']})", "", f"Result: **{s['status']}**.", "",
              "| Check | Status | Detail |", "|---|---|---|"]
     lines += [f"| {c['name']} | {c['status']} | {str(c['detail']).replace('|', '/')} |" for c in result["checks"]]
-    opened = [f for c in result["checks"] for f in c.get("open", [])]
-    if opened:
-        lines += ["", f"Open findings: {len(opened)}, already in the image this build replaces (fixed upstream, "
-                  "not yet in this image):", ""] + [f"- {f}" for f in opened]
     lines += [line for c in result["checks"] if c.get("over_budget") for line in ("", f"Over budget: {c['over_budget']}")]
     return "\n".join(lines) + "\n"
 
@@ -451,47 +435,30 @@ def selfcheck() -> None:
                                    ("incomplete", "incomplete: dockle", "lightgrey")):
         b = badge({"policy": "x", "summary": {"status": status, "failed": ["size", "trivy"], "errors": ["dockle"]}})
         assert b == {"schemaVersion": 1, "label": "imagescan x", "message": f"{message} · self-reported", "color": color}, b
-    _selfcheck_baseline()
+    _selfcheck_trivy()
     _selfcheck_size()
     print("imagescan selfcheck: ok")
 
 
-def _selfcheck_baseline() -> None:
-    """check_trivy against a baseline, with trivy stubbed: shared findings pass as open, a new one fails,
-    an unscannable baseline fails, and without a baseline every finding is named."""
-    def vuln(cve: str, pkg: str, ver: str) -> dict:
+def _selfcheck_trivy() -> None:
+    """check_trivy with trivy stubbed: every finding fails and is named with the file that carries it (the
+    same CVE in two binaries is two findings); a clean report passes."""
+    def vuln(cve: str, pkg: str) -> dict:
         """One trivy vulnerability record."""
-        return {"VulnerabilityID": cve, "PkgName": pkg, "InstalledVersion": ver, "FixedVersion": "9", "Severity": "HIGH"}
-    reports = {"old": [vuln("CVE-1", "tar", "7.5.22")], "same": [vuln("CVE-1", "tar", "7.5.23")],
-               "worse": [vuln("CVE-1", "tar", "7.5.22"), vuln("CVE-2", "libc6", "2.39")]}
-    found = trivy_findings({"Results": [{"Target": "t", "Vulnerabilities": reports["old"], "Misconfigurations": [
-        {"ID": "DS001", "Status": "PASS", "Severity": "HIGH"}]}]})
-    assert list(found) == ["CVE-1 tar"] and "7.5.22 -> 9" in found["CVE-1 tar"], found
+        return {"VulnerabilityID": cve, "PkgName": pkg, "InstalledVersion": "1", "FixedVersion": "9", "Severity": "HIGH"}
+    reports = {"dirty": [{"Target": "opt/a/bin/a", "Vulnerabilities": [vuln("CVE-1", "stdlib")]},
+                         {"Target": "opt/b/bin/b", "Vulnerabilities": [vuln("CVE-1", "stdlib")]}], "clean": []}
 
     def fake_run(argv: list[str], env: dict | None = None) -> subprocess.CompletedProcess:
-        """trivy stand-in: writes the named image's report; `gone` cannot be scanned."""
-        if argv[-1] == "gone":
-            return subprocess.CompletedProcess(argv, 2, "", "MANIFEST_UNKNOWN")
-        Path(argv[argv.index("--output") + 1]).write_text(
-            json.dumps({"Results": [{"Target": argv[-1], "Vulnerabilities": reports[argv[-1]]}]}), encoding="utf-8")
-        return subprocess.CompletedProcess(argv, 1, "", "")
+        """trivy stand-in: writes the named image's report, exit 1 when it has findings."""
+        Path(argv[argv.index("--output") + 1]).write_text(json.dumps({"Results": reports[argv[-1]]}), encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 1 if reports[argv[-1]] else 0, "", "")
     policy = {"image": "x", "trivy": {"severity": "HIGH,CRITICAL", "timeout": "1m"}}
     with mock.patch(f"{__name__}._run", fake_run), tempfile.TemporaryDirectory() as tmp:
-        def run(target: str, base: str | None) -> dict:
-            """check_trivy in a fresh work directory."""
-            work = Path(tmp, f"{target}-{base}")
-            work.mkdir()
-            return check_trivy(target, False, policy, work, base)
-        same = run("same", "old")
-        assert same["status"] == "pass" and same["open"] == [found["CVE-1 tar"].replace("7.5.22", "7.5.23")], same
-        worse = run("worse", "old")
-        assert worse["status"] == "fail" and "1 not in old: CVE-2 libc6" in worse["detail"], worse
-        gone = run("same", "gone")
-        assert gone["status"] == "fail" and "could not be scanned" in gone["detail"], gone
-        alone = run("worse", None)
-        assert alone["status"] == "fail" and "CVE-2 libc6" in alone["detail"] and "open" not in alone, alone
-    md = markdown({"image": "i", "policy": "x", "summary": {"status": "pass"}, "checks": [same]})
-    assert "Open findings: 1" in md and "- CVE-1 tar 7.5.23" in md, md
+        dirty = check_trivy("dirty", False, policy, Path(tmp))
+        assert dirty["status"] == "fail" and "1 -> 9 (HIGH) in opt/a/bin/a" in dirty["detail"] \
+            and "in opt/b/bin/b" in dirty["detail"], dirty
+        assert check_trivy("clean", False, policy, Path(tmp))["status"] == "pass"
 
 
 def _selfcheck_size() -> None:
@@ -512,7 +479,7 @@ def _selfcheck_size() -> None:
             """check_size of `build` after check_trivy, in a fresh work directory."""
             work = Path(tmp, f"{base}-{budget}")
             work.mkdir()
-            check_trivy("build", False, policy, work, base)
+            check_trivy("build", False, policy, work)
             return check_size("build", False, {**policy, "max_size_mb": budget}, work, base)
         grew = size("old")
         assert grew["status"] == "pass" and "+40 MB over old" in grew["over_budget"], grew
@@ -594,8 +561,8 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--dockerfile", help="also lint this Dockerfile with hadolint")
     sc.add_argument("--format", choices=("json", "md"), default="json")
     sc.add_argument("--out")
-    sc.add_argument("--baseline", help="the published image this build replaces: trivy fails only on findings it lacks, "
-                    "an over-budget size only on more than 5%% growth over it")
+    sc.add_argument("--baseline", help="the published image this build replaces: an over-budget size fails only on "
+                    "more than 5%% growth over it (trivy ignores it: every finding fails)")
     sc.add_argument("--badge", help="also write the result as a shields.io endpoint badge (JSON) here")
     sm = sub.add_parser("smoke")
     sm.add_argument("dir", nargs="?", default=str(HOME / "smoke"))

@@ -9,9 +9,9 @@
 #   IMAGESCAN  the imagescan image (release.yml: this run's build for imagescan itself, the published
 #              one otherwise); default ratifyr-imagescan:dev
 #   PYTHON     the Python for trivyignore.py; default python3 (on Windows: PYTHON="uv run --no-project python")
-#   BASELINE   the published image this build replaces (imagescan scan --baseline): trivy then fails only
-#              on findings the baseline lacks, and the size check over budget only on more than 5% growth
-#              over it; unset = every finding and any size over budget fails
+#   BASELINE   the published image this build replaces (imagescan scan --baseline): the size check over
+#              budget then fails only on more than 5% growth over it; unset = any size over budget fails.
+#              trivy ignores it: every finding fails
 #   BADGE      also write the result as a shields.io badge, <out-dir>/badge-<name>.json (imagescan scan --badge);
 #              unset = no badge (an imagescan older than --badge)
 # Writes <out-dir>/imagescan-<name>.md (printed too). Exit: imagescan's -- 0 every check passed,

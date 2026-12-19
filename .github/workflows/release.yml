@@ -150,10 +150,10 @@ jobs:
           # The policy (imagescan/policies/<image>.json) and the accepted findings (.trivyignore.yaml) come
           # from this checkout, so a change to either gates the run that makes it. Any failure blocks the push.
           if [ "$IMAGE" = imagescan ]; then scanner="ratifyr-imagescan:ci"; else scanner="ghcr.io/$OWNER/imagescan:latest"; fi
-          # trivy fails only on findings the published image lacks (imagescan scan --baseline): a finding
-          # both have was not caused by this build, and blocking it would leave the published image -- same
-          # finding, older data -- in place. Shared findings are raised as a warning below and clear when
-          # the fix reaches the image. Nothing published yet, or a vX.Y.Z release: every finding fails.
+          # Every trivy finding fails, also one the published image already has: no image ships with a fixable
+          # finding (owner rule 2026-12-19). One the maker's newest signed binary still carries passes only
+          # through its .trivyignore.yaml entry. The baseline (imagescan scan --baseline) serves only the size
+          # check's growth rule. Nothing published yet, or a vX.Y.Z release: no growth allowance either.
           baseline="ghcr.io/$OWNER/$IMAGE:latest"
           [ -n "$VERSION_TAG" ] && baseline=""
           # ponytail: a published imagescan older than --baseline / --badge gates the old way and writes no
@@ -163,8 +163,13 @@ jobs:
           badge=1; grep -q -- --badge <<< "$usage" || badge=""
           BASELINE="$baseline" BADGE="$badge" IMAGESCAN="$scanner" bash scripts/imagescan-gate.sh "$IMAGE" "ratifyr-$IMAGE:ci" imagescan-out \
             | tee -a "$GITHUB_STEP_SUMMARY"
+          # ponytail: a published imagescan from before the 2026-12-19 rule still passes findings the baseline
+          # has, as "Open findings"; refuse them here. Drop once the published imagescan fails them itself.
           if grep -q '^Open findings:' "imagescan-out/imagescan-$IMAGE.md"; then
-            echo "::warning title=$IMAGE ships open findings::$(grep -c '^- ' "imagescan-out/imagescan-$IMAGE.md") findings its previous release also had; fixed upstream, not yet in this image (job summary lists them)"
+            echo "::error title=$IMAGE has open findings::$(grep -c '^- ' "imagescan-out/imagescan-$IMAGE.md") fixable findings (job summary lists them); no image ships with one"
+            [ -z "$badge" ] || printf '{"schemaVersion": 1, "label": "imagescan %s", "message": "failed: trivy · self-reported", "color": "red"}\n' \
+              "$IMAGE" > "imagescan-out/badge-$IMAGE.json"
+            exit 1
           fi
           # Over its size budget but within the growth one rebuild may add over the published image (the
           # scanner databases and Ubuntu's updates grow every day): published, and the budget wants raising.
