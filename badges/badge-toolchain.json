@@ -1,1 +1,1 @@
-{"schemaVersion": 1, "label": "imagescan toolchain", "message": "failed: trivy \u00b7 self-reported", "color": "red"}
+{"schemaVersion": 1, "label": "imagescan toolchain", "message": "passed \u00b7 self-reported", "color": "brightgreen"}
