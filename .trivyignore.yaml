@@ -1565,11 +1565,11 @@
       "paths": [
         "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: npm 11.21.2 -> 11.21.3.",
       "judged_against": [
         {
           "tool": "npm",
-          "version": "11.21.2",
+          "version": "11.21.3",
           "pin": "tools.lock.json:tools.npm.version"
         }
       ],
@@ -1586,11 +1586,11 @@
       "paths": [
         "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: npm 11.21.2 -> 11.21.3.",
       "judged_against": [
         {
           "tool": "npm",
-          "version": "11.21.2",
+          "version": "11.21.3",
           "pin": "tools.lock.json:tools.npm.version"
         }
       ],
@@ -1607,11 +1607,11 @@
       "paths": [
         "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: npm 11.21.2 -> 11.21.3.",
       "judged_against": [
         {
           "tool": "npm",
-          "version": "11.21.2",
+          "version": "11.21.3",
           "pin": "tools.lock.json:tools.npm.version"
         }
       ],
