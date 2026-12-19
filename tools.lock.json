@@ -191,8 +191,8 @@
       },
       "checksums_url": "https://github.com/hadolint/hadolint/releases/download/v{version}/checksums.sha256",
       "sha256": {
-        "amd64": "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507",
-        "arm64": "f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d"
+        "amd64": "a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244",
+        "arm64": "1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e"
       },
       "license": "GPL-3.0-only",
       "license_url": "https://raw.githubusercontent.com/hadolint/hadolint/v{version}/LICENSE",
