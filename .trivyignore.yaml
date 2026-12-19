@@ -1142,8 +1142,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1163,8 +1162,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1184,8 +1182,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1205,8 +1202,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1226,8 +1222,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1247,8 +1242,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1268,8 +1262,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1289,8 +1282,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1310,8 +1302,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1331,8 +1322,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1352,8 +1342,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1373,8 +1362,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1394,8 +1382,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1415,8 +1402,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1436,8 +1422,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1457,8 +1442,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1478,8 +1462,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1499,8 +1482,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1520,8 +1502,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "npm 11.21.2, which the toolchain installs into both baked Node versions, bundles tar 7.5.22. Every npm release to date (11.21.3, 12.2.3) bundles the same tar and depends on tar ^7.5.22, while these advisories are fixed only in tar 8.0.0 (CVE-2026-140240: 8.0.2, CVE-2026-140242: 7.5.24); upstream: https://github.com/npm/cli/issues/10404. npm unpacks registry tarballs with it when a session installs a repository's dependencies, which already runs those packages' install scripts in the same sandbox, so a crafted archive gains no more than installing the package does.",
       "judged_against": [
@@ -1582,8 +1563,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
       "judged_against": [
@@ -1604,8 +1584,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
       "judged_against": [
@@ -1626,8 +1605,7 @@
         "toolchain"
       ],
       "paths": [
-        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
-        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+        "usr/local/share/mise/installs/node/*/lib/node_modules/npm/node_modules/tar/package.json"
       ],
       "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
       "judged_against": [
@@ -2085,6 +2063,27 @@
           "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
           "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
           "pin": "toolchain/Dockerfile:UBUNTU"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-128145",
+      "package": "Microsoft.Bcl.Cryptography in dotnet-user-jwts (bundled in the .NET 10 SDK)",
+      "images": [
+        "toolchain"
+      ],
+      "paths": [
+        "opt/dotnet/sdk/10.*/DotnetTools/dotnet-user-jwts/**/dotnet-user-jwts.deps.json"
+      ],
+      "statement": "Vendor-blocked: the .NET 10 SDK ships its dotnet-user-jwts tool with Microsoft.Bcl.Cryptography 10.0.2, and 10.0.405 (2026-12-08, runtime 10.0.16) is the newest 10.x SDK in Microsoft's release metadata (trivy reads the version from the tool's deps.json). We use only Microsoft's SDK build (owner rule 2026-12-19); the entry moves with a Renovate bump to the newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": ".NET SDK 10",
+          "version": "10.0.405",
+          "pin": "tools.lock.json:sdks.dotnet.1.version"
         }
       ],
       "judged_on": "2026-12-19",
