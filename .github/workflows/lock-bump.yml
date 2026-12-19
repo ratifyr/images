@@ -5,7 +5,7 @@
 name: Tool version bump check
 on:
   pull_request:
-    paths: [tools.lock.json]
+    paths: [tools.lock.json, "*/Dockerfile"] # Dockerfiles: base-image digests are ignore-entry pins too
   schedule:
     - cron: "17 2 * * *" # nightly guard: the lock still matches the upstream checksum files
 permissions: {}
@@ -38,6 +38,12 @@ jobs:
             base=(--base "$RUNNER_TEMP/base-lock.json")
           fi
           python3 scripts/lock-refresh.py "${base[@]}"
+      # Renovate moves a pin only to the newest release past the cool-off, which is the release a
+      # vendor-blocked entry is judged about: carry those entries to the new pins (owner decision
+      # 2026-12-19). Any other branch that moves a pin fails `trivyignore.py check` until a person re-judges.
+      - name: carry vendor-blocked accepted findings to Renovate's new pins
+        if: startsWith(github.head_ref, 'renovate/')
+        run: python3 scripts/ignore-carry.py && python3 scripts/trivyignore.py render
       - name: verify upstream signatures (D11)
         env:
           GH_TOKEN: ${{ github.token }} # gh attestation verify (uv, gh)
@@ -60,7 +66,7 @@ jobs:
           # and automerges the PR.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add tools.lock.json notices
+          git add tools.lock.json notices .trivyignore.yaml SECURITY.md
           git diff --cached --quiet && exit 0
           git commit -m "lock: refresh sha256 from upstream checksums"
           git push

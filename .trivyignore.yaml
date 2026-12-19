@@ -1533,6 +1533,563 @@
       ],
       "judged_on": "2026-12-04",
       "expired_at": "2027-03-03T00:00:00Z"
+    },
+    {
+      "id": "CVE-2026-116591",
+      "package": "github.com/klauspost/compress in cosign, dockle, gitleaks, trivy",
+      "images": [
+        "scanbase",
+        "imagescan",
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/trivy/bin/trivy"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); trivy 0.76.2 (newest release 0.77.0 carries it too). We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.6",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "trivy",
+          "version": "0.76.2",
+          "pin": "tools.lock.json:tools.trivy.version"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-140118",
+      "package": "tar in npm",
+      "images": [
+        "toolchain"
+      ],
+      "paths": [
+        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
+        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "npm",
+          "version": "11.21.2",
+          "pin": "tools.lock.json:tools.npm.version"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-140119",
+      "package": "tar in npm",
+      "images": [
+        "toolchain"
+      ],
+      "paths": [
+        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
+        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "npm",
+          "version": "11.21.2",
+          "pin": "tools.lock.json:tools.npm.version"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-140229",
+      "package": "tar in npm",
+      "images": [
+        "toolchain"
+      ],
+      "paths": [
+        "usr/local/share/mise/installs/node/24.22.3/lib/node_modules/npm/node_modules/tar/package.json",
+        "usr/local/share/mise/installs/node/26.13.1/lib/node_modules/npm/node_modules/tar/package.json"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): tar bundled in npm 11.21.2, which the toolchain installs into both baked Node versions; every npm release to date (11.21.3, 12.2.3) depends on tar ^7.5.22 and the fix is only in tar 8. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "npm",
+          "version": "11.21.2",
+          "pin": "tools.lock.json:tools.npm.version"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-97044",
+      "package": "golang.org/x/net, stdlib in cosign, dockle, gitleaks, grype, osv-scanner, pebble, scc, syft, trivy",
+      "images": [
+        "toolchain",
+        "scanbase",
+        "imagescan",
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/grype/bin/grype",
+        "opt/ratifyr/tools/osv-scanner/bin/osv-scanner",
+        "opt/ratifyr/tools/scc/bin/scc",
+        "opt/ratifyr/tools/syft/bin/syft",
+        "opt/ratifyr/tools/trivy/bin/trivy",
+        "usr/bin/pebble"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.6",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "grype",
+          "version": "0.122.1",
+          "pin": "tools.lock.json:tools.grype.version"
+        },
+        {
+          "tool": "osv-scanner",
+          "version": "2.7.1",
+          "pin": "tools.lock.json:tools.osv-scanner.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        },
+        {
+          "tool": "syft",
+          "version": "1.57.2",
+          "pin": "tools.lock.json:tools.syft.version"
+        },
+        {
+          "tool": "trivy",
+          "version": "0.76.2",
+          "pin": "tools.lock.json:tools.trivy.version"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "scanbase/Dockerfile:BASE"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "toolchain/Dockerfile:UBUNTU"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-97047",
+      "package": "golang.org/x/net, stdlib in cosign, dockle, gitleaks, grype, osv-scanner, pebble, scc, syft, trivy",
+      "images": [
+        "toolchain",
+        "scanbase",
+        "imagescan",
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/grype/bin/grype",
+        "opt/ratifyr/tools/osv-scanner/bin/osv-scanner",
+        "opt/ratifyr/tools/scc/bin/scc",
+        "opt/ratifyr/tools/syft/bin/syft",
+        "opt/ratifyr/tools/trivy/bin/trivy",
+        "usr/bin/pebble"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.6",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "grype",
+          "version": "0.122.1",
+          "pin": "tools.lock.json:tools.grype.version"
+        },
+        {
+          "tool": "osv-scanner",
+          "version": "2.7.1",
+          "pin": "tools.lock.json:tools.osv-scanner.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        },
+        {
+          "tool": "syft",
+          "version": "1.57.2",
+          "pin": "tools.lock.json:tools.syft.version"
+        },
+        {
+          "tool": "trivy",
+          "version": "0.76.2",
+          "pin": "tools.lock.json:tools.trivy.version"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "scanbase/Dockerfile:BASE"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "toolchain/Dockerfile:UBUNTU"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-97048",
+      "package": "stdlib in cosign, dockle, gitleaks, grype, osv-scanner, pebble, scc, syft, trivy",
+      "images": [
+        "toolchain",
+        "scanbase",
+        "imagescan",
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/grype/bin/grype",
+        "opt/ratifyr/tools/osv-scanner/bin/osv-scanner",
+        "opt/ratifyr/tools/scc/bin/scc",
+        "opt/ratifyr/tools/syft/bin/syft",
+        "opt/ratifyr/tools/trivy/bin/trivy",
+        "usr/bin/pebble"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.6",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "grype",
+          "version": "0.122.1",
+          "pin": "tools.lock.json:tools.grype.version"
+        },
+        {
+          "tool": "osv-scanner",
+          "version": "2.7.1",
+          "pin": "tools.lock.json:tools.osv-scanner.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        },
+        {
+          "tool": "syft",
+          "version": "1.57.2",
+          "pin": "tools.lock.json:tools.syft.version"
+        },
+        {
+          "tool": "trivy",
+          "version": "0.76.2",
+          "pin": "tools.lock.json:tools.trivy.version"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "scanbase/Dockerfile:BASE"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "toolchain/Dockerfile:UBUNTU"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-97049",
+      "package": "stdlib in cosign, dockle, gitleaks, grype, osv-scanner, pebble, scc, syft, trivy",
+      "images": [
+        "toolchain",
+        "scanbase",
+        "imagescan",
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/grype/bin/grype",
+        "opt/ratifyr/tools/osv-scanner/bin/osv-scanner",
+        "opt/ratifyr/tools/scc/bin/scc",
+        "opt/ratifyr/tools/syft/bin/syft",
+        "opt/ratifyr/tools/trivy/bin/trivy",
+        "usr/bin/pebble"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.6",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "grype",
+          "version": "0.122.1",
+          "pin": "tools.lock.json:tools.grype.version"
+        },
+        {
+          "tool": "osv-scanner",
+          "version": "2.7.1",
+          "pin": "tools.lock.json:tools.osv-scanner.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        },
+        {
+          "tool": "syft",
+          "version": "1.57.2",
+          "pin": "tools.lock.json:tools.syft.version"
+        },
+        {
+          "tool": "trivy",
+          "version": "0.76.2",
+          "pin": "tools.lock.json:tools.trivy.version"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "scanbase/Dockerfile:BASE"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "toolchain/Dockerfile:UBUNTU"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-97050",
+      "package": "stdlib in cosign, grype, osv-scanner, pebble, scc, syft, trivy",
+      "images": [
+        "toolchain",
+        "scanbase",
+        "imagescan",
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/grype/bin/grype",
+        "opt/ratifyr/tools/osv-scanner/bin/osv-scanner",
+        "opt/ratifyr/tools/scc/bin/scc",
+        "opt/ratifyr/tools/syft/bin/syft",
+        "opt/ratifyr/tools/trivy/bin/trivy",
+        "usr/bin/pebble"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.6",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "grype",
+          "version": "0.122.1",
+          "pin": "tools.lock.json:tools.grype.version"
+        },
+        {
+          "tool": "osv-scanner",
+          "version": "2.7.1",
+          "pin": "tools.lock.json:tools.osv-scanner.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        },
+        {
+          "tool": "syft",
+          "version": "1.57.2",
+          "pin": "tools.lock.json:tools.syft.version"
+        },
+        {
+          "tool": "trivy",
+          "version": "0.76.2",
+          "pin": "tools.lock.json:tools.trivy.version"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "scanbase/Dockerfile:BASE"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "toolchain/Dockerfile:UBUNTU"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
+    },
+    {
+      "id": "CVE-2026-97053",
+      "package": "stdlib in cosign, dockle, gitleaks, grype, osv-scanner, pebble, scc, syft, trivy",
+      "images": [
+        "toolchain",
+        "scanbase",
+        "imagescan",
+        "codescan"
+      ],
+      "paths": [
+        "opt/ratifyr/tools/cosign/bin/cosign",
+        "opt/ratifyr/tools/dockle/bin/dockle",
+        "opt/ratifyr/tools/gitleaks/bin/gitleaks",
+        "opt/ratifyr/tools/grype/bin/grype",
+        "opt/ratifyr/tools/osv-scanner/bin/osv-scanner",
+        "opt/ratifyr/tools/scc/bin/scc",
+        "opt/ratifyr/tools/syft/bin/syft",
+        "opt/ratifyr/tools/trivy/bin/trivy",
+        "usr/bin/pebble"
+      ],
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "judged_against": [
+        {
+          "tool": "cosign",
+          "version": "3.1.6",
+          "pin": "tools.lock.json:tools.cosign.version"
+        },
+        {
+          "tool": "dockle",
+          "version": "0.4.15",
+          "pin": "tools.lock.json:tools.dockle.version"
+        },
+        {
+          "tool": "gitleaks",
+          "version": "8.30.1",
+          "pin": "tools.lock.json:tools.gitleaks.version"
+        },
+        {
+          "tool": "grype",
+          "version": "0.122.1",
+          "pin": "tools.lock.json:tools.grype.version"
+        },
+        {
+          "tool": "osv-scanner",
+          "version": "2.7.1",
+          "pin": "tools.lock.json:tools.osv-scanner.version"
+        },
+        {
+          "tool": "scc",
+          "version": "4.1.0",
+          "pin": "tools.lock.json:tools.scc.version"
+        },
+        {
+          "tool": "syft",
+          "version": "1.57.2",
+          "pin": "tools.lock.json:tools.syft.version"
+        },
+        {
+          "tool": "trivy",
+          "version": "0.76.2",
+          "pin": "tools.lock.json:tools.trivy.version"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "scanbase/Dockerfile:BASE"
+        },
+        {
+          "tool": "ubuntu:26.04 base image (usr/bin/pebble)",
+          "version": "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+          "pin": "toolchain/Dockerfile:UBUNTU"
+        }
+      ],
+      "judged_on": "2026-12-19",
+      "expired_at": "2027-03-19T00:00:00Z",
+      "carry": "newest-release"
     }
   ]
 }

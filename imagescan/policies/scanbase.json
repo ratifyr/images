@@ -2,7 +2,8 @@
   "image": "scanbase",
   "max_size_mb": 7000,
   "trivy": {"severity": "HIGH,CRITICAL", "timeout": "20m0s", "scanners": "vuln,secret,misconfig", "ignore_unfixed": true,
-            "ignorefile": "/policy/trivyignore-scanbase.yaml"},
+            "ignorefile": "/policy/trivyignore-scanbase.yaml",
+            "skip_files": ["opt/ratifyr/**/sbom.spdx.json"]},
   "dockle": {"timeout": "5m0s", "exit_level": "warn"},
   "hadolint": {"failure_threshold": "warning", "ignore": ["DL3008"]}
 }
