@@ -1,8 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", ":disableDependencyDashboard"],
-  "schedule": ["after 1am and before 5am"],
-  "timezone": "UTC",
+  "description": "Runs from .github/workflows/renovate.yml (four runs a night, or by hand); that workflow's cron is the schedule. No hourly PR limit: a fixable finding blocks every image release (owner rule 2026-12-19), so its fix must not queue behind other updates.",
+  "prHourlyLimit": 0,
   "ignoreUnstable": true,
   "minimumReleaseAge": "7 days",
   "internalChecksFilter": "strict",
@@ -16,6 +16,16 @@
     "automerge": true
   },
   "packageRules": [
+    {
+      "description": "Known-vulnerable smoke fixtures: their pins are the point (the L1 smoke expects these findings); never bump them.",
+      "matchFileNames": ["**/smoke/vuln/**"],
+      "enabled": false
+    },
+    {
+      "description": "What ships in the images first: tools.lock.json (scanners, SDKs) and the Dockerfiles' base images get PRs before the codescan venv and the Actions.",
+      "matchFileNames": ["tools.lock.json", "**/Dockerfile"],
+      "prPriority": 10
+    },
     {
       "description": "Tools in tools.lock.json: patch/minor automerge once the L0+L1 checks are green and the 7-day cool-off has passed (required checks live in the branch ruleset; verify-upstream runs in lock-bump.yml).",
       "matchManagers": ["custom.regex"],
@@ -93,6 +103,17 @@
       "matchUpdateTypes": ["major"],
       "automerge": false,
       "labels": ["lock-bump", "needs-human"]
+    },
+    {
+      "description": "codescan's venvs and lint toolchain move as one PR each (minor/patch, and majors apart): one at a time, 50-odd pins filled every PR slot.",
+      "matchFileNames": ["codescan/requirements.txt", "codescan/requirements-bandit.txt"],
+      "matchManagers": ["pip-compile", "pip_requirements"],
+      "groupName": "codescan Python venv"
+    },
+    {
+      "matchFileNames": ["codescan/lint/**"],
+      "matchManagers": ["npm"],
+      "groupName": "codescan lint toolchain"
     }
   ],
   "pip-compile": {
