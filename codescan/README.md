@@ -81,8 +81,9 @@ Settings the agent reads from Org Settings are environment variables here, with 
 
 - Release binaries (osv-scanner, scc, gitleaks): `tools.lock.json`, sha256 checked by `scripts/fetch.sh`.
 - Python tools: `requirements.in` -> `requirements.txt` and `requirements-bandit.in` ->
-  `requirements-bandit.txt` (`uv pip compile --universal --python-version 3.12 --generate-hashes`), each
-  installed into its own venv with `--require-hashes --no-deps --only-binary=:all:`.
+  `requirements-bandit.txt` (`uv pip compile --universal --python-version=3.12 --generate-hashes`;
+  Renovate re-runs the command in each file's header and wants `--option=value`), each installed into
+  its own venv with `--require-hashes --no-deps --only-binary=:all:`.
 - Node tools: `lint/package-lock.json` (integrity hashes), `npm ci --ignore-scripts`; node from the
   digest-pinned `node:22.23.2-bookworm-slim`.
 - Licenses missing from a package (semgrep's wheel, jscpd's tarball, node) are fetched at the pinned tag

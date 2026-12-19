@@ -22,6 +22,13 @@
       "enabled": false
     },
     {
+      "description": "trivy: the aquasecurity organization's IP allow list refuses a GitHub App token from an Actions runner, even for public releases (Renovate run 50518002426), so its releases are looked up through the Go module proxy, which carries the same tags. tools.lock.json keeps github-releases: lock-refresh.py and verify-upstream.sh read the release assets.",
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": ["aquasecurity/trivy"],
+      "overrideDatasource": "go",
+      "overridePackageName": "github.com/aquasecurity/trivy"
+    },
+    {
       "description": "What ships in the images first: tools.lock.json (scanners, SDKs) and the Dockerfiles' base images get PRs before the codescan venv and the Actions.",
       "matchFileNames": ["tools.lock.json", "**/Dockerfile"],
       "prPriority": 10
