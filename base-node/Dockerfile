@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 # ratifyr base-node: base + the Node.js 22 binary from the pinned official node:22-slim image (Renovate
 # moves the digest). Only the runtime: no npm, no corepack (build stages bring their own). The official
 # binary is built for older glibc and runs on Ubuntu 26.04's; it bundles its own ICU and OpenSSL.

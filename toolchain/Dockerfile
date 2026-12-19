@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 # toolchain: what a generated repository builds and tests with -- the two newest GA majors of .NET,
 # Node.js and Python (tools.lock.json `sdks`; the newest of each is the default), uv, mise, gh, git,
 # build-essential and the shared libraries a headless Chromium needs (the browser itself belongs to the
