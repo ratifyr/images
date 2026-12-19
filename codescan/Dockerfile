@@ -6,7 +6,7 @@
 # Build context = the repository root. BASE (required): the scanbase digest CI just published
 # (daily-rebuild.yml passes it); locally `--build-arg BASE=ratifyr-scanbase:dev`.
 ARG BASE
-ARG NODE_IMAGE=node:22.23.2-bookworm-slim@sha256:48e4b67d85f87bd551df43704e24d252f56cc5f8e9718841aace50f19948f0f9
+ARG NODE_IMAGE=node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 FROM ${BASE} AS scanbase
 
