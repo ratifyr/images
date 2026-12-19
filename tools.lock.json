@@ -203,7 +203,7 @@
       }
     },
     "semgrep": {
-      "version": "1.185.0",
+      "version": "1.189.0",
       "datasource": "pypi",
       "package": "semgrep",
       "sha256": {
@@ -218,7 +218,7 @@
       }
     },
     "checkov": {
-      "version": "3.3.16",
+      "version": "3.4.14",
       "datasource": "pypi",
       "package": "checkov",
       "sha256": {
