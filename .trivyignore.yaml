@@ -212,11 +212,11 @@
       "purls": [
         "pkg:pypi/mcp@1.29.0"
       ],
-      "statement": "semgrep 1.185.0 pins mcp==1.29.0 (semgrep 1.186.0, inside the 7-day cool-off, still pins it); the fix needs a newer mcp. codescan runs `semgrep scan` and never starts semgrep's MCP server.",
+      "statement": "semgrep 1.185.0 pins mcp==1.29.0 (semgrep 1.186.0, inside the 7-day cool-off, still pins it); the fix needs a newer mcp. codescan runs `semgrep scan` and never starts semgrep's MCP server. Carried on 2026-12-19 with a Renovate bump to the newest release: semgrep 1.185.0 -> 1.189.0.",
       "judged_against": [
         {
           "tool": "semgrep",
-          "version": "1.185.0",
+          "version": "1.189.0",
           "pin": "tools.lock.json:tools.semgrep.version"
         }
       ],
@@ -1167,11 +1167,11 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "statement": "Minerva timing side channel in python-ecdsa's ECDSA signing; no fixed release (upstream treats side channels as out of scope). checkov pulls ecdsa in; codescan runs checkov offline over repository files and never signs with ECDSA, so no observer can time repeated signatures of a long-lived key.",
+      "statement": "Minerva timing side channel in python-ecdsa's ECDSA signing; no fixed release (upstream treats side channels as out of scope). checkov pulls ecdsa in; codescan runs checkov offline over repository files and never signs with ECDSA, so no observer can time repeated signatures of a long-lived key. Carried on 2026-12-19 with a Renovate bump to the newest release: checkov 3.3.16 -> 3.4.14.",
       "judged_against": [
         {
           "tool": "checkov",
-          "version": "3.3.16",
+          "version": "3.4.14",
           "pin": "tools.lock.json:tools.checkov.version"
         }
       ],
