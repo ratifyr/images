@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 # ratifyr base: a chiselled Ubuntu 26.04 root file system -- glibc (with its gconv converters), CA
 # certificates, tzdata, OpenSSL 3.5, zlib, the ODBC runtime and the C libraries CPython's extension
 # modules need. No shell, no package manager. Every package keeps its copyright file and has an entry

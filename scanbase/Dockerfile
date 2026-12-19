@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 # scanbase: trivy (+DB), syft, grype (+DB), cosign under /opt/ratifyr/tools/<tool>/, licenses under
 # /licenses/, telemetry off, non-root. Build context = the repository root (the lock and scripts are
 # shared). The final stage's base is one ARG: the Phase 1 spike confirmed the chiselled Ubuntu 26.04
