@@ -3,7 +3,7 @@
   "_doc": "One entry per tool. `version` is the only field Renovate moves (renovate.json customManagers match the version/datasource/package triple); scripts/lock-refresh.py re-resolves sha256 from the upstream checksum files and scripts/verify-upstream.sh verifies the declared signature before anything builds. Stable releases only.",
   "tools": {
     "trivy": {
-      "version": "0.76.2",
+      "version": "0.77.0",
       "datasource": "github-releases",
       "package": "aquasecurity/trivy",
       "extract_version": "^v(?<version>.*)$",
@@ -14,8 +14,8 @@
       },
       "checksums_url": "https://github.com/aquasecurity/trivy/releases/download/v{version}/trivy_{version}_checksums.txt",
       "sha256": {
-        "amd64": "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf",
-        "arm64": "ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3"
+        "amd64": "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6",
+        "arm64": "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
       },
       "license": "Apache-2.0",
       "license_url": "https://raw.githubusercontent.com/aquasecurity/trivy/v{version}/LICENSE",

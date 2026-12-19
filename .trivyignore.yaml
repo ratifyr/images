@@ -1592,7 +1592,7 @@
         "opt/ratifyr/tools/gitleaks/bin/gitleaks",
         "opt/ratifyr/tools/trivy/bin/trivy"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); trivy 0.76.2 (newest release 0.77.0 carries it too). We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); trivy 0.76.2 (newest release 0.77.0 carries it too). We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: trivy 0.76.2 -> 0.77.0.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -1611,7 +1611,7 @@
         },
         {
           "tool": "trivy",
-          "version": "0.76.2",
+          "version": "0.77.0",
           "pin": "tools.lock.json:tools.trivy.version"
         }
       ],
@@ -1702,7 +1702,7 @@
         "opt/ratifyr/tools/trivy/bin/trivy",
         "usr/bin/pebble"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: trivy 0.76.2 -> 0.77.0.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -1741,7 +1741,7 @@
         },
         {
           "tool": "trivy",
-          "version": "0.76.2",
+          "version": "0.77.0",
           "pin": "tools.lock.json:tools.trivy.version"
         },
         {
@@ -1779,7 +1779,7 @@
         "opt/ratifyr/tools/trivy/bin/trivy",
         "usr/bin/pebble"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: trivy 0.76.2 -> 0.77.0.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -1818,7 +1818,7 @@
         },
         {
           "tool": "trivy",
-          "version": "0.76.2",
+          "version": "0.77.0",
           "pin": "tools.lock.json:tools.trivy.version"
         },
         {
@@ -1856,7 +1856,7 @@
         "opt/ratifyr/tools/trivy/bin/trivy",
         "usr/bin/pebble"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: trivy 0.76.2 -> 0.77.0.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -1895,7 +1895,7 @@
         },
         {
           "tool": "trivy",
-          "version": "0.76.2",
+          "version": "0.77.0",
           "pin": "tools.lock.json:tools.trivy.version"
         },
         {
@@ -1933,7 +1933,7 @@
         "opt/ratifyr/tools/trivy/bin/trivy",
         "usr/bin/pebble"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: trivy 0.76.2 -> 0.77.0.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -1972,7 +1972,7 @@
         },
         {
           "tool": "trivy",
-          "version": "0.76.2",
+          "version": "0.77.0",
           "pin": "tools.lock.json:tools.trivy.version"
         },
         {
@@ -2008,7 +2008,7 @@
         "opt/ratifyr/tools/trivy/bin/trivy",
         "usr/bin/pebble"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: trivy 0.76.2 -> 0.77.0.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -2037,7 +2037,7 @@
         },
         {
           "tool": "trivy",
-          "version": "0.76.2",
+          "version": "0.77.0",
           "pin": "tools.lock.json:tools.trivy.version"
         },
         {
@@ -2075,7 +2075,7 @@
         "opt/ratifyr/tools/trivy/bin/trivy",
         "usr/bin/pebble"
       ],
-      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise.",
+      "statement": "Vendor-blocked: the fix exists upstream, but no signed release of the component that ships it carries it yet (each release asset scanned 2026-12-19): cosign 3.1.6 (newest release 3.1.7 carries it too); dockle 0.4.15 (the newest release); gitleaks 8.30.1 (the newest release); grype 0.122.1 (newest release 0.124.0 carries it too); osv-scanner 2.7.1 (newest release 2.8.0 carries it too); scc 4.1.0 (the newest release); syft 1.57.2 (newest release 1.58.0 carries it too); trivy 0.76.2 (newest release 0.77.0 carries it too); Ubuntu's pebble in the ubuntu:26.04 base image, whose current digest is the pinned one. We use only the maker's signed binary (owner rule 2026-12-19); the entry moves with a Renovate bump to the maker's newest release (scripts/ignore-carry.py) and fails to a person otherwise. Carried on 2026-12-19 with a Renovate bump to the newest release: trivy 0.76.2 -> 0.77.0.",
       "judged_against": [
         {
           "tool": "cosign",
@@ -2114,7 +2114,7 @@
         },
         {
           "tool": "trivy",
-          "version": "0.76.2",
+          "version": "0.77.0",
           "pin": "tools.lock.json:tools.trivy.version"
         },
         {
