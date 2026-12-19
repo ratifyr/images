@@ -2,7 +2,9 @@
 """Re-resolve the sha256 fields in tools.lock.json from each tool's upstream checksums file (after
 Renovate bumped `version`). Only github-releases entries with `checksums_url` and `url_template`.
 npm and nuget entries get their sha512 from the registry instead (npm's dist.integrity, NuGet's
-catalog packageHash): the same value a person copied by hand before. With `--base <previous tools.lock.json>` (lock-bump.yml passes the PR's base), a tool whose version
+catalog packageHash): the same value a person copied by hand before. That value comes from the
+registry that serves the file, and verify-upstream.sh checks no npm or NuGet signature, so those
+PRs never automerge (renovate.json: they wait for a person). With `--base <previous tools.lock.json>` (lock-bump.yml passes the PR's base), a tool whose version
 moved also gets its license hashes (`license*_sha256`) refreshed, but only when the license text
 changed in its copyright lines alone; any other change keeps the old hash, so the build stays red
 until a person compares the two texts. Stdlib only; needs network. `--check` exits 1 if anything
@@ -72,6 +74,8 @@ def refresh_registry(lock: dict, changed: list[str], get: Callable[[str], bytes]
             key, want = ("sha512", integrity) if "sha512" in t else ("sha512_base64", integrity.removeprefix("sha512-"))
         elif t.get("datasource") == "nuget":
             leaf = json.loads(get(f"https://api.nuget.org/v3/registration5-semver1/{t['package'].lower()}/{t['version'].lower()}.json"))
+            if not leaf["catalogEntry"].startswith("https://api.nuget.org/"):
+                raise ValueError(f"{name}: catalog entry outside api.nuget.org: {leaf['catalogEntry']}")
             entry = json.loads(get(leaf["catalogEntry"]))
             if entry["packageHashAlgorithm"] != "SHA512":
                 raise ValueError(f"{name}: NuGet packageHash is {entry['packageHashAlgorithm']}, not SHA512")
@@ -173,8 +177,8 @@ def selftest() -> None:
     # Registry hashes: npm integrity (both field shapes) and the NuGet catalog's packageHash.
     reg = {"https://registry.npmjs.org/@s%2Fa/2": b'{"dist": {"integrity": "sha512-NEW"}}',
            "https://registry.npmjs.org/b/3": b'{"dist": {"integrity": "sha512-NEW"}}',
-           "https://api.nuget.org/v3/registration5-semver1/t.x/4.0.json": b'{"catalogEntry": "https://e.test/c"}',
-           "https://e.test/c": b'{"packageHashAlgorithm": "SHA512", "packageHash": "NEW"}'}
+           "https://api.nuget.org/v3/registration5-semver1/t.x/4.0.json": b'{"catalogEntry": "https://api.nuget.org/c"}',
+           "https://api.nuget.org/c": b'{"packageHashAlgorithm": "SHA512", "packageHash": "NEW"}'}
     rlock = {"tools": {"a": {"datasource": "npm", "package": "@s/a", "version": "2", "sha512": "sha512-OLD"},
                        "b": {"datasource": "npm", "package": "b", "version": "3", "sha512_base64": "OLD"},
                        "n": {"datasource": "nuget", "package": "T.X", "version": "4.0", "sha512_base64": "OLD"}}}

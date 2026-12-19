@@ -47,6 +47,13 @@
       "labels": ["lock-bump", "needs-human"]
     },
     {
+      "description": "npm and dotnet-ef: lock-refresh.py takes their new sha512 from the registry that serves them, and verify-upstream.sh checks no npm or NuGet signature: a tool without a verified upstream signature waits for a person.",
+      "matchFileNames": ["tools.lock.json"],
+      "matchPackageNames": ["npm", "dotnet-ef"],
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
+    },
+    {
       "description": "Base-image digests move daily; patch/minor automerge like tools.",
       "matchManagers": ["dockerfile"],
       "matchUpdateTypes": ["digest", "pin", "patch", "minor"],
