@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 # codescan: FROM scanbase (trivy+DB, syft, grype+DB, cosign) plus semgrep with the two MIT rule packs (never the
 # registry packs), checkov, lizard, interrogate (one hash-pinned venv), bandit (a venv of its own), jscpd and the eslint-security
 # toolchain (one integrity-pinned npm tree), osv-scanner with its offline databases, scc and gitleaks, under

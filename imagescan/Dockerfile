@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 # imagescan: FROM scanbase (trivy+DB, syft, grype+DB, cosign) plus dockle and hadolint under /opt/ratifyr/tools/,
 # and a stdlib Python CLI that runs a release image's checks against one policy file: size (the unpacked layer
 # sum), trivy (vuln/secret/misconfig with the caller's per-image ignore file), dockle, hadolint (given a

@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 # ratifyr base-python: base + CPython (tools.lock.json `cpython`, the 3.12 line) built from source on
 # ubuntu:26.04 against the system OpenSSL 3.5 -- the one OpenSSL the base carries. Ubuntu's own 3.12.3
 # cannot compile the agent ("too many statically nested blocks") and python:3.12-slim's interpreter
