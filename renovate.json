@@ -121,6 +121,18 @@
       "matchFileNames": ["codescan/lint/**"],
       "matchManagers": ["npm"],
       "groupName": "codescan lint toolchain"
+    },
+    {
+      "description": "tools.lock.json's codescan versions only mirror the venv and lint pins the image installs (the codescan selftest fails on a mismatch), so each moves in the same PR as its source: bumped alone, they failed (PRs #27, #30, #31).",
+      "matchFileNames": ["tools.lock.json"],
+      "matchPackageNames": ["semgrep", "checkov", "bandit", "lizard", "interrogate"],
+      "groupName": "codescan Python venv"
+    },
+    {
+      "description": "The same for the lint toolchain's mirrored versions.",
+      "matchFileNames": ["tools.lock.json"],
+      "matchPackageNames": ["jscpd", "eslint"],
+      "groupName": "codescan lint toolchain"
     }
   ],
   "pip-compile": {

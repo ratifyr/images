@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Re-resolve the sha256 fields in tools.lock.json from each tool's upstream checksums file (after
 Renovate bumped `version`). Only github-releases entries with `checksums_url` and `url_template`.
-With `--base <previous tools.lock.json>` (lock-bump.yml passes the PR's base), a tool whose version
+npm and nuget entries get their sha512 from the registry instead (npm's dist.integrity, NuGet's
+catalog packageHash): the same value a person copied by hand before. With `--base <previous tools.lock.json>` (lock-bump.yml passes the PR's base), a tool whose version
 moved also gets its license hashes (`license*_sha256`) refreshed, but only when the license text
 changed in its copyright lines alone; any other change keeps the old hash, so the build stays red
 until a person compares the two texts. Stdlib only; needs network. `--check` exits 1 if anything
@@ -59,6 +60,29 @@ def refresh_sha256(lock: dict, changed: list[str], get: Callable[[str], bytes] |
     return None
 
 
+def refresh_registry(lock: dict, changed: list[str], get: Callable[[str], bytes] | None = None) -> None:
+    """npm entries: `sha512` (the full integrity string) or `sha512_base64` from the registry's
+    dist.integrity; nuget entries: `sha512_base64` from NuGet's catalog packageHash."""
+    get = get or fetch
+    for name, t in lock["tools"].items():
+        if t.get("datasource") == "npm":
+            integrity = json.loads(get(f"https://registry.npmjs.org/{t['package'].replace('/', '%2F')}/{t['version']}"))["dist"]["integrity"]
+            if not integrity.startswith("sha512-"):
+                raise ValueError(f"{name}: registry integrity is not sha512: {integrity}")
+            key, want = ("sha512", integrity) if "sha512" in t else ("sha512_base64", integrity.removeprefix("sha512-"))
+        elif t.get("datasource") == "nuget":
+            leaf = json.loads(get(f"https://api.nuget.org/v3/registration5-semver1/{t['package'].lower()}/{t['version'].lower()}.json"))
+            entry = json.loads(get(leaf["catalogEntry"]))
+            if entry["packageHashAlgorithm"] != "SHA512":
+                raise ValueError(f"{name}: NuGet packageHash is {entry['packageHashAlgorithm']}, not SHA512")
+            key, want = "sha512_base64", entry["packageHash"]
+        else:
+            continue
+        if key in t and t[key] != want:
+            changed.append(f"{name} {key} {t[key]} -> {want}")
+            t[key] = want
+
+
 def license_terms(text: bytes) -> list[str]:
     """A license text without its copyright lines, whitespace-normalised: what its terms say."""
     lines = text.decode("utf-8", errors="replace").splitlines()
@@ -101,6 +125,7 @@ def main(argv: list[str]) -> int:
     if error:
         print(error)
         return 1
+    refresh_registry(lock, changed)
     if "--base" in argv:
         base = json.loads(pathlib.Path(argv[argv.index("--base") + 1]).read_text(encoding="utf-8"))
         for line in refresh_licenses(lock, base, changed):
@@ -145,6 +170,17 @@ def selftest() -> None:
     assert refresh_sha256({"tools": {"t": tool}}, changed, sums.__getitem__) is None and tool["sha256"]["amd64"] == "a", changed
     sums = {"https://e.test/2/sums": b"a  t-amd64.tgz\n"}
     assert "no checksum line" in (refresh_sha256({"tools": {"t": tool}}, [], sums.__getitem__) or "")
+    # Registry hashes: npm integrity (both field shapes) and the NuGet catalog's packageHash.
+    reg = {"https://registry.npmjs.org/@s%2Fa/2": b'{"dist": {"integrity": "sha512-NEW"}}',
+           "https://registry.npmjs.org/b/3": b'{"dist": {"integrity": "sha512-NEW"}}',
+           "https://api.nuget.org/v3/registration5-semver1/t.x/4.0.json": b'{"catalogEntry": "https://e.test/c"}',
+           "https://e.test/c": b'{"packageHashAlgorithm": "SHA512", "packageHash": "NEW"}'}
+    rlock = {"tools": {"a": {"datasource": "npm", "package": "@s/a", "version": "2", "sha512": "sha512-OLD"},
+                       "b": {"datasource": "npm", "package": "b", "version": "3", "sha512_base64": "OLD"},
+                       "n": {"datasource": "nuget", "package": "T.X", "version": "4.0", "sha512_base64": "OLD"}}}
+    changed = []
+    refresh_registry(rlock, changed, reg.__getitem__)
+    assert [t.get("sha512", t.get("sha512_base64")) for t in rlock["tools"].values()] == ["sha512-NEW", "NEW", "NEW"] and len(changed) == 3, changed
     _selftest_main(tool, base, texts)
     print("lock-refresh selftest OK")
 
