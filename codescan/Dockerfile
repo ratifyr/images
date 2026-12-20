@@ -1,11 +1,15 @@
 # syntax=docker/dockerfile:1.29
-# codescan: FROM scanbase (trivy+DB, syft, grype+DB, cosign) plus semgrep with the two MIT rule packs (never the
-# registry packs), checkov, lizard, interrogate (one hash-pinned venv), bandit (a venv of its own), jscpd and the eslint-security
-# toolchain (one integrity-pinned npm tree), osv-scanner with its offline databases, scc and gitleaks, under
-# /opt/ratifyr/codescan/ and /opt/ratifyr/tools/. CLI: `codescan scan|tools|version|selftest|smoke|badge`.
+# codescan: scanbase's trivy (+DB) and syft (not grype, its 3.6 GB database, or cosign: codescan and ratifyr's
+# scan use neither) plus semgrep with the two MIT rule packs (never the registry packs), checkov, lizard,
+# interrogate (one hash-pinned venv), bandit (a venv of its own), jscpd and the eslint-security toolchain (one
+# integrity-pinned npm tree), osv-scanner with its offline databases, scc and gitleaks, under
+# /opt/ratifyr/codescan/ and /opt/ratifyr/tools/, on scanbase's own OS base. CLI:
+# `codescan scan|tools|version|selftest|smoke|badge`.
 # Build context = the repository root. BASE (required): the scanbase digest CI just published
-# (daily-rebuild.yml passes it); locally `--build-arg BASE=ratifyr-scanbase:dev`.
+# (daily-rebuild.yml passes it); locally `--build-arg BASE=ratifyr-scanbase:dev`. OS_BASE: the same pinned
+# ubuntu as scanbase's BASE (Renovate moves both).
 ARG BASE
+ARG OS_BASE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ARG NODE_IMAGE=node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 FROM ${BASE} AS scanbase
@@ -112,14 +116,19 @@ RUN set -eux; npm ci --ignore-scripts --no-audit --no-fund --omit=dev; find node
     NODE_LICENSE_SHA256="$NODE_LICENSE_SHA256" node /licenses.mjs; \
     chmod -R a+rX,go-w /opt/ratifyr/codescan /out
 
-# ---- data: SBOM of everything codescan adds plus scanbase's tools, generated notices, manifest ----
+# ---- data: SBOM of everything codescan ships (its tools plus scanbase's trivy and syft), generated notices,
+# manifest ----
 FROM ubuntu:26.04 AS data
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends python3 jq ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=scanbase /opt/ratifyr/tools/syft/bin/syft /usr/local/bin/syft
-COPY --from=scanbase /licenses /out/licenses
-COPY --from=scanbase /opt/ratifyr/tools /scan/opt/ratifyr/tools
+COPY --from=scanbase /licenses/LICENSE /out/licenses/LICENSE
+COPY --from=scanbase /licenses/trivy /out/licenses/trivy
+COPY --from=scanbase /licenses/syft /out/licenses/syft
+COPY --from=scanbase /opt/ratifyr/manifest.json /scanbase-manifest.json
+COPY --from=scanbase /opt/ratifyr/tools/trivy /scan/opt/ratifyr/tools/trivy
+COPY --from=scanbase /opt/ratifyr/tools/syft /scan/opt/ratifyr/tools/syft
 COPY --from=fetch /out/opt/ratifyr/tools /scan/opt/ratifyr/tools
 COPY --from=fetch /out/licenses /out/licenses
 COPY --from=rules /out/licenses /out/licenses
@@ -137,23 +146,30 @@ RUN set -eux; mkdir -p /out/opt/ratifyr/codescan; \
     python3 /notices.py --sbom /tmp/sbom.spdx.json --licenses /out/licenses --out /out/licenses/THIRD-PARTY-NOTICES.md --preamble /preamble.md; \
     cp /tmp/sbom.spdx.json /out/opt/ratifyr/codescan/sbom.spdx.json; \
     jq -n --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg osv "$(cat /osv-downloaded-at)" --slurpfile lock /lock.json \
-       '{image:"codescan", built_at:$now, tools:(($lock[0].tools|with_entries(select(.key|IN("semgrep","checkov","bandit","lizard","interrogate","jscpd","eslint","osv-scanner","scc","gitleaks"))))|map_values(.version)), rule_packs:($lock[0].rule_packs|map_values(.currentDigest)), databases:{osv:{downloaded_at:$osv}}}' \
+       --slurpfile sb /scanbase-manifest.json \
+       '{image:"codescan", built_at:$now, tools:(($sb[0].tools|{trivy,syft}) + (($lock[0].tools|with_entries(select(.key|IN("semgrep","checkov","bandit","lizard","interrogate","jscpd","eslint","osv-scanner","scc","gitleaks"))))|map_values(.version))), rule_packs:($lock[0].rule_packs|map_values(.currentDigest)), databases:{trivy:$sb[0].databases.trivy, osv:{downloaded_at:$osv}}}' \
        > /out/opt/ratifyr/codescan/manifest.json; \
     jq -r '.tools|to_entries[]|"\(.key) \(.value)"' /out/opt/ratifyr/codescan/manifest.json > /out/opt/ratifyr/codescan/tools.txt; \
     chmod -R a+rX /out
 
-# ---- final ----
-FROM scanbase
+# ---- final: scanbase's OS base, not scanbase itself, so grype, its database and cosign never ship ----
+FROM ${OS_BASE}
 LABEL org.opencontainers.image.title="codescan" \
       org.opencontainers.image.description="Static code scanners (semgrep with MIT rule packs, checkov, bandit, eslint-security, jscpd, lizard, interrogate, osv-scanner, gitleaks, scc, trivy, syft) as one CLI: JSON, SARIF, Markdown. Part of ratifyr/images (MIT)." \
       org.opencontainers.image.source="https://github.com/ratifyr/images" \
       org.opencontainers.image.vendor="Bancroftway Systems" \
       org.opencontainers.image.licenses="MIT"
-USER 0
-# python3 for the venv, git for the scan's `git check-ignore` (the same nested .gitignore rule the agent
-# applies). The chiselled base swap replaces this apt line with ratifyr-base/python plus a git slice.
-RUN apt-get update && apt-get install -y --no-install-recommends python3 git ca-certificates \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives
+# As scanbase's final stage: apt-get upgrade carries Ubuntu's security updates into the daily rebuild;
+# ca-certificates for ratifyr's networked scan-data refresh, which runs trivy and osv-scanner from this
+# image. Plus python3 for the venv and git for the scan's file list (`git ls-files`, `git check-ignore`).
+# The chiselled base swap replaces this apt line with ratifyr-base/python plus a git slice.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends python3 git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives \
+    && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin ratifyr
+COPY --from=scanbase /opt/ratifyr/tools/trivy /opt/ratifyr/tools/trivy
+COPY --from=scanbase /opt/ratifyr/tools/syft /opt/ratifyr/tools/syft
+COPY --from=scanbase /opt/ratifyr/data/trivy /opt/ratifyr/data/trivy
 COPY --from=fetch /out/opt/ratifyr/tools /opt/ratifyr/tools
 COPY --from=osvdb /out/opt/ratifyr/data/osv /opt/ratifyr/data/osv
 COPY --from=rules /out/opt/ratifyr/codescan/semgrep-rules /opt/ratifyr/codescan/semgrep-rules
@@ -173,7 +189,16 @@ COPY codescan/smoke/ /opt/ratifyr/codescan/smoke/
 RUN mkdir -p /opt/aidw /usr/local/bin && ln -s /opt/ratifyr/codescan/semgrep-rules /opt/aidw/semgrep-rules \
     && ln -s /opt/ratifyr/codescan/node/bin/node /usr/local/bin/node \
     && ln -s /opt/ratifyr/codescan/bandit/bin/bandit /usr/local/bin/bandit
-ENV PATH="/opt/ratifyr/codescan/bin:/opt/ratifyr/bin:/opt/ratifyr/codescan/node/bin:/opt/ratifyr/tools/trivy/bin:/opt/ratifyr/tools/syft/bin:/opt/ratifyr/tools/grype/bin:/opt/ratifyr/tools/cosign/bin:/opt/ratifyr/tools/gitleaks/bin:/opt/ratifyr/tools/scc/bin:/opt/ratifyr/tools/osv-scanner/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+# scanbase's telemetry opt-outs and offline trivy defaults for the two tools codescan takes from it.
+ENV PATH="/opt/ratifyr/codescan/bin:/opt/ratifyr/codescan/node/bin:/opt/ratifyr/tools/trivy/bin:/opt/ratifyr/tools/syft/bin:/opt/ratifyr/tools/gitleaks/bin:/opt/ratifyr/tools/scc/bin:/opt/ratifyr/tools/osv-scanner/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    TRIVY_CACHE_DIR=/opt/ratifyr/data/trivy \
+    TRIVY_CACHE_BACKEND=memory \
+    TRIVY_SKIP_DB_UPDATE=true \
+    TRIVY_SKIP_JAVA_DB_UPDATE=true \
+    TRIVY_SKIP_VERSION_CHECK=true \
+    SYFT_CHECK_FOR_APP_UPDATE=false \
+    DO_NOT_TRACK=1 \
+    HOME=/tmp \
     SEMGREP_SEND_METRICS=off \
     SEMGREP_ENABLE_VERSION_CHECK=0 \
     npm_config_update_notifier=false \

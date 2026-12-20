@@ -1,6 +1,7 @@
 # codescan
 
-Static code scanners as one CLI. `FROM scanbase` (trivy and its DB, syft, grype and its DB, cosign) plus
+Static code scanners as one CLI. scanbase's trivy (with its DB) and syft, on scanbase's own OS base (not
+grype, its 3.6 GB database or cosign, which no scan uses), plus
 semgrep with two MIT rule packs (elttam/semgrep-rules, apiiro/malicious-code-ruleset; never the Semgrep
 registry packs), checkov, lizard and interrogate in one hash-pinned venv, bandit in a hash-pinned venv of
 its own, jscpd and the eslint-security toolchain in one integrity-pinned npm tree, osv-scanner with offline
@@ -94,8 +95,9 @@ Settings the agent reads from Org Settings are environment variables here, with 
 
 ## Tests
 
-- `codescan selftest` (L0): scanbase's selftest, then every codescan tool answers with the locked
-  version, licenses and notices present, OSV databases and both rule packs present, telemetry env set.
+- `codescan selftest` (L0): every tool (trivy and syft included) answers with the version the image was
+  built with, licenses and notices present, trivy and OSV databases and both rule packs present, telemetry
+  env set, uid 10001, nothing writable by others.
 - `codescan smoke` (L1): `smoke/vuln` has known findings for every tool, `smoke/clean` is its clean twin;
   `smoke/expectations.json` holds a real run's counts and rule ids (`codescan smoke --record` rewrites it;
   commit the diff with a reason). The fake GitHub token gitleaks and trivy must find is generated at run

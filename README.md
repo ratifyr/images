@@ -30,7 +30,7 @@ others receive it by `COPY --from` (`scripts/check-no-duplicate-tools.sh` enforc
 | Image | Holds | Status |
 |---|---|---|
 | `scanbase` | trivy + DB, syft, grype + DB, cosign | built here |
-| `codescan` | `FROM scanbase` + semgrep (MIT packs), checkov, bandit, jscpd, eslint-security, osv-scanner + DB, scc, lizard, interrogate, gitleaks; `scan` CLI with JSON/SARIF/Markdown | built here |
+| `codescan` | scanbase's trivy + DB and syft (no grype, no cosign) + semgrep (MIT packs), checkov, bandit, jscpd, eslint-security, osv-scanner + DB, scc, lizard, interrogate, gitleaks; `scan` CLI with JSON/SARIF/Markdown | built here |
 | `toolchain` | .NET 11 + 10, Node.js 26 + 24, Python 3.15 + 3.14 (two newest GA majors each, newest default), uv, mise, gh, git, build-essential, Chromium's shared libraries; runtimes root-owned and read-only | built here |
 | `imagescan` | `FROM scanbase` + dockle, hadolint; `scan` CLI (size, trivy, dockle, hadolint, SBOM) under a policy file; `notices` generator | built here |
 | `appscan` | ZAP, Lighthouse, route and UI probes | after 0.1.0 |
