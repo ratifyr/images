@@ -6,3 +6,6 @@ asteval==1.0.10
 # semgrep 1.185.0 (and 1.189.0, the newest) pins wcmatch~=8.3; 11.2 fixes GHSA-53pm-wgxf-c6qf. codescan's
 # image build (L0 selftest, L1 smoke with semgrep on the fixtures) passed with it on PR #3.
 wcmatch==11.2
+# semgrep 1.189.0 (the newest) pins mcp==1.29.0; 1.30.0 fixes CVE-2026-115563, and codescan runs its own MCP
+# server (`codescan mcp`) on it. L1 smoke runs semgrep with it.
+mcp==1.30.0

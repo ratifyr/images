@@ -204,27 +204,6 @@
       "carry": "newest-release"
     },
     {
-      "id": "CVE-2026-115563",
-      "package": "mcp in semgrep",
-      "images": [
-        "codescan"
-      ],
-      "purls": [
-        "pkg:pypi/mcp@1.29.0"
-      ],
-      "statement": "semgrep 1.185.0 pins mcp==1.29.0 (semgrep 1.186.0, inside the 7-day cool-off, still pins it); the fix needs a newer mcp. codescan runs `semgrep scan` and never starts semgrep's MCP server. Carried on 2026-12-19 with a Renovate bump to the newest release: semgrep 1.185.0 -> 1.189.0.",
-      "judged_against": [
-        {
-          "tool": "semgrep",
-          "version": "1.189.0",
-          "pin": "tools.lock.json:tools.semgrep.version"
-        }
-      ],
-      "judged_on": "2026-11-23",
-      "expired_at": "2027-02-21T00:00:00Z",
-      "carry": "newest-release"
-    },
-    {
       "id": "CVE-2026-25679",
       "package": "stdlib in dockle, gitleaks",
       "images": [

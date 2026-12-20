@@ -1,0 +1,20 @@
+# The codescan Python package: the scan core, the Code Health report and the MCP server. The image copies
+# src/codescan into its venv (Dockerfile); this file lets ratifyr install the same code as a uv git
+# dependency (subdirectory "codescan"), at the commit its codescan image was built from.
+[project]
+name = "ratifyr-codescan"
+version = "1.0.0"
+description = "codescan's scan core, Code Health report and MCP server (ratifyr/images)"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = ["jinja2>=3.1"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.30"]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "codescan"
