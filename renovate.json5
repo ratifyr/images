@@ -1,20 +1,74 @@
 {
+  // Lets editors check and autocomplete this file against Renovate's schema; Renovate itself ignores it.
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+
+  // Presets this file builds on. config:recommended: Renovate's recommended defaults (among them at most
+  // 10 open Renovate PRs at once, and 2 new PRs an hour, which prHourlyLimit below turns off).
+  // :disableDependencyDashboard: no "Dependency Dashboard" issue in the repository.
   "extends": ["config:recommended", ":disableDependencyDashboard"],
+
+  // Free text for people; Renovate ignores it. Most rules below have one too, saying why they exist.
   "description": "Runs from .github/workflows/renovate.yml (four runs a night, or by hand); that workflow's cron is the schedule. No hourly PR limit: a fixable finding blocks every image release (owner rule 2026-12-19), so its fix must not queue behind other updates.",
+
+  // How many PRs Renovate may open per hour; 0 = no limit (owner rule 2026-12-19).
   "prHourlyLimit": 0,
+
+  // Never propose a pre-release (alpha, beta, rc), unless the current version already is one.
   "ignoreUnstable": true,
+
+  // Cool-off: a version must have been published this long before Renovate proposes it, so a broken
+  // or compromised release is usually pulled before it reaches us. Rules below can override it.
   "minimumReleaseAge": "7 days",
+
+  // strict: create no branch or PR until Renovate's own checks (the cool-off above) pass, instead of
+  // opening it early with a pending status.
   "internalChecksFilter": "strict",
+
+  // Labels on every Renovate PR. A rule's own labels replace these for the updates it matches.
   "labels": ["lock-bump"],
+
+  // pr: an automerged update still goes through its PR and the required checks (not a direct push).
   "automergeType": "pr",
+
+  // Turn on GitHub's own auto-merge for those PRs: GitHub merges the moment the required checks pass,
+  // instead of waiting for Renovate's next run.
   "platformAutomerge": true,
+
+  // Commits by these authors on a Renovate branch do not count as someone else editing it, so Renovate
+  // keeps rebasing and merging it. lock-bump.yml commits the refreshed checksums and carried
+  // .trivyignore.yaml entries as github-actions[bot].
   "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
+
+  // Settings for PRs that fix a Dependabot alert: Renovate opens them at once, without the cool-off.
   "vulnerabilityAlerts": {
     "description": "Security fixes: no 7-day wait, automerge once every check is green (L0 + L1 catch a breaking one).",
     "labels": ["lock-bump", "security"],
     "automerge": true
   },
+
+  // Each rule: its match* keys pick updates (all of them must match); its other keys change how those
+  // updates are handled. Rules apply top to bottom, so a later rule overrides an earlier one.
+  //   matchManagers        the parser that found the dependency: custom.regex (tools.lock.json, the
+  //                        customManagers at the end of this file), dockerfile (FROM lines), github-actions
+  //                        (workflow `uses:`), pip-compile and pip_requirements (codescan's Python venvs),
+  //                        npm (codescan/lint)
+  //   matchFileNames       the file the dependency is in
+  //   matchPackageNames    the package (or image, or action) name
+  //   matchDatasources     where its versions are looked up: github-releases, pypi, npm, nuget,
+  //                        dotnet-version, node-version, python-version, git-refs, ...
+  //   matchUpdateTypes     major, minor, patch; digest (same tag, new image digest or action commit);
+  //                        pin (adding a digest pin where there was none)
+  //   enabled              false: never propose updates for these
+  //   automerge            true: merge without a person once the required checks pass
+  //   labels               the PR's labels (replaces the top-level list); needs-human marks PRs a person merges
+  //   groupName            updates with the same group name share one PR
+  //   prPriority           a higher number gets a PR (and a slot under the 10-PR cap) first; default 0
+  //   pinDigests           pin images and actions to an exact digest or commit, the version kept as a comment
+  //   versioning           how versions compare. regex:... with a compatibility group: an update never
+  //                        leaves the current version's compatibility value (its major, or its minor line)
+  //   overrideDatasource, overridePackageName
+  //                        look the versions up from another datasource or under another name; the file
+  //                        itself keeps its own
   "packageRules": [
     {
       "description": "Known-vulnerable smoke fixtures: their pins are the point (the L1 smoke expects these findings); never bump them.",
@@ -142,9 +196,23 @@
       "groupName": "codescan lint toolchain"
     }
   ],
+
+  // The files Renovate's pip-compile manager reads (by default it reads none): codescan's two
+  // compiled, hash-pinned requirements files. For an update it re-runs the `uv pip compile`
+  // command written in the file's header.
   "pip-compile": {
     "managerFilePatterns": ["/^codescan/requirements\\.txt$/", "/^codescan/requirements-bandit\\.txt$/"]
   },
+
+  // Regex managers: find versions in files Renovate cannot read by itself (here tools.lock.json).
+  //   customType           regex
+  //   managerFilePatterns  the files to scan (a /regex/ on the path)
+  //   matchStrings         a regex whose named groups capture depName or packageName (the package),
+  //                        currentValue (the version), currentDigest, datasource (where to look up
+  //                        releases), extractVersion (a regex that picks the version out of a release tag)
+  //   datasourceTemplate, depNameTemplate
+  //                        fixed values for what the regex does not capture
+  //   versioningTemplate   how versions compare (semver-coerced: loose semantic versions)
   "customManagers": [
     {
       "customType": "regex",

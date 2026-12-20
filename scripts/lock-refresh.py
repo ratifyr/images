@@ -4,7 +4,7 @@ Renovate bumped `version`). Only github-releases entries with `checksums_url` an
 npm and nuget entries get their sha512 from the registry instead (npm's dist.integrity, NuGet's
 catalog packageHash): the same value a person copied by hand before. That value comes from the
 registry that serves the file, and verify-upstream.sh checks no npm or NuGet signature, so those
-PRs never automerge (renovate.json: they wait for a person). With `--base <previous tools.lock.json>` (lock-bump.yml passes the PR's base), a tool whose version
+PRs never automerge (renovate.json5: they wait for a person). With `--base <previous tools.lock.json>` (lock-bump.yml passes the PR's base), a tool whose version
 moved also gets its license hashes (`license*_sha256`) refreshed, but only when the license text
 changed in its copyright lines alone; any other change keeps the old hash, so the build stays red
 until a person compares the two texts. Stdlib only; needs network. `--check` exits 1 if anything

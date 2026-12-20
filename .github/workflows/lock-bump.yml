@@ -62,7 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # As github-actions[bot]: renovate.json's gitIgnoredAuthors names it, so Renovate still rebases
+          # As github-actions[bot]: renovate.json5's gitIgnoredAuthors names it, so Renovate still rebases
           # and automerges the PR.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
