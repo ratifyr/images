@@ -21,7 +21,8 @@
 [![License: MIT](https://img.shields.io/github/license/ratifyr/images)](LICENSE)
 
 Container images for scanning and building code, published by Bancroftway Systems under the MIT
-License. Five images on one lockfile cadence: `toolchain`, `scanbase`, `imagescan`, `codescan`,
+License. The MIT License covers the code, not the ratifyr and Bancroftway names and logos
+([TRADEMARKS.md](TRADEMARKS.md)). Five images on one lockfile cadence: `toolchain`, `scanbase`, `imagescan`, `codescan`,
 `appscan`. Each is usable alone (its own CLI with `selftest` and `smoke`, an `action.yml` where it
 scans) and the ratifyr sandbox composes them (`FROM toolchain` plus `COPY --from`), never chains
 them. **No tool is installed twice** across the images: a tool lives in exactly one image and the

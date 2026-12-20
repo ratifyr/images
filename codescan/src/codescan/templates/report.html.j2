@@ -1,0 +1,23 @@
+{#
+  codescan's Code Health report fragment (report.build_report's model as `r`): the body of
+  report.standalone_html, and Markdown-safe the same way ratifyr's Metrics Report is (one raw HTML
+  block: no blank line, no line starting with 4 spaces, no style or class; autoescape is the only
+  escaping). The category block is the one ratifyr's Metrics Report renders (category.html.j2).
+#}
+<h2>Code Health report</h2>
+<ul>
+<li><code>{{ r.header.project }}</code> · {{ r.header.files }} files scanned · generated {{ r.header.generated_at }}</li>
+</ul>
+<h3>Scores</h3>
+<table>
+<tr><th>Category</th><th>Score</th><th>Basis</th></tr>
+{% for s in r.scores %}
+<tr><td>{{ s.label }}</td><td>{{ s.score if s.status == "measured" else STATUS[s.status] }}</td><td>{{ s.basis }}</td></tr>
+{% endfor %}
+</table>
+{% set key = "code_health" %}
+{% set c = r.categories.code_health %}
+{% include "category.html.j2" %}
+<ul>
+<li>{{ r.measured_note }}</li>
+</ul>
