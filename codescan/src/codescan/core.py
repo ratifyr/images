@@ -1,11 +1,11 @@
-"""Generic scanner parsers, deduplication, path rules, gating and scan-policy application, COPIED
-verbatim from ai-dev-workflow `agent/src/repo_scan.py` (and `is_bypass_rule`/`is_platform_artifact_rule`
-from `agent/src/gates/remediation_evaluate_checks.py`) at commit da263604 (re-copied 2026-11-29; first
-copied at 2186fbb), so a codescan finding carries
-the same finding_key, fields and gating decision as the agent's own scan. Do not edit by hand: the agent
-adapter step deletes these from repo_scan.py and imports them from here instead (README, "Provenance").
-Only the imports below, DESIGN_STATIC_RULES' keys (the agent's design_static_checks constants, as
-literals) and the trivy database paths (baked in this image, not a session volume) are new; every function body is byte-identical to the source.
+"""The scan core: scanner parsers, deduplication, path rules, gating, scan-policy application and the
+scanners' commands. This is the source: ratifyr imports these (its repo_scan keeps only its own checks), so
+a codescan finding carries the same fields and gating decision as ratifyr's. First copied from ratifyr
+(ai-dev-workflow `agent/src/repo_scan.py`, with `is_bypass_rule` / `is_platform_artifact_rule` now in
+rules.py) and moved here in 2026-12.
+
+Every tunable and every install path is read at point of use through `settings` (as `workflow_config`):
+this image's defaults, or ratifyr's live config once ratifyr binds it (settings.bind).
 """
 # ruff: noqa
 from __future__ import annotations
@@ -23,59 +23,29 @@ from fnmatch import fnmatchcase
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from . import sast_parsers
+from .rules import is_bypass_rule, is_platform_artifact_rule
 from . import settings as workflow_config
 from .sarif import Finding, parse_sarif
 from .severity import SEMGREP_SEVERITY_MAP, SEVERITY_ORDER, meets_or_exceeds
 
 ParseResult = tuple[list[Finding], dict[str, Any]]
 
-# NEW (codescan): where this image installs each scanner, in place of the agent sandbox's /usr/local/bin.
-# The rule packs' path keeps the sandbox's spelling through a symlink, because semgrep prefixes every rule
-# id with the --config path and the ids (and every finding_key and scan-policy scope built on them) must
-# match the agent's: /opt/aidw/semgrep-rules -> /opt/ratifyr/codescan/semgrep-rules.
-# Node tools run as `node <package script>`: the image keeps no node_modules/.bin symlinks.
-_T, _C = "/opt/ratifyr/tools", "/opt/ratifyr/codescan"
-_BIN: dict[str, str] = {
-    "scc": f"{_T}/scc/bin/scc", "gitleaks": f"{_T}/gitleaks/bin/gitleaks", "osv-scanner": f"{_T}/osv-scanner/bin/osv-scanner",
-    "trivy": f"{_T}/trivy/bin/trivy", "syft": f"{_T}/syft/bin/syft",
-    "lizard": f"{_C}/venv/bin/lizard", "semgrep": f"{_C}/venv/bin/semgrep", "checkov": f"{_C}/venv/bin/checkov",
-    "interrogate": f"{_C}/venv/bin/interrogate", "bandit": f"{_C}/bandit/bin/bandit", "jscpd": f"{_C}/node/bin/node {_C}/lint/node_modules/jscpd/run-jscpd.js",
-}
-SEMGREP_RULES_DIR = "/opt/aidw/semgrep-rules"
-OSV_DB_DIR = "/opt/ratifyr/data/osv"
 
-# repo_scan.DESIGN_STATIC_RULES' keys (design_static_checks.RULE_COLORS / RULE_WIDTHS at 2186fbb): codescan
-# never produces these rules; is_gating only needs the ids to stay byte-identical.
+def _bin(name: str) -> str:
+    """A scanner's command (settings.TOOL_BINARIES: this image's install paths, or ratifyr's), read at point of use."""
+    return workflow_config.TOOL_BINARIES[name]
+
+
+# ratifyr's design-static rules (its design_static_checks.RULE_COLORS / RULE_WIDTHS; ratifyr's self-check holds
+# the keys equal): codescan never produces them, and is_gating only needs the ids.
 DESIGN_STATIC_RULES = {"design-colors": "Hardcoded color: use a design token", "responsive-widths": "Fixed width overflows a phone screen"}
 
-# NEW (codescan): trivy's database is baked into the image at /opt/ratifyr/data/trivy (scanbase), not the
-# agent's per-session scan-data volume, so these four replace the agent's scan-data paths.
-TRIVY_DB_DIR = "/opt/ratifyr/data/trivy"
-TRIVY_CACHE_ARG = f"--cache-dir {TRIVY_DB_DIR}"
-TRIVY_NO_DB = "no trivy vulnerability database at /opt/ratifyr/data/trivy: the image is broken (codescan selftest names it)"
-_TRIVY_DB_GUARD = f'[ -s {TRIVY_DB_DIR}/db/metadata.json ] || {{ echo "{TRIVY_NO_DB}"; exit 3; }}; '
 
-# The platform's own backdoor rules (semgrep namespace `aidw-platform`, `aidw-*` ids: the legacy
-# test sign-in seam and its fixed password). Their findings are removed, never explained away:
-# accounted_for refuses them, and repo_scan.is_gating imports this to gate them unconditionally.
-_PLATFORM_ARTIFACT_RULE_RE = re.compile(r"\.aidw-platform\.aidw-")
-
-
-def is_platform_artifact_rule(rule_id: str | None) -> bool:
-    """True for a platform-generated-backdoor rule id. Pure."""
-    return bool(rule_id) and bool(_PLATFORM_ARTIFACT_RULE_RE.search(rule_id))
-
-
-# The no_auth_bypass pack (same namespace, `auth-bypass-*` ids, Phase 2 U2): app code that switches
-# sign-in checks off. Never accounted for either; repo_scan.is_gating gates it outside test files
-# and, on a brownfield repo, unless the run's baseline snapshot already had it (exit criterion 1).
-_BYPASS_RULE_RE = re.compile(r"\.aidw-platform\.auth-bypass-")
-
-
-def is_bypass_rule(rule_id: str | None) -> bool:
-    """True for a no_auth_bypass rule id. Pure."""
-    return bool(rule_id) and bool(_BYPASS_RULE_RE.search(rule_id))
-
+def _trivy_db_guard() -> str:
+    """Shell text that stops trivy (exit 3, with settings.TRIVY_NO_DB as the reason) when settings.TRIVY_DB_DIR
+    holds no database, instead of scanning blind."""
+    db_dir = workflow_config.TRIVY_DB_DIR
+    return f'[ -s {db_dir}/db/metadata.json ] || {{ echo "{workflow_config.TRIVY_NO_DB}"; exit 3; }}; '
 
 # Which categories a security gate is allowed to block on. `duplication`/`maintainability`/
 # `sast-quality` are quality-remediation's business and are gated on the baseline delta instead, never absolutely.
@@ -1858,7 +1828,7 @@ def _build_gitleaks_command(
     # handed sh a command named newline+spaces+"gitleaks" (exit 127, see _demo).
     inner = (
         f"printf '%s' {shlex.quote(config)} > agent-work/gitleaks-exclude.toml && "
-        f"{_BIN['gitleaks']} dir --config agent-work/gitleaks-exclude.toml --ignore-gitleaks-allow -i /dev/null "
+        f"{_bin('gitleaks')} dir --config agent-work/gitleaks-exclude.toml --ignore-gitleaks-allow -i /dev/null "
         "--report-format json "
         "--report-path agent-work/gitleaks.json --exit-code 0"
     )
@@ -1890,7 +1860,7 @@ def _build_jscpd_command(
     ignores = ",".join([f"**/{d}/**" for d in dir_ignores] + list(_JSCPD_POLICY_IGNORES))
     return (
         "printf '{}' > agent-work/jscpd-platform.json && "
-        f"{_BIN['jscpd']} . --config agent-work/jscpd-platform.json --threshold {max_duplication_percent} "
+        f"{_bin('jscpd')} . --config agent-work/jscpd-platform.json --threshold {max_duplication_percent} "
         "--reporters json --output agent-work/jscpd --silent "
         # jscpd's C# format is `csharp`; `c-sharp` matched nothing, so C# duplication went unmeasured.
         "--format 'typescript,tsx,javascript,jsx,csharp,python' "
@@ -1910,8 +1880,8 @@ def _build_trivy_command(skip_dirs: str = _TRIVY_SKIP_DIRS) -> str:
     With it, trivy uses the checks embedded in the pinned binary (it logs "Falling back to embedded
     checks" -- expected, exit 0; verified at the 0.74.0 pin, same findings)."""
     return (
-        f"{_TRIVY_DB_GUARD}{_BIN['trivy']} fs --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --skip-version-check "
-        f"{TRIVY_CACHE_ARG} --ignorefile /dev/null --config /dev/null "
+        f"{_trivy_db_guard()}{_bin('trivy')} fs --offline-scan --skip-db-update --skip-java-db-update --skip-check-update --skip-version-check "
+        f"--cache-dir {workflow_config.TRIVY_DB_DIR} --ignorefile /dev/null --config /dev/null "
         "--scanners vuln,misconfig,license,secret --format json --output agent-work/trivy.json "
         f"{skip_dirs} ."
     )
@@ -1937,7 +1907,7 @@ def _build_semgrep_command(excludes: str = _SEMGREP_EXCLUDES) -> str:
     threshold then skipped the rest of the file; the limit is a live setting, so callers rebuild this
     command at point of use (_with_live_commands, root mode)."""
     return (
-        f"{_BIN['semgrep']} scan --config {SEMGREP_RULES_DIR} --metrics=off --disable-nosem "
+        f"{_bin('semgrep')} scan --config {workflow_config.SEMGREP_RULES_DIR} --metrics=off --disable-nosem "
         f"--timeout {int(workflow_config.SEMGREP_RULE_TIMEOUT_SECONDS)} --timeout-threshold 0 --sarif --output "
         f"agent-work/semgrep.sarif {excludes} ."
     )
@@ -1952,7 +1922,7 @@ def _build_checkov_command(skip_path_regex: str = _CHECKOV_SKIP_PATH_REGEX) -> s
     still applies it, `--config-file /dev/null` is a usage error), so the Code Health extraction
     deletes that file instead (code_health.extract_commit)."""
     return (
-        f"{_BIN['checkov']} --directory . --compact --quiet --skip-path '{skip_path_regex}' "
+        f"{_bin('checkov')} --directory . --compact --quiet --skip-path '{skip_path_regex}' "
         "--output json > agent-work/checkov.json"
     )
 

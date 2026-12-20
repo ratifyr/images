@@ -18,9 +18,14 @@ _AGENT_ONLY_TOOLS = frozenset({"semgrep-platform", "nosem", "git-churn", "dotnet
 
 
 def _known_tools() -> tuple[frozenset[str], frozenset[str]]:
-    """(every tool name a scope may name -- codescan's plus the agent-only ones -- and the secret tools)."""
-    from .tools import TOOLS_BY_NAME
-    return frozenset(TOOLS_BY_NAME) | _AGENT_ONLY_TOOLS, frozenset({"gitleaks"})
+    """(every tool name a scope may name, and the secret scanners a scope may never name): settings'
+    KNOWN_SCAN_TOOLS / SECRET_SCAN_TOOLS (ratifyr binds its own tool table), else codescan's tools plus the
+    agent-only ones, so a policy written for ratifyr validates here and its agent-only scopes match nothing."""
+    known = config.KNOWN_SCAN_TOOLS
+    if known is None:
+        from .tools import TOOLS_BY_NAME
+        known = frozenset(TOOLS_BY_NAME) | _AGENT_ONLY_TOOLS
+    return frozenset(known), frozenset(config.SECRET_SCAN_TOOLS)
 
 
 def load_policy(path: Path) -> list[dict[str, Any]]:

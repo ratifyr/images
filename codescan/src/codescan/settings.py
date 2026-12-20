@@ -1,24 +1,40 @@
-"""The agent settings the copied parsers read (`workflow_config.<NAME>` in _copied.py), with the same
-environment variable names and defaults as ai-dev-workflow agent/src/config.py at 2186fbb. Read live
-through module __getattr__, so an env override applies without a restart (the agent's own rule)."""
+"""Every setting codescan reads (`workflow_config.<NAME>` in core.py, `config.<NAME>` in policy.py), resolved
+live through module __getattr__ at each read, never snapshotted.
+
+Unbound (the image, the CLI, the MCP server): the environment variable, else this image's default. The env
+names are ratifyr's, so one deploy configuration serves both. Bound (ratifyr, at agent start:
+`settings.bind(view)`): every name is read from ratifyr's live config view instead, strictly -- a name the
+view does not define raises AttributeError, never a silent fallback to this table, so a setting codescan
+adds later cannot hide from ratifyr's Org Settings.
+"""
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from typing import Any
 
-_DEFAULTS = {  # name: (env var, default, parser)
+_T, _C = "/opt/ratifyr/tools", "/opt/ratifyr/codescan"
+
+
+def _csv_set(value: str) -> frozenset[str]:
+    """A comma-separated list as a set of its non-empty, trimmed items."""
+    return frozenset(x.strip() for x in value.split(",") if x.strip())
+
+
+# name: (env var, default text, parser). Read from the environment at each access.
+_ENV: dict[str, tuple[str, str, Callable[[str], Any]]] = {
     "LIZARD_MAX_CCN": ("LIZARD_MAX_CCN", "20", int),
     "LIZARD_HIGH_CCN": ("LIZARD_HIGH_CCN", "25", int),
     "MAX_DUPLICATION_PERCENT": ("QUALITY_MAX_DUPLICATION_PERCENT", "3.0", float),
     "DOC_COVERAGE_MIN_PERCENT": ("DOC_COVERAGE_MIN_PERCENT", "50.0", float),
-    "AIDW_DEV_DEPENDENCY_GROUPS": ("AIDW_DEV_DEPENDENCY_GROUPS", "dev,devDependencies,optional-dev",
-                                   lambda v: frozenset(x.strip() for x in v.split(",") if x.strip())),
+    "AIDW_DEV_DEPENDENCY_GROUPS": ("AIDW_DEV_DEPENDENCY_GROUPS", "dev,devDependencies,optional-dev", _csv_set),
     "SECURITY_SEVERITY_FLOOR": ("SECURITY_SEVERITY_FLOOR", "medium", str),
-    # ai-dev-workflow 24166ba: semgrep's per-rule limit (`--timeout`, with `--timeout-threshold 0`).
+    # semgrep's per-rule limit (`--timeout`, with `--timeout-threshold 0`).
     "SEMGREP_RULE_TIMEOUT_SECONDS": ("AIDW_SEMGREP_RULE_TIMEOUT_SECONDS", "30", int),
-    # Most scopes one scan policy may declare (ai-dev-workflow config.py AIDW_SCAN_POLICY_MAX_SCOPES).
+    # Most scopes one scan policy may declare.
     "AIDW_SCAN_POLICY_MAX_SCOPES": ("AIDW_SCAN_POLICY_MAX_SCOPES", "50", int),
-    # Code Health (health.py), ai-dev-workflow da263604: nominal leg weights (unmeasured legs' weight is
-    # redistributed) and the security-tool share below which the whole score is scaled down.
+    # Code Health (health.py): nominal leg weights (unmeasured legs' weight is redistributed) and the
+    # security-tool share below which the whole score is scaled down.
     "MIN_SECURITY_COVERAGE": ("HEALTH_MIN_SECURITY_COVERAGE", "1.0", float),
     "HEALTH_WEIGHT_SECURITY": ("HEALTH_WEIGHT_SECURITY", "0.40", float),
     "HEALTH_WEIGHT_COVERAGE": ("HEALTH_WEIGHT_COVERAGE", "0.12", float),
@@ -29,13 +45,86 @@ _DEFAULTS = {  # name: (env var, default, parser)
     "HEALTH_WEIGHT_PERFORMANCE": ("HEALTH_WEIGHT_PERFORMANCE", "0.05", float),
     "HEALTH_WEIGHT_DUPLICATION": ("HEALTH_WEIGHT_DUPLICATION", "0.04", float),
     "HEALTH_WEIGHT_MAINTAINABILITY": ("HEALTH_WEIGHT_MAINTAINABILITY", "0.04", float),
+    # Where this image keeps the semgrep rule packs and the offline OSV database. The rule packs answer at
+    # /opt/aidw/semgrep-rules (a symlink): semgrep prefixes every rule id with the --config path.
+    "SEMGREP_RULES_DIR": ("AIDW_SEMGREP_RULES_DIR", "/opt/aidw/semgrep-rules", str),
+    "OSV_DB_DIR": ("AIDW_OSV_DB_DIR", "/opt/ratifyr/data/osv", str),
+    # Days after which the baked vulnerability data counts as old (the MCP scan and the report say so).
+    "SCAN_DATA_MAX_AGE_DAYS": ("AIDW_SCAN_DATA_MAX_AGE_DAYS", "7", int),
 }
 
+# name: fixed value, not tunable by env (where this image installs things). ratifyr binds its own.
+_FIXED: dict[str, Any] = {
+    # Node tools run as `node <package script>`: the image keeps no node_modules/.bin symlinks.
+    "TOOL_BINARIES": {
+        "scc": f"{_T}/scc/bin/scc", "gitleaks": f"{_T}/gitleaks/bin/gitleaks", "osv-scanner": f"{_T}/osv-scanner/bin/osv-scanner",
+        "trivy": f"{_T}/trivy/bin/trivy", "syft": f"{_T}/syft/bin/syft",
+        "lizard": f"{_C}/venv/bin/lizard", "semgrep": f"{_C}/venv/bin/semgrep", "checkov": f"{_C}/venv/bin/checkov",
+        "interrogate": f"{_C}/venv/bin/interrogate", "bandit": f"{_C}/bandit/bin/bandit",
+        "jscpd": f"{_C}/node/bin/node {_C}/lint/node_modules/jscpd/run-jscpd.js",
+    },
+    # trivy's database, baked into the image (scanbase).
+    "TRIVY_DB_DIR": "/opt/ratifyr/data/trivy",
+    "TRIVY_NO_DB": "no trivy vulnerability database at /opt/ratifyr/data/trivy: the image is broken (codescan selftest names it)",
+    # The tool names a scan-policy scope may name (None: codescan's tools plus ratifyr's own, policy.py) and the
+    # secret scanners a scope may never name.
+    "KNOWN_SCAN_TOOLS": None,
+    "SECRET_SCAN_TOOLS": frozenset({"gitleaks"}),
+}
 
-def __getattr__(name: str):
-    """A setting's live value: its environment variable, else the default, parsed."""
-    try:
-        env, default, parse = _DEFAULTS[name]
-    except KeyError:
-        raise AttributeError(name) from None
+NAMES: frozenset[str] = frozenset(_ENV) | frozenset(_FIXED)
+
+_bound: Any = None
+
+
+def bind(view: Any) -> None:
+    """Read every setting from `view` (an object whose attributes are ratifyr's live settings) from now on.
+    `bind(None)` returns to this table."""
+    global _bound
+    _bound = view
+
+
+def __getattr__(name: str) -> Any:
+    """A setting's live value: the bound view's, else its environment variable or this image's default."""
+    if name not in NAMES:
+        raise AttributeError(name)
+    if _bound is not None:
+        return getattr(_bound, name)
+    if name in _FIXED:
+        return _FIXED[name]
+    env, default, parse = _ENV[name]
     return parse(os.environ.get(env, default))
+
+
+def _demo() -> None:
+    """Unbound defaults, an env override, strict binding, unbinding."""
+    import types
+    from unittest import mock
+
+    assert __getattr__("LIZARD_MAX_CCN") == 20 and __getattr__("TRIVY_DB_DIR") == "/opt/ratifyr/data/trivy"
+    with mock.patch.dict(os.environ, {"LIZARD_MAX_CCN": "33"}):
+        assert __getattr__("LIZARD_MAX_CCN") == 33
+    try:
+        __getattr__("NOT_A_SETTING")
+        raise AssertionError("an unknown name must raise")
+    except AttributeError:
+        pass
+    view = types.SimpleNamespace(LIZARD_MAX_CCN=7)
+    bind(view)
+    try:
+        assert __getattr__("LIZARD_MAX_CCN") == 7
+        view.LIZARD_MAX_CCN = 8  # live: the view's value at each read
+        assert __getattr__("LIZARD_MAX_CCN") == 8
+        try:
+            __getattr__("LIZARD_HIGH_CCN")
+            raise AssertionError("a bound view missing a name must raise, not fall back")
+        except AttributeError:
+            pass
+    finally:
+        bind(None)
+    assert __getattr__("LIZARD_MAX_CCN") == 20
+    print("settings self-check: ok")
+
+
+if __name__ == "__main__":
+    _demo()

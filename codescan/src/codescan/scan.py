@@ -23,7 +23,7 @@ from . import settings
 from .exceptions import disclosure, split_findings
 from .health import measure
 from .severity import SEVERITY_ORDER
-from ._copied import (
+from .core import (
     Finding,
     ToolSpec,
     _assemble_metrics,

@@ -76,8 +76,8 @@
     {
       "tool": "semgrep",
       "rule_id": "opt.aidw.semgrep-rules.malicious-code-ruleset.obfuscation.python.generic-obfuscation-operators",
-      "paths": ["scripts/release-sources.py", "codescan/src/codescan/_copied.py"],
-      "reason": "The malicious-code pack's operator rule matches a package-URL regex and jscpd's ignore globs (**/...): plain data. Both files are shared or verbatim ratifyr text."
+      "paths": ["scripts/release-sources.py", "codescan/src/codescan/core.py"],
+      "reason": "The malicious-code pack's operator rule matches a package-URL regex and jscpd's ignore globs (**/...): plain data. release-sources.py is a shared script; core.py is the scan core ratifyr imports (it was _copied.py)."
     }
   ]
 }
