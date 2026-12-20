@@ -234,10 +234,14 @@ def _cmd_scan(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
     # The tool table builds its commands at import, so the override goes in before it is imported.
     if args.semgrep_rule_timeout is not None:
         os.environ["AIDW_SEMGREP_RULE_TIMEOUT_SECONDS"] = str(args.semgrep_rule_timeout)
-    from .scan import scan
+    from .scan import NoFilesError, scan
 
     tools, policy, exceptions = _scan_inputs(args, ap)
-    result = scan(Path(args.path), tools=tools, policy=policy, severity_floor=args.severity_floor, exceptions=exceptions)
+    try:
+        result = scan(Path(args.path), tools=tools, policy=policy, severity_floor=args.severity_floor, exceptions=exceptions)
+    except NoFilesError as exc:
+        print(f"codescan: {exc}", file=sys.stderr)
+        return 2
     _emit(result, args)
     if result["summary"]["degraded"]:
         return 2

@@ -1,20 +1,22 @@
-"""codescan's scan: the agent's Code Health scan of one tree (ai-dev-workflow code_health.extract_commit +
-repo_scan.run_repo_scan root mode + build_section's finding sets, at 2186fbb) without a sandbox: the tree
-is copied to a work dir and prepared exactly as the agent's extraction prepares a commit, each tool runs
-there through the copied tool_shell, and the copied parsers, dedupe, path rules, scan policy and gating
-turn the outputs into findings. Not copied (ratifyr-only): the platform rule pack pass over the unfiltered
-tree, drop_platform_written (the traceability matrix the agent writes), the baseline and known gaps."""
+"""codescan's scan: ratifyr's Code Health scan of one tree (its code_health.extract_commit + repo_scan's root
+mode + build_section's finding sets) without a sandbox. The files git would commit are copied to a work dir
+and prepared as ratifyr prepares a commit, each tool runs there through core.tool_shell, and core's parsers,
+dedupe, path rules, scan policy and gating turn the outputs into findings. ratifyr-only, not here: the
+platform rule pack pass over the unfiltered tree, drop_platform_written (the traceability matrix ratifyr
+writes), the baseline and known gaps."""
 from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 from collections import Counter
-from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, replace
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,6 +26,7 @@ from .exceptions import disclosure, split_findings
 from .health import measure
 from .severity import SEVERITY_ORDER
 from .core import (
+    _NON_APPLICATION_DIR_NAMES,
     Finding,
     ToolSpec,
     _assemble_metrics,
@@ -43,86 +46,181 @@ from .core import (
 )
 from .tools import TOOLS, TOOLS_BY_NAME
 
-# Copied from ai-dev-workflow agent/src/code_health.py at 2186fbb: the repo files a scanner reads on its
-# own that no flag overrides at the pinned versions (deleted from the work tree), and the platform's
-# .semgrepignore that replaces the repo's and semgrep's built-in default.
-_SCANNER_CONFIG_FILES: tuple[str, ...] = (
+# The repo files a scanner reads on its own that no flag overrides at the pinned versions (never copied
+# into the work tree), and the platform's .semgrepignore that replaces the repo's and semgrep's default.
+_SCANNER_CONFIG_FILES: frozenset[str] = frozenset({
     ".gitignore", ".semgrepignore", ".checkov.yaml", ".checkov.yml", "whitelizard.txt", ".jscpd.json",
     ".gitleaksignore", "trivy-secret.yaml",
-)
+})
 _PLATFORM_SEMGREPIGNORE = "/agent-work/\ntest/\ntests/\n*_test.go\n*.min.js\n"
 
 TOOL_TIMEOUT_SECONDS = int(os.environ.get("CODESCAN_TOOL_TIMEOUT_SECONDS", "1800"))
 _GIT = shutil.which("git") or "/usr/bin/git"
+# A scanner killed by the kernel (SIGKILL, almost always the out-of-memory killer): sh reports 137.
+_KILLED_EXIT_CODES = frozenset({137, -9})
 
 
-def _copy_file(src: Path, work: Path, full: str) -> str | None:
-    """Copy one regular file (never a symlink) into `work` at its repo-relative path; returns that path."""
-    if os.path.islink(full) or not os.path.isfile(full):
+class NoFilesError(ValueError):
+    """The tree holds no file codescan can read: a wrong folder, an empty mount, or no read permission."""
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What prepare copied: the repo-relative paths, the ones git does not track (None: no usable git
+    checkout, so unknown), and how many files could not be read."""
+
+    paths: list[str]
+    untracked: frozenset[str] | None
+    unreadable: int
+
+
+def _git_env() -> dict[str, str]:
+    """git's environment for the user's tree: no system or global config, no inherited GIT_DIR/GIT_WORK_TREE."""
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    env.pop("GIT_DIR", None)
+    env.pop("GIT_WORK_TREE", None)
+    return env
+
+
+def _git_listing(src: Path) -> tuple[list[str], frozenset[str]] | None:
+    """(the files git would commit -- tracked plus new ones not ignored -- and the new ones), or None when
+    `src` is no usable checkout (no .git, a worktree whose .git points outside the mount, git failing).
+    The tree may belong to anyone, so its own config never runs anything: safe.directory admits the
+    mount's foreign owner, and core.fsmonitor / core.hooksPath are switched off on the command line,
+    which outranks the repository's config."""
+    if not (src / ".git").exists():
         return None
-    rel = os.path.relpath(full, src).replace(os.sep, "/")
-    dest = work / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(full, dest)
-    return rel
+    probe = subprocess.run(
+        [_GIT, "-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+         "-C", str(src), "ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"],
+        capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", env=_git_env(), check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    files: dict[str, bool] = {}
+    for entry in probe.stdout.split("\0"):
+        if len(entry) > 2 and entry[1] == " ":
+            files[entry[2:]] = files.get(entry[2:], False) or entry[0] != "?"
+    return sorted(files), frozenset(f for f, tracked in files.items() if not tracked)
 
 
-def _copy_tree(src: Path, work: Path) -> list[str]:
-    """Copy `src`'s regular files (no symlinks, no .git) into `work`; returns the repo-relative paths."""
-    paths: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(src):
-        dirnames[:] = [d for d in dirnames if d != ".git" and not os.path.islink(os.path.join(dirpath, d))]
-        paths += [rel for name in filenames if (rel := _copy_file(src, work, os.path.join(dirpath, name)))]
-    return paths
-
-
-def _gitignored(work: Path, candidates: list[str]) -> frozenset[str]:
-    """The candidate dirs the tree's own .gitignore files ignore (git check-ignore against a throwaway bare
-    repository, with no system or global git config)."""
+def _gitignored(root: Path, candidates: Sequence[str]) -> frozenset[str]:
+    """The candidate paths the tree's own .gitignore files ignore (git check-ignore against a throwaway bare
+    repository, with no system or global git config). Reads `root` only."""
     if not candidates:
         return frozenset()
     with tempfile.TemporaryDirectory() as gitdir:
-        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
-        env.pop("GIT_DIR", None)
-        env.pop("GIT_WORK_TREE", None)
-        subprocess.run([_GIT, "init", "-q", "--bare", gitdir], check=True, env=env)
+        subprocess.run([_GIT, "init", "-q", "--bare", gitdir], check=True, env=_git_env())
         probe = subprocess.run(
-            [_GIT, f"--git-dir={gitdir}", f"--work-tree={work}", "check-ignore", "--no-index", "--stdin"],
-            input="".join(f"{c}\n" for c in candidates), capture_output=True, text=True, env=env, check=False,
-        )
+            [_GIT, f"--git-dir={gitdir}", f"--work-tree={root}", "check-ignore", "--no-index", "--stdin"],
+            input="".join(f"{c}\n" for c in candidates).encode("utf-8"), capture_output=True, env=_git_env(), check=False,
+        )  # bytes, not text: text mode would write \r\n on Windows and git would read the \r as part of the path
     if probe.returncode not in (0, 1):
-        raise RuntimeError(f"git check-ignore failed (exit {probe.returncode}): {probe.stderr}")
-    return frozenset(line.strip() for line in probe.stdout.splitlines()) & frozenset(candidates)
+        raise RuntimeError(f"git check-ignore failed (exit {probe.returncode}): {probe.stderr.decode('utf-8', 'replace')}")
+    return frozenset(line.strip() for line in probe.stdout.decode("utf-8", "surrogateescape").splitlines()) & frozenset(candidates)
 
 
-def _drop_scanner_configs(work: Path) -> None:
-    """Delete every scanner config file in the tree, so a repository cannot narrow its own scan."""
-    for dirpath, _dirs, filenames in os.walk(work):
-        for name in filenames:
-            if name in _SCANNER_CONFIG_FILES:
-                os.remove(os.path.join(dirpath, name))
+def _walk_listing(src: Path) -> list[str]:
+    """The files git would commit when git cannot list them: every regular file under `src` (no symlinks,
+    no .git) the tree's .gitignore files do not ignore. Root-level non-application dirs are never entered
+    (prepare drops them anyway), nor a nested one the .gitignore files ignore -- so a node_modules is not
+    even listed."""
+    paths: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(src):
+        rel_dir = os.path.relpath(dirpath, src).replace(os.sep, "/")
+        keep = [d for d in dirnames if d != ".git" and not os.path.islink(os.path.join(dirpath, d))]
+        if rel_dir == ".":
+            keep = [d for d in keep if d not in _NON_APPLICATION_DIR_NAMES]
+        else:
+            nested = [f"{rel_dir}/{d}" for d in keep if d in _NON_APPLICATION_DIR_NAMES]
+            ignored = _gitignored(src, nested)
+            keep = [d for d in keep if f"{rel_dir}/{d}" not in ignored]
+        dirnames[:] = keep
+        prefix = "" if rel_dir == "." else f"{rel_dir}/"
+        paths += [f"{prefix}{n}" for n in filenames if not os.path.islink(os.path.join(dirpath, n))]
+    ignored = _gitignored(src, paths)  # what git would not commit: a local .env, build output, logs
+    return [p for p in paths if p not in ignored]
 
 
-def prepare(src: Path, work: Path) -> list[str]:
-    """Copy `src`'s regular files (no symlinks, no .git) into `work`, then drop what the agent's extraction
-    drops: root-level non-application dirs, nested ones the tree's own .gitignore files ignore, and the
-    scanner config files; write the platform .semgrepignore. Returns the copied paths (repo-relative)."""
-    paths = _copy_tree(src, work)
-    for d in non_application_dirs(paths, _gitignored(work, nested_non_application_dirs(paths))):
-        shutil.rmtree(work / d, ignore_errors=True)
-    _drop_scanner_configs(work)
+def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int]:
+    """Copy each listed regular file (never a symlink) from `src` into `work`: (the copied paths, how many
+    could not be read). A file the container's user may not read is skipped and counted, never fatal."""
+    copied: list[str] = []
+    unreadable = 0
+    for rel in paths:
+        full = src / rel
+        if full.is_symlink() or not full.is_file():
+            continue
+        dest = work / rel
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(full, dest)
+        except OSError:
+            unreadable += 1
+            continue
+        copied.append(rel)
+    return copied, unreadable
+
+
+def prepare(src: Path, work: Path) -> Prepared:
+    """Copy into `work` the files git would commit (tracked and new, not ignored; every regular file but .git
+    when `src` is no git checkout), minus what ratifyr's extraction drops: root-level non-application dirs,
+    nested ones the tree's own .gitignore files ignore, and the scanner config files. Then write the
+    platform .semgrepignore. Raises NoFilesError when nothing could be copied."""
+    listing = _git_listing(src)
+    paths = listing[0] if listing else _walk_listing(src)
+    drop = non_application_dirs(paths, _gitignored(src, nested_non_application_dirs(paths)))
+    kept = [p for p in paths
+            if p.rsplit("/", 1)[-1] not in _SCANNER_CONFIG_FILES
+            and not any(p.startswith(f"{d}/") for d in drop)]
+    copied, unreadable = _copy(src, work, kept)
+    if not copied:
+        why = f" ({unreadable} could not be read)" if unreadable else ""
+        raise NoFilesError(f"codescan sees no files in {src}{why}. Check which folder your app shares with codescan.")
     (work / ".semgrepignore").write_text(_PLATFORM_SEMGREPIGNORE, encoding="utf-8")
     (work / "agent-work" / "jscpd").mkdir(parents=True, exist_ok=True)
-    return paths
+    untracked = listing[1] & frozenset(copied) if listing else None
+    return Prepared(copied, untracked, unreadable)
+
+
+_RUNNING: set[subprocess.Popen[str]] = set()
+_RUNNING_LOCK = threading.Lock()
+
+
+def _killpg(proc: subprocess.Popen[str]) -> None:
+    """Kill a command's whole process group (sh and the scanner it started)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def kill_running() -> int:
+    """Kill every scanner still running (the MCP server's cancel and shutdown); returns how many were."""
+    with _RUNNING_LOCK:
+        procs = list(_RUNNING)
+    for proc in procs:
+        _killpg(proc)
+    return len(procs)
 
 
 def _sh(command: str, timeout: float | None = None) -> SimpleNamespace:
-    """Run a shell command; returncode -1 when it timed out."""
+    """Run a shell command in a process group of its own, so a timeout or kill_running() stops the scanner
+    it started and not only sh; returncode -1 when it timed out."""
+    proc = subprocess.Popen(["sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
+    with _RUNNING_LOCK:
+        _RUNNING.add(proc)
     try:
-        p = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=timeout, check=False)
-        return SimpleNamespace(returncode=p.returncode, stdout=p.stdout, stderr=p.stderr, ok=p.returncode == 0)
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        _killpg(proc)
+        proc.communicate()
         return SimpleNamespace(returncode=-1, stdout="", stderr="timed out", ok=False)
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING.discard(proc)
+    return SimpleNamespace(returncode=proc.returncode, stdout=out, stderr=err, ok=proc.returncode == 0)
 
 
 def run_one(spec: ToolSpec, root: Path) -> tuple[dict[str, Any], list[Finding], dict[str, Any]]:
@@ -151,6 +249,8 @@ def run_one(spec: ToolSpec, root: Path) -> tuple[dict[str, Any], list[Finding], 
     run["exit_code"] = result.returncode
     if result.returncode == -1:
         return done(status="failed", notes=f"timed out after {TOOL_TIMEOUT_SECONDS}s (CODESCAN_TOOL_TIMEOUT_SECONDS)")
+    if result.returncode in _KILLED_EXIT_CODES:
+        return done(status="failed", notes="killed, most likely out of memory: give Docker more memory")
     raw = output.read_text(encoding="utf-8", errors="replace") if output.is_file() else None
     if raw is not None:
         raw = raw.replace(f"{str(root).rstrip('/')}/", "")
@@ -186,20 +286,30 @@ def _licence_adjustments(findings: list[Finding], root: Path) -> tuple[list[Find
     return findings, frozenset(direct)
 
 
-def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int) -> tuple[list[dict[str, Any]], list[Finding], list[dict[str, Any]], frozenset[str]]:
+def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
+               on_tool_done: Callable[[str, int, int], None] | None = None,
+               ) -> tuple[list[dict[str, Any]], list[Finding], list[dict[str, Any]], frozenset[str], Prepared]:
     """Prepare a copy of `src` and run every selected tool on it: (runs, findings, metric fragments, the
-    direct dependency names the licence rule reads)."""
+    direct dependency names the licence rule reads, what prepare copied). `on_tool_done(name, done, total)`
+    is called as each tool finishes."""
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
         root = Path(tmp) / "tree"
         root.mkdir()
-        prepare(src, root)
+        prepared = prepare(src, root)
+        results = []
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            results = list(pool.map(lambda s: run_one(s, root), selected))
+            futures = {pool.submit(run_one, s, root): s.name for s in selected}
+            for future in as_completed(futures):
+                results.append(future.result())
+                if on_tool_done is not None:
+                    on_tool_done(futures[future], len(results), len(futures))
+        order = {s.name: i for i, s in enumerate(selected)}
+        results.sort(key=lambda r: order[r[0]["name"]])  # the tool table's order, as before progress existed
         findings = [f for _r, fs, _m in results for f in fs]
         findings = [replace(f, file=f.file.lstrip("/")) if f.file.startswith("/") else f for f in findings]
         findings, direct = _licence_adjustments(findings, root)
     runs = sorted((r for r, _f, _m in results), key=lambda r: r["name"])
-    return runs, findings, [m for _r, _f, m in results if m], direct
+    return runs, findings, [m for _r, _f, m in results if m], direct, prepared
 
 
 def _finding_sets(findings: list[Finding], policy: Sequence[Mapping[str, Any]], floor: str, direct: frozenset[str],
@@ -222,14 +332,16 @@ def _finding_sets(findings: list[Finding], policy: Sequence[Mapping[str, Any]], 
 
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
          severity_floor: str | None = None, concurrency: int = 3,
-         exceptions: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]] = ((), ())) -> dict[str, Any]:
+         exceptions: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]] = ((), ()),
+         on_tool_done: Callable[[str, int, int], None] | None = None) -> dict[str, Any]:
     """Scan one tree: the result document (tools, Code Health findings, gating findings, scope rows, metrics,
-    the Code Health score, the documented exceptions and a summary)."""
+    the Code Health score, the documented exceptions, the files scanned and a summary). Raises
+    NoFilesError when the tree holds no readable file."""
     floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
     if floor not in SEVERITY_ORDER[1:]:  # meets_or_exceeds is False for an unknown name: nothing would gate
         raise ValueError(f"severity floor {floor!r} is not one of {', '.join(SEVERITY_ORDER[1:])}")
     selected =[TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
-    runs, findings, fragments, direct = _run_tools(src, selected, concurrency)
+    runs, findings, fragments, direct, prepared = _run_tools(src, selected, concurrency, on_tool_done)
     sets = _finding_sets(findings, policy, floor, direct, exceptions[0])
     health, gating = sets["health"], sets["gating"]
     metrics = _assemble_metrics(fragments)
@@ -245,6 +357,13 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "metrics": metrics,
         "health": measure(health, runs, metrics),
         "exceptions": disclosure(sets["excepted"], exceptions[1]),
+        "files": {
+            "scanned": len(prepared.paths), "unreadable": prepared.unreadable,
+            "top_level": sorted({p.split("/", 1)[0] for p in prepared.paths})[:20],
+            "git": prepared.untracked is not None,  # untracked: the files with a finding git does not track
+            "untracked": (sorted(prepared.untracked & {f.file for f in [*health, *gating]})
+                          if prepared.untracked is not None else None),
+        },
         "summary": {"findings": len(health), "gating": len(gating), "by_severity": dict(Counter(f.severity for f in health)),
                     "degraded": degraded, "deduped": sets["collapsed"], "all_findings": sets["total"]},
     }
