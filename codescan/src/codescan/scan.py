@@ -259,7 +259,7 @@ def run_one(spec: ToolSpec, root: Path) -> tuple[dict[str, Any], list[Finding], 
     if unusable is not None:
         return done(**unusable[0])
     try:
-        findings, fragment = spec.parse(raw)
+        findings, fragment = spec.parse(raw or "")  # never empty here: _unusable_output said so
     except Exception as exc:  # noqa: BLE001 -- one malformed report must not lose the other tools
         return done(status="failed", notes=f"parser failed: {type(exc).__name__}: {exc}")
     run.update(findings=len(findings), duration_ms=int((time.monotonic() - started) * 1000))
@@ -313,7 +313,7 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
 
 
 def _finding_sets(findings: list[Finding], policy: Sequence[Mapping[str, Any]], floor: str, direct: frozenset[str],
-                  active: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+                  active: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Dedupe, drop the documented exceptions, then the Code Health set and the gate, both after the scan
     policy: a scope removes its findings from the gate as well as the score (a secret or a critical finding
     is never in scope)."""
@@ -332,7 +332,7 @@ def _finding_sets(findings: list[Finding], policy: Sequence[Mapping[str, Any]], 
 
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
          severity_floor: str | None = None, concurrency: int = 3,
-         exceptions: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]] = ((), ()),
+         exceptions: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] = ((), ()),
          on_tool_done: Callable[[str, int, int], None] | None = None) -> dict[str, Any]:
     """Scan one tree: the result document (tools, Code Health findings, gating findings, scope rows, metrics,
     the Code Health score, the documented exceptions, the files scanned and a summary). Raises

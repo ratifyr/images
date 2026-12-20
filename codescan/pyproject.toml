@@ -18,3 +18,22 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "codescan"
+
+# ratifyr's own lint and type settings (agent/pyproject.toml), so the code reads the same in both repos.
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E741"]
+
+[tool.mypy]
+python_version = "3.12"
+platform = "linux"  # the image's platform: os.killpg and signal.SIGKILL exist there
+files = ["src/codescan"]
+
+# The scan core as ratifyr had it: ratifyr's shrinking ignore list held it (src.repo_scan, src.sarif).
+# Fix a module, delete its line.
+[[tool.mypy.overrides]]
+module = ["codescan.core", "codescan.health", "codescan.sarif"]
+ignore_errors = true

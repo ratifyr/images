@@ -64,7 +64,9 @@ def _alias_closure(findings: Sequence[Finding], by_id: dict[str, dict[str, Any]]
         changed = False
         for f in findings:
             entry = _entry_for(f, grown)
-            for i in (f.rule_id, f.cve, *(f.aliases or ())) if entry is not None else ():
+            if entry is None:
+                continue
+            for i in (f.rule_id, f.cve, *(f.aliases or ())):
                 if i and i not in grown:
                     grown[i] = entry
                     changed = True
@@ -85,12 +87,18 @@ def split_findings(findings: Sequence[Finding], active: Sequence[dict[str, Any]]
     return kept, excepted
 
 
+def _where(f: Finding) -> str:
+    """What an excepted finding is about: its package as name@version, else its file."""
+    pkg = f.package or {}
+    return f"{pkg['name']}@{pkg.get('version')}" if pkg.get("name") else f.file
+
+
 def disclosure(excepted: Sequence[tuple[Finding, dict[str, Any]]], expired: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """The result's `exceptions` block: every excepted finding with its reason, and every expired id."""
     return {
         "excepted": [{"id": e.get("id"), "until": str(e.get("ignoreUntil")), "reason": e.get("reason", ""),
                       "finding_key": f.finding_key, "tool": f.tool, "rule_id": f.rule_id, "severity": f.severity,
-                      "package": (f.package or {}).get("name") and f"{f.package['name']}@{f.package.get('version')}" or f.file}
+                      "package": _where(f)}
                      for f, e in excepted],
         "expired": [str(e.get("id")) for e in expired],
     }

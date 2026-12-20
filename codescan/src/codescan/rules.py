@@ -14,7 +14,7 @@ _PLATFORM_ARTIFACT_RULE_RE = re.compile(r"\.aidw-platform\.aidw-")
 
 def is_platform_artifact_rule(rule_id: str | None) -> bool:
     """True for a platform-generated-backdoor rule id. Pure."""
-    return bool(rule_id) and bool(_PLATFORM_ARTIFACT_RULE_RE.search(rule_id))
+    return bool(rule_id and _PLATFORM_ARTIFACT_RULE_RE.search(rule_id))
 
 
 # The no_auth_bypass pack (same namespace, `auth-bypass-*` ids, Phase 2 U2): app code that switches
@@ -25,4 +25,4 @@ _BYPASS_RULE_RE = re.compile(r"\.aidw-platform\.auth-bypass-")
 
 def is_bypass_rule(rule_id: str | None) -> bool:
     """True for a no_auth_bypass rule id. Pure."""
-    return bool(rule_id) and bool(_BYPASS_RULE_RE.search(rule_id))
+    return bool(rule_id and _BYPASS_RULE_RE.search(rule_id))
