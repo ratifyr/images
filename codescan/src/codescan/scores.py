@@ -219,15 +219,24 @@ class IssueSource(Protocol):
     """What issue_text reads from a finding (a sarif.Finding, or any object with these fields)."""
 
     @property
-    def file(self) -> str: ...  # noqa: D102 -- the protocol's fields, read only
+    def file(self) -> str:
+        """The repo-relative path."""
+
     @property
-    def line(self) -> int | None: ...  # noqa: D102
+    def line(self) -> int | None:
+        """The line, if the scanner gave one."""
+
     @property
-    def title(self) -> str | None: ...  # noqa: D102
+    def title(self) -> str | None:
+        """The scanner's short title, if any."""
+
     @property
-    def rule_id(self) -> str: ...  # noqa: D102
+    def rule_id(self) -> str:
+        """The scanner's rule id."""
+
     @property
-    def severity(self) -> str: ...  # noqa: D102
+    def severity(self) -> str:
+        """The normalized severity."""
 
 
 def issue_text(finding: IssueSource) -> str:

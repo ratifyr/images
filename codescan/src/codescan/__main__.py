@@ -1,14 +1,16 @@
 """codescan CLI.
-  codescan scan <path> [--format json|sarif|md] [--out FILE] [--tools a,b] [--policy scan-policy.json]
+  codescan scan <path> [--format json|sarif|md|html] [--out FILE] [--tools a,b] [--policy scan-policy.json]
                        [--severity-floor medium] [--health-floor N] [--exceptions osv-scanner.toml ...]
                        [--semgrep-rule-timeout 30]
                        [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE]
+  codescan mcp           the MCP server over stdio (the folder to scan is mounted at /src)
   codescan tools | version | selftest | smoke [dir] [--record]
   codescan badge <result.json> [--out FILE] [--dir DIR]
 Exit: 0 no gating finding (and the Code Health score at or above --health-floor when given), 1 gating
 findings or a score below the floor, 2 a tool failed or was missing (the result is incomplete).
 --badges DIR writes shields.io endpoint JSON for codescan, Code Health and each measured leg
 (codescan.json, health.json, security.json, maintainability.json, complexity.json, duplication.json).
+--format html: the Code Health report page (pure ASCII, so a shell redirect writes it intact).
 --exceptions FILE (repeatable, osv-scanner.toml format): vulnerability findings an unexpired [[IgnoredVulns]]
 entry names leave the gate and the score and are listed under `exceptions` with their reasons.
 """
@@ -148,7 +150,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sc = sub.add_parser("scan")
     sc.add_argument("path")
-    sc.add_argument("--format", choices=("json", "sarif", "md"), default="json")
+    sc.add_argument("--format", choices=("json", "sarif", "md", "html"), default="json")
     sc.add_argument("--out")
     sc.add_argument("--tools")
     sc.add_argument("--policy")
@@ -167,6 +169,7 @@ def _parser() -> argparse.ArgumentParser:
     bd.add_argument("--dir", help="write every badge into this directory instead")
     for name in ("tools", "version", "selftest"):
         sub.add_parser(name)
+    sub.add_parser("mcp").add_argument("--root", default="/src", help="the shared project folder (default /src)")
     sm = sub.add_parser("smoke")
     sm.add_argument("dir", nargs="?", default="/opt/ratifyr/codescan/smoke")
     sm.add_argument("--record", action="store_true", help="print expectations from this real run instead of checking")
@@ -212,12 +215,20 @@ def _scan_inputs(args: argparse.Namespace, ap: argparse.ArgumentParser) -> tuple
     return tools, policy, load_all(Path(p) for p in args.exceptions)
 
 
+def _html(result: dict, path: str) -> str:
+    """The Code Health report page for this scan, headed with the project folder's name."""
+    from .report import project_name, report_html
+
+    return report_html(result, project=project_name(Path(path).resolve()))
+
+
 def _emit(result: dict, args: argparse.Namespace) -> None:
     """The result in --format to --out, plus every side output asked for (SARIF, Markdown, badges)."""
     render = {
         "json": lambda: json.dumps(result, indent=1, default=str) + "\n",
         "sarif": lambda: json.dumps(sarif(result), indent=1) + "\n",
         "md": lambda: _markdown(result),
+        "html": lambda: _html(result, args.path),
     }
     _write(render[args.format](), args.out)
     for fmt, path in (("sarif", args.sarif), ("md", args.md)):
@@ -259,6 +270,9 @@ def main(argv: list[str] | None = None) -> int:
         return smoke(args.dir, record=args.record)
     if args.cmd == "badge":
         return _cmd_badge(args)
+    if args.cmd == "mcp":
+        from .mcp_server import main as serve
+        return serve(Path(args.root))
     return _cmd_scan(args, ap)
 
 

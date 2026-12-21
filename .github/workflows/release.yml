@@ -107,6 +107,8 @@ jobs:
           load: true
           tags: ratifyr-${{ inputs.image }}:ci
           build-args: ${{ inputs.build_args }}
+          # The commit the image was built from: ratifyr pins its ratifyr-codescan source to this.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           provenance: false
       - name: wait before the retry
         if: steps.build.outcome == 'failure'
@@ -120,6 +122,8 @@ jobs:
           load: true
           tags: ratifyr-${{ inputs.image }}:ci
           build-args: ${{ inputs.build_args }}
+          # The commit the image was built from: ratifyr pins its ratifyr-codescan source to this.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           provenance: false
       - name: L0 selftest (offline, as the platform user)
         env:
@@ -226,6 +230,7 @@ jobs:
           IMAGE: ${{ inputs.image }}
           VERSION_TAG: ${{ inputs.version_tag }}
         run: |
+          case "$VERSION_TAG" in ""|v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::version tag $VERSION_TAG is not vX.Y.Z"; exit 1 ;; esac
           d="$(date -u +%Y.%m.%d)"
           echo "date=$d" >> "$GITHUB_OUTPUT"
           t="ghcr.io/$OWNER/$IMAGE:$d,ghcr.io/$OWNER/$IMAGE:latest"
@@ -248,6 +253,8 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.tags }}
           build-args: ${{ inputs.build_args }}
+          # The commit the image was built from: ratifyr pins its ratifyr-codescan source to this.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           provenance: false
           sbom: false
       - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4

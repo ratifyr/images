@@ -1,0 +1,50 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ratifyr/codescan",
+  "title": "ratifyr codescan",
+  "description": "Checks your code for security holes, leaked secrets, risky libraries and messy code, offline.",
+  "version": "1.0.0",
+  "websiteUrl": "https://github.com/ratifyr/images/blob/main/codescan/MCP.md",
+  "repository": {
+    "url": "https://github.com/ratifyr/images",
+    "source": "github",
+    "subfolder": "codescan"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/ratifyr/codescan:v1.0.0",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--network",
+          "value": "none",
+          "description": "No internet: codescan scans offline with the data baked into the image."
+        },
+        {
+          "type": "named",
+          "name": "--mount",
+          "value": "type=bind,src={source_path},dst=/src,readonly",
+          "description": "Your project folder, shared read-only: codescan never changes your files.",
+          "variables": {
+            "source_path": {
+              "description": "Your project folder (full path)",
+              "format": "filepath",
+              "isRequired": true
+            }
+          }
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

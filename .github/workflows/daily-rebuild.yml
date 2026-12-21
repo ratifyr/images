@@ -11,6 +11,10 @@ on:
         description: "first-ever release only: publish without the imagescan gate (no imagescan image exists yet)"
         type: boolean
         default: false
+      codescan_version:
+        description: "a codescan release: vX.Y.Z to tag this run's codescan build with (kept forever; the MCP Registry entry pins it); empty: a dated build only"
+        type: string
+        default: ""
 permissions: {}
 # bash -eo pipefail: without it a `run:` step is `bash -e`, and `gate | tee` passes whatever the gate said.
 defaults:
@@ -34,6 +38,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       image: codescan
+      version_tag: ${{ inputs.codescan_version }}
       bootstrap: ${{ inputs.bootstrap == true }}
       build_args: BASE=ghcr.io/${{ github.repository_owner }}/scanbase@${{ needs.scanbase.outputs.digest }}
     secrets: inherit

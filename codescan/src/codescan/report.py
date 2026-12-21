@@ -17,11 +17,13 @@ Self-check: `python -m codescan.report`.
 from __future__ import annotations
 
 import base64
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from functools import lru_cache
 from html import escape
 from importlib import resources
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
@@ -339,6 +341,21 @@ def render_html(report: Mapping[str, Any]) -> str:
     return str(_template().render(r=report))
 
 
+def project_name(target: Path, mount: Path = Path("/src")) -> str:
+    """The project's folder name for the report header: the mount's source folder when `target` is the
+    container's mount point (read from /proc/self/mountinfo), else the folder's own name."""
+    if target == mount.resolve():
+        try:
+            for line in Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines():
+                fields = line.split()
+                if len(fields) > 4 and fields[4] == str(mount):
+                    source = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[3])
+                    return PurePosixPath(source).name or "project"
+        except OSError:
+            pass
+    return target.name or "project"
+
+
 def report_html(result: Mapping[str, Any], *, project: str = "project", now: datetime | None = None) -> str:
     """The whole codescan report page for one scan result: build_report, render_html, standalone_html."""
     when = now or datetime.now(timezone.utc)
@@ -372,7 +389,8 @@ _DEMO_NOW = datetime(2026, 12, 20, 9, 30, tzinfo=timezone.utc)
 
 
 def _demo_digest() -> str:
-    """The sha256 of one fixed report page: the hash-seed check compares it across PYTHONHASHSEED values."""
+    """The sha256 of one fixed report page: the smoke's hash-seed check (smoke_mcp) compares it across
+    PYTHONHASHSEED values."""
     import hashlib
 
     scoped = [{"tool": "bandit", "rule_id": "B6*", "paths": ["agent", "tools"], "reason": "execs tools", "count": 4}]
@@ -402,32 +420,14 @@ def _demo_bounds() -> None:
     assert "&lt;img src=x onerror=alert(1)&gt;" in fragment and "&#x27;q&#x27;" in fragment or "&#39;q&#39;" in fragment
 
 
-def _demo_hash_seeds() -> None:
-    """The page is the same bytes under any PYTHONHASHSEED (subprocesses), and equals this process's."""
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    root = str(Path(__file__).resolve().parent.parent)
-    digests = {
-        subprocess.run([sys.executable, "-c", "from codescan.report import _demo_digest; print(_demo_digest())"],
-                       env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": root}, capture_output=True, text=True,
-                       check=True).stdout.strip()
-        for seed in ("0", "1", "4242")
-    }
-    assert digests == {_demo_digest()}, f"output depends on PYTHONHASHSEED: {digests}"
-
-
 def _demo() -> None:
-    """Self-check: bounds and escaping, hash-seed determinism, the branded and unbranded page, the issue
-    list, the scan-policy block and the vulnerability-data row."""
+    """Self-check: bounds and escaping, the branded and unbranded page, the issue list, the scan-policy block
+    and the vulnerability-data row. (Hash-seed determinism starts interpreters: the L1 smoke checks it.)"""
     from unittest.mock import patch
 
     from . import settings as workflow_config
 
     _demo_bounds()
-    _demo_hash_seeds()
     page = report_html(_demo_result("x", 5), project="demo", now=_DEMO_NOW)
     assert page.isascii() and "<title>Code Health report &#183; ratifyr codescan &#8212; Bancroftway Systems</title>" in page, page[:600]
     assert "<p>ratifyr codescan &#183; Built by Bancroftway Systems &#183; &#169; 2026</p>" in page

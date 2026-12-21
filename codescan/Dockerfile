@@ -4,7 +4,7 @@
 # interrogate (one hash-pinned venv), bandit (a venv of its own), jscpd and the eslint-security toolchain (one
 # integrity-pinned npm tree), osv-scanner with its offline databases, scc and gitleaks, under
 # /opt/ratifyr/codescan/ and /opt/ratifyr/tools/, on scanbase's own OS base. CLI:
-# `codescan scan|tools|version|selftest|smoke|badge`.
+# `codescan scan|mcp|tools|version|selftest|smoke|badge`.
 # Build context = the repository root. BASE (required): the scanbase digest CI just published
 # (daily-rebuild.yml passes it); locally `--build-arg BASE=ratifyr-scanbase:dev`. OS_BASE: the same pinned
 # ubuntu as scanbase's BASE (Renovate moves both).
@@ -154,8 +154,10 @@ RUN set -eux; mkdir -p /out/opt/ratifyr/codescan; \
 
 # ---- final: scanbase's OS base, not scanbase itself, so grype, its database and cosign never ship ----
 FROM ${OS_BASE}
-LABEL org.opencontainers.image.title="codescan" \
-      org.opencontainers.image.description="Static code scanners (semgrep with MIT rule packs, checkov, bandit, eslint-security, jscpd, lizard, interrogate, osv-scanner, gitleaks, scc, trivy, syft) as one CLI: JSON, SARIF, Markdown. Part of ratifyr/images (MIT)." \
+# io.modelcontextprotocol.server.name: the MCP Registry entry this image serves (codescan/server.json).
+LABEL org.opencontainers.image.title="ratifyr codescan" \
+      io.modelcontextprotocol.server.name="io.github.ratifyr/codescan" \
+      org.opencontainers.image.description="Static code scanners (semgrep with MIT rule packs, checkov, bandit, eslint-security, jscpd, lizard, interrogate, osv-scanner, gitleaks, scc, trivy, syft) as one CLI and an MCP server: JSON, SARIF, Markdown, the Code Health report. Part of ratifyr/images (MIT)." \
       org.opencontainers.image.source="https://github.com/ratifyr/images" \
       org.opencontainers.image.vendor="Bancroftway Systems" \
       org.opencontainers.image.licenses="MIT"

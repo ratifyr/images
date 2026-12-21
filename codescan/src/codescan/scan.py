@@ -120,6 +120,16 @@ def _gitignored(root: Path, candidates: Sequence[str]) -> frozenset[str]:
     return frozenset(line.strip() for line in probe.stdout.decode("utf-8", "surrogateescape").splitlines()) & frozenset(candidates)
 
 
+def _entered(src: Path, dirpath: str, rel_dir: str, dirnames: Sequence[str]) -> list[str]:
+    """The sub-directories of one walked directory the walk goes into: no .git, no symlink, no root-level
+    non-application dir, no nested one the tree's .gitignore files ignore."""
+    keep = [d for d in dirnames if d != ".git" and not os.path.islink(os.path.join(dirpath, d))]
+    if rel_dir == ".":
+        return [d for d in keep if d not in _NON_APPLICATION_DIR_NAMES]
+    ignored = _gitignored(src, [f"{rel_dir}/{d}" for d in keep if d in _NON_APPLICATION_DIR_NAMES])
+    return [d for d in keep if f"{rel_dir}/{d}" not in ignored]
+
+
 def _walk_listing(src: Path) -> list[str]:
     """The files git would commit when git cannot list them: every regular file under `src` (no symlinks,
     no .git) the tree's .gitignore files do not ignore. Root-level non-application dirs are never entered
@@ -128,14 +138,7 @@ def _walk_listing(src: Path) -> list[str]:
     paths: list[str] = []
     for dirpath, dirnames, filenames in os.walk(src):
         rel_dir = os.path.relpath(dirpath, src).replace(os.sep, "/")
-        keep = [d for d in dirnames if d != ".git" and not os.path.islink(os.path.join(dirpath, d))]
-        if rel_dir == ".":
-            keep = [d for d in keep if d not in _NON_APPLICATION_DIR_NAMES]
-        else:
-            nested = [f"{rel_dir}/{d}" for d in keep if d in _NON_APPLICATION_DIR_NAMES]
-            ignored = _gitignored(src, nested)
-            keep = [d for d in keep if f"{rel_dir}/{d}" not in ignored]
-        dirnames[:] = keep
+        dirnames[:] = _entered(src, dirpath, rel_dir, dirnames)
         prefix = "" if rel_dir == "." else f"{rel_dir}/"
         paths += [f"{prefix}{n}" for n in filenames if not os.path.islink(os.path.join(dirpath, n))]
     ignored = _gitignored(src, paths)  # what git would not commit: a local .env, build output, logs
@@ -162,6 +165,12 @@ def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int]:
     return copied, unreadable
 
 
+def file_list(src: Path) -> list[str]:
+    """The files a scan of `src` starts from (prepare's listing): what git would commit, or the walk."""
+    listing = _git_listing(src)
+    return listing[0] if listing else _walk_listing(src)
+
+
 def prepare(src: Path, work: Path) -> Prepared:
     """Copy into `work` the files git would commit (tracked and new, not ignored; every regular file but .git
     when `src` is no git checkout), minus what ratifyr's extraction drops: root-level non-application dirs,
@@ -185,6 +194,8 @@ def prepare(src: Path, work: Path) -> Prepared:
 
 _RUNNING: set[subprocess.Popen[str]] = set()
 _RUNNING_LOCK = threading.Lock()
+# Set by kill_running(): scanners still queued behind the running ones never start. scan() clears it.
+_STOPPED = threading.Event()
 
 
 def _killpg(proc: subprocess.Popen[str]) -> None:
@@ -196,7 +207,9 @@ def _killpg(proc: subprocess.Popen[str]) -> None:
 
 
 def kill_running() -> int:
-    """Kill every scanner still running (the MCP server's cancel and shutdown); returns how many were."""
+    """Kill every scanner still running and keep the queued ones from starting (the MCP server's cancel
+    and shutdown); returns how many were running."""
+    _STOPPED.set()
     with _RUNNING_LOCK:
         procs = list(_RUNNING)
     for proc in procs:
@@ -206,7 +219,9 @@ def kill_running() -> int:
 
 def _sh(command: str, timeout: float | None = None) -> SimpleNamespace:
     """Run a shell command in a process group of its own, so a timeout or kill_running() stops the scanner
-    it started and not only sh; returncode -1 when it timed out."""
+    it started and not only sh; returncode -1 when it timed out, -9 when kill_running() stopped the scan."""
+    if _STOPPED.is_set():
+        return SimpleNamespace(returncode=-9, stdout="", stderr="stopped", ok=False)
     proc = subprocess.Popen(["sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             start_new_session=True)
     with _RUNNING_LOCK:
@@ -221,6 +236,16 @@ def _sh(command: str, timeout: float | None = None) -> SimpleNamespace:
         with _RUNNING_LOCK:
             _RUNNING.discard(proc)
     return SimpleNamespace(returncode=proc.returncode, stdout=out, stderr=err, ok=proc.returncode == 0)
+
+
+def _stopped(returncode: int) -> str | None:
+    """Why a scanner ended before it finished -- its time limit, or killed (by the kernel for memory, or by
+    kill_running) -- or None."""
+    if returncode == -1:
+        return f"timed out after {TOOL_TIMEOUT_SECONDS}s (CODESCAN_TOOL_TIMEOUT_SECONDS)"
+    if returncode in _KILLED_EXIT_CODES:
+        return "killed, most likely out of memory: give Docker more memory"
+    return None
 
 
 def run_one(spec: ToolSpec, root: Path) -> tuple[dict[str, Any], list[Finding], dict[str, Any]]:
@@ -247,10 +272,8 @@ def run_one(spec: ToolSpec, root: Path) -> tuple[dict[str, Any], list[Finding], 
     output.unlink(missing_ok=True)
     result = _sh(tool_shell(spec.command, root=str(root)), timeout=TOOL_TIMEOUT_SECONDS)
     run["exit_code"] = result.returncode
-    if result.returncode == -1:
-        return done(status="failed", notes=f"timed out after {TOOL_TIMEOUT_SECONDS}s (CODESCAN_TOOL_TIMEOUT_SECONDS)")
-    if result.returncode in _KILLED_EXIT_CODES:
-        return done(status="failed", notes="killed, most likely out of memory: give Docker more memory")
+    if stopped := _stopped(result.returncode):
+        return done(status="failed", notes=stopped)
     raw = output.read_text(encoding="utf-8", errors="replace") if output.is_file() else None
     if raw is not None:
         raw = raw.replace(f"{str(root).rstrip('/')}/", "")
@@ -340,7 +363,8 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
     floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
     if floor not in SEVERITY_ORDER[1:]:  # meets_or_exceeds is False for an unknown name: nothing would gate
         raise ValueError(f"severity floor {floor!r} is not one of {', '.join(SEVERITY_ORDER[1:])}")
-    selected =[TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
+    selected = [TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
+    _STOPPED.clear()
     runs, findings, fragments, direct, prepared = _run_tools(src, selected, concurrency, on_tool_done)
     sets = _finding_sets(findings, policy, floor, direct, exceptions[0])
     health, gating = sets["health"], sets["gating"]
