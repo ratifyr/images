@@ -22,6 +22,8 @@ import os
 import sys
 from pathlib import Path
 
+from .report_text import round_half_up
+
 MANIFEST = Path("/opt/ratifyr/codescan/manifest.json")
 
 
@@ -54,8 +56,8 @@ def _health_badges(result: dict) -> dict[str, dict]:
             for leg in ("security", "maintainability", "complexity", "duplication")]:
         if value is None:
             message, color = "unmeasured · self-reported", "lightgrey"
-        else:
-            message, color = f"{round(value)}/100 · self-reported", _score_color(value)
+        else:  # rounded half-up, as the report's rows are
+            message, color = f"{round_half_up(value)}/100 · self-reported", _score_color(round_half_up(value))
         out[name] = {"schemaVersion": 1, "label": label, "message": message, "color": color}
     return out
 

@@ -57,7 +57,7 @@ def _run(fixture: Path, plant: bool) -> tuple[dict[str, Any], dict[str, Any]]:
     """Scan a copy of one fixture twin (with a planted secret for the vulnerable one): (what it observed,
     the result)."""
     from .__main__ import _markdown, sarif
-    from .report import report_html
+    from .report import report_html, section_from_result
     from .scan import scan
 
     with tempfile.TemporaryDirectory(prefix="codescan-smoke-") as tmp:
@@ -69,6 +69,8 @@ def _run(fixture: Path, plant: bool) -> tuple[dict[str, Any], dict[str, Any]]:
     assert sarif(result).get("runs") is not None, "SARIF writer produced no runs"
     assert _markdown(result).startswith("# codescan:"), "Markdown writer broke"
     assert report_html(result).isascii(), "HTML writer broke"
+    shown = section_from_result(result)["category"]["score"]  # what the report and the MCP server show
+    assert result["health"]["score"] == shown, f"the CLI's Code Health {result['health']['score']} is not the report's {shown}"
     return _observe(result), result
 
 

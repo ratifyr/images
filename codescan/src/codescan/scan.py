@@ -24,6 +24,7 @@ from typing import Any
 from . import settings
 from .exceptions import disclosure, split_findings
 from .health import measure
+from .scores import code_health_category
 from .severity import SEVERITY_ORDER
 from .core import (
     _NON_APPLICATION_DIR_NAMES,
@@ -353,6 +354,15 @@ def _finding_sets(findings: list[Finding], policy: Sequence[Mapping[str, Any]], 
     }
 
 
+def code_health(findings: list[Finding], runs: Sequence[Mapping[str, Any]], metrics: Mapping[str, Any]) -> dict[str, Any]:
+    """health.measure's document with the score the report and the MCP server show (scores.code_health_category):
+    each leg rounded half-up into a row, the rows blended, times the security-tool coverage factor; None when a
+    leg's tool failed. So the JSON, --health-floor, the badges and the Markdown read the report's number."""
+    doc = measure(findings, runs, metrics)
+    doc["score"] = code_health_category(doc, metrics, [], len(findings), tools=runs)["score"]
+    return doc
+
+
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
          severity_floor: str | None = None, concurrency: int = 3,
          exceptions: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] = ((), ()),
@@ -379,7 +389,7 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "gating_findings": [asdict(f) for f in gating],
         "scoped": sets["rows"],
         "metrics": metrics,
-        "health": measure(health, runs, metrics),
+        "health": code_health(health, runs, metrics),
         "exceptions": disclosure(sets["excepted"], exceptions[1]),
         "files": {
             "scanned": len(prepared.paths), "unreadable": prepared.unreadable,

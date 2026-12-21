@@ -45,7 +45,9 @@ CVE or alias, and the aliases of a matched finding -- leaves the gate and the sc
 `exceptions` (and in the Markdown) with its reason; an expired or date-only entry counts again.
 
 **Code Health.** Every result carries `health`: ratifyr's Code Health score (0–100) with its subscores,
-the weights it used and the basis of each leg. A clean checkout measures four legs -- security (findings
+the weights it used and the basis of each leg. `health.score` is the number the report and the MCP server
+show (each leg rounded half-up into a row, the rows blended), so `--health-floor`, the badges, the Markdown
+and the Action's `health-score` agree with them; it is unmeasured when a leg's tool failed. A clean checkout measures four legs -- security (findings
 per size, by severity), maintainability (findings, blended with Python docstring coverage), complexity
 (mean and max cyclomatic complexity) and duplication; the legs that need a build or a running app
 (coverage, dependency freshness, acceptance tests, Lighthouse) are unmeasured and their weight is
