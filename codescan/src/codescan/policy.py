@@ -156,3 +156,62 @@ def normalize_policy(value: dict[str, Any]) -> dict[str, Any]:
             for s in value["scopes"]
         ],
     }
+
+
+def _demo() -> None:
+    """Self-check of policy validation and normalisation (moved from ratifyr's repo_scan_policy._demo, whose
+    storage half stays in ratifyr), and load_policy."""
+    import tempfile
+    from unittest.mock import patch
+
+    ok: dict[str, Any] = {"version": 1, "scopes": [
+        {"tool": "bandit", "rule_id": "B603", "paths": ["agent/", "scripts"], "reason": "the agent execs tools by design"},
+        {"tool": "eslint-security", "rule_id": "security/detect-non-literal-*", "reason": "tooling scripts read files by name"},
+    ]}
+    assert policy_problems(ok) == [], policy_problems(ok)
+    norm = normalize_policy(ok)
+    assert norm["scopes"][0]["paths"] == ["agent", "scripts"] and norm["scopes"][1]["paths"] == [], norm
+    assert "added" not in json.dumps(norm), "known keys only"
+
+    def one(scope: dict[str, Any]) -> list[str]:
+        """The problems policy_problems finds in a policy holding just `scope`."""
+        return policy_problems({"version": 1, "scopes": [scope]})
+
+    base = ok["scopes"][0]
+    for bad, needle in (
+        ({**base, "tool": "gitleaks"}, "never hides secrets"),
+        ({**base, "tool": "nope"}, "unknown tool"),
+        ({**base, "tool": "Bandit"}, "unknown tool"),  # exact, as the scan reports it
+        ({**base, "rule_id": ""}, "non-empty"),
+        ({**base, "rule_id": "B6*3"}, "only at its end"),
+        ({**base, "paths": ["/abs"]}, "repo-relative"),
+        ({**base, "paths": ["a/../b"]}, "repo-relative"),
+        ({**base, "paths": "agent"}, "list of repo-relative"),
+        ({**base, "reason": "  "}, "needs a reason"),
+        ({**base, "reason": "x" * 241}, "at most 240"),
+        ({"tool": "bandit", "rule_id": "B603"}, "needs a reason"),
+    ):
+        problems = one(bad)
+        assert problems and needle in problems[0], (bad, problems)
+    assert "repeats" in policy_problems({"version": 1, "scopes": [base, dict(base)]})[0]
+    assert policy_problems({"version": 2, "scopes": []})[0].startswith("policy version")
+    assert policy_problems([])[0].startswith("send the policy")
+    assert len(policy_problems({"version": 1, "scopes": [{}]})) == 3, "tool, rule_id, reason -- none a crash"
+    with patch.object(config, "AIDW_SCAN_POLICY_MAX_SCOPES", 1):
+        assert "at most 1 scopes" in policy_problems(ok)[0], "the cap is read live"
+    assert policy_problems({"version": 1, "scopes": [{**base, "tool": "nosem"}]}) == [], "ratifyr-only tools validate"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "scan-policy.json"
+        path.write_text(json.dumps(ok), encoding="utf-8")
+        assert load_policy(path) == norm["scopes"]
+        path.write_text(json.dumps({"version": 1, "scopes": [{**base, "tool": "gitleaks"}]}), encoding="utf-8")
+        try:
+            load_policy(path)
+            raise AssertionError("an invalid policy was loaded")
+        except SystemExit as exc:
+            assert "never hides secrets" in str(exc)
+    print("policy self-check: ok")
+
+
+if __name__ == "__main__":
+    _demo()
