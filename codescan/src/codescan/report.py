@@ -195,9 +195,9 @@ def issues_block(result: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "counts": [{"icon": SEVERITY_ICON[s], "severity": s, "count": counts[s]} for s in reversed(SEVERITY_ORDER) if counts[s]],
         "rows": [{"severity": f"{SEVERITY_ICON.get(f['severity'], '')}\u00a0{display_plain(f['severity'], LABEL_CHARS)}",
-                  "problem": clip(f["problem"], ISSUE_PROBLEM_CHARS),
-                  "where": clip_middle(f"{f['file']}:{f['line']}" if f["line"] else str(f["file"] or ""), ISSUE_WHERE_CHARS),
-                  "fix": clip(f["fix"].split(". ", 1)[0].rstrip(".") + ".", ISSUE_FIX_CHARS)}
+                  "problem": display_text(f["problem"], ISSUE_PROBLEM_CHARS),
+                  "where": display_code(f"{f['file']}:{f['line']}" if f["line"] else f["file"], ISSUE_WHERE_CHARS),
+                  "fix": display_text(f["fix"].split(". ", 1)[0].rstrip(".") + ".", ISSUE_FIX_CHARS)}
                  for f in rows[:ISSUES_MAX]],
         "more": max(0, len(rows) - ISSUES_MAX),
     }
@@ -511,6 +511,11 @@ def _demo() -> None:
     assert "<tr><td>&#128992;&#160;high</td><td>x 0 at <code>src/x/f0.py</code></td><td>x fix 0.</td></tr>" in page, page
     assert "<tr><td>&#128992;&#160;high</td><td>x 1 at <code>src/x/f1.py:1</code></td><td>x fix 1.</td></tr>" in page
     assert page.count("[high] x") == 0, "the issue table replaces the category's short issue list"
+    ping = {**_demo_result("x", 1), "findings": [{**_demo_result("x", 1)["findings"][0], "title": "@octocat fixes #12",
+                                                  "message": "closes #7. More."}]}
+    rows = issues_block(ping)["rows"]
+    assert "@\u2060octocat" in rows[0]["problem"] and "#\u206012" in rows[0]["problem"], rows  # no GitHub mention or link
+    assert "\u2060" in rows[0]["fix"] and "More" not in rows[0]["fix"], rows
     many = report_html(_demo_result("x", ISSUES_MAX + 4), now=_DEMO_NOW)
     assert many.count("<tr><td>&#128992;&#160;high</td>") == ISSUES_MAX and "<li>+4 more. A codescan scan lists them all.</li>" in many
     assert "<li>No open issues</li>" in report_html(_demo_result("x", 0), now=_DEMO_NOW)
