@@ -52,7 +52,7 @@ RUN set -eux; R=/out/opt/ratifyr/codescan/semgrep-rules; mkdir -p "$R" /out/lice
       git clone -q --filter=blob:none "$url" "/tmp/$pack"; git -C "/tmp/$pack" checkout -q "$sha"; \
       echo "$lsha  /tmp/$pack/LICENSE" | sha256sum -c - >/dev/null || { echo "rule pack $pack LICENSE does not match the lock" >&2; exit 1; }; \
       mkdir -p "$R/$pack" "/out/licenses/semgrep-rules-$pack"; cp "/tmp/$pack/LICENSE" "$R/$pack/LICENSE"; cp "/tmp/$pack/LICENSE" "/out/licenses/semgrep-rules-$pack/LICENSE"; \
-      for sub in $(jq -r ".rule_packs[\"$key\"].subdirs[]" /lock.json); do cp -r "/tmp/$pack/$sub" "$R/$pack/"; done; \
+      for sub in $(jq -r ".rule_packs[\"$key\"].subdirs[]" /lock.json); do cp -R "/tmp/$pack/$sub" "$R/$pack/"; done; \
       echo "$url $sha $(jq -r ".rule_packs[\"$key\"].license" /lock.json)" >> "$R/MANIFEST"; rm -rf "/tmp/$pack"; \
     done; \
     find "$R" -name '*.test.*' -delete; \
