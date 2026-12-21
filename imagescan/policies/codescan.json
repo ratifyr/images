@@ -1,6 +1,6 @@
 {
   "image": "codescan",
-  "max_size_mb": 8500,
+  "max_size_mb": 5000,
   "trivy": {"severity": "HIGH,CRITICAL", "timeout": "20m0s", "scanners": "vuln,secret,misconfig", "ignore_unfixed": true,
             "ignorefile": "/policy/trivyignore-codescan.yaml",
             "skip_files": ["opt/ratifyr/codescan/smoke/**", "opt/ratifyr/**/sbom.spdx.json"]},
