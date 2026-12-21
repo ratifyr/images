@@ -239,7 +239,7 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
         ]
     if files.get("unreadable"):
         summary["unreadable_files"] = files["unreadable"]
-    if files.get("generated"):  # minified build output: secret- and package-scanned, not linted
+    if files.get("generated"):  # minified build output: security-scanned, not linted
         summary["minified_files_not_linted"] = {
             "count": len(files["generated"]),
             "examples": [clip_middle(clean_text(_in(folder, g)), FILE_CHARS) for g in files["generated"][:5]],

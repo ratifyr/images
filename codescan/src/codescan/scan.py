@@ -61,19 +61,19 @@ TOOL_TIMEOUT_SECONDS = int(os.environ.get("CODESCAN_TOOL_TIMEOUT_SECONDS", "1800
 # memory is reported as "out of memory").
 CONCURRENCY = int(os.environ.get("CODESCAN_CONCURRENCY", "0"))
 # Build output that a minifier wrote is no code a person can fix, and linting it is slow (one 3.8 MB bundle
-# kept eslint busy for over 20 minutes). The code scanners skip it: a source map, or a script or stylesheet of
-# 4 KiB or more whose lines of 250 characters or fewer number at most 20, or one per 2 KiB of the whole file
-# (licence comments and embedded text: a real 3.8 MB bundle had 828; hand-written code has a short line every
-# 40 or so bytes). The secret and package scanners still read every file: a key baked into a committed bundle
-# is a real leak. ponytail: readable code within that allowance escapes the code scanners (never the secret
-# scanners); judge each line's shape instead if that ever matters.
+# kept eslint busy for over 20 minutes) and noisy (one huge function, copies of a library). The slow linters
+# (_SKIP_MINIFIED_TOOLS) skip it: a source map, or a script or stylesheet of 4 KiB or more whose lines of 250
+# characters or fewer number at most 20, or one per 2 KiB of the whole file (licence comments and embedded
+# text: a real 3.8 MB bundle had 828; hand-written code has a short line every 40 or so bytes). Every other
+# scanner -- semgrep, gitleaks, trivy, osv-scanner included -- reads every file, so code or a key hidden in a
+# file shaped like a bundle still meets the security scanners; the allowance only decides what is linted.
 _MINIFIABLE_SUFFIXES = (".js", ".mjs", ".cjs", ".css")
 _MINIFIED_SHORT_LINE_CHARS = 250
 _MINIFIED_MAX_SHORT_LINES = 20
 _MINIFIED_BYTES_PER_SHORT_LINE = 2048
 _MINIFIED_MIN_BYTES = 4096
-# The scanners that read every file, minified build output included.
-_FULL_TREE_TOOLS = frozenset({"gitleaks", "trivy", "osv-scanner", "syft"})
+# The slow linters that skip minified build output; every other scanner reads every file.
+_SKIP_MINIFIED_TOOLS = frozenset({"eslint-security", "jscpd", "lizard"})
 _GIT = shutil.which("git") or "/usr/bin/git"
 # A scanner killed by the kernel (SIGKILL, almost always the out-of-memory killer): sh reports 137.
 _KILLED_EXIT_CODES = frozenset({137, -9})
@@ -91,7 +91,7 @@ class ScanStopped(RuntimeError):
 class Prepared:
     """What prepare copied: the repo-relative paths, the ones git does not track (None: no usable git
     checkout, so unknown), how many files could not be read, and the minified build output and source maps
-    the code scanners skip (the secret and package scanners still read them)."""
+    the slow linters skip (every other scanner still reads them)."""
 
     paths: list[str]
     untracked: frozenset[str] | None
@@ -421,7 +421,7 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
         code_root = _without(root, Path(tmp) / "code", prepared.generated)
         results = []
         with ThreadPoolExecutor(max_workers=concurrency or len(selected)) as pool:
-            futures = {pool.submit(run_one, s, root if s.name in _FULL_TREE_TOOLS else code_root): s.name
+            futures = {pool.submit(run_one, s, code_root if s.name in _SKIP_MINIFIED_TOOLS else root): s.name
                        for s in selected}
             for future in as_completed(futures):
                 results.append(future.result())
@@ -496,7 +496,7 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "exceptions": disclosure(sets["excepted"], exceptions[1]),
         "files": {
             "scanned": len(prepared.paths), "unreadable": prepared.unreadable,
-            "generated": sorted(prepared.generated),  # read by the secret and package scanners only
+            "generated": sorted(prepared.generated),  # not linted; every other scanner read them
             "top_level": sorted({p.split("/", 1)[0] for p in prepared.paths})[:20],
             "git": prepared.untracked is not None,  # untracked: the files with a finding git does not track
             "untracked": (sorted(prepared.untracked & {f.file for f in [*health, *gating]})
@@ -529,6 +529,7 @@ if __name__ == "__main__":
         assert _without(r, Path(d, "x"), []) == r
         twin = _without(r, Path(d, "code"), ["web/app.min.js"])
         assert (twin / "web" / "app.js").is_file() and not (twin / "web" / "app.min.js").exists()
-        assert (r / "web" / "app.min.js").is_file()  # the full tree keeps it for the secret scanners
-    assert _FULL_TREE_TOOLS <= {t.name for t in TOOLS}
+        assert (r / "web" / "app.min.js").is_file()  # the full tree keeps it for every other scanner
+    assert _SKIP_MINIFIED_TOOLS <= {t.name for t in TOOLS}
+    assert not _SKIP_MINIFIED_TOOLS & {"semgrep", "gitleaks", "trivy", "osv-scanner", "bandit", "checkov"}
     print("scan self-check: all assertions passed")
