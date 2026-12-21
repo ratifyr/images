@@ -218,7 +218,7 @@
       }
     },
     "checkov": {
-      "version": "3.4.14",
+      "version": "3.4.15",
       "datasource": "pypi",
       "package": "checkov",
       "sha256": {
