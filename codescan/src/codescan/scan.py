@@ -16,7 +16,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -61,11 +61,17 @@ TOOL_TIMEOUT_SECONDS = int(os.environ.get("CODESCAN_TOOL_TIMEOUT_SECONDS", "1800
 # memory is reported as "out of memory").
 CONCURRENCY = int(os.environ.get("CODESCAN_CONCURRENCY", "0"))
 # Build output that a minifier wrote is no code a person can fix, and linting it is slow (one 3.8 MB bundle
-# kept eslint busy for over 20 minutes): a source map, or a script or stylesheet whose first 64 KiB average
-# more than this many characters per line, is not copied. Hand-written code stays far below it.
+# kept eslint busy for over 20 minutes). The code scanners skip it: a source map, or a script or stylesheet of
+# 4 KiB or more with at most 20 lines of 250 characters or fewer in the whole file (a licence header, a source
+# map comment; hand-written code has far more). The secret and package scanners still read every file: a key
+# baked into a committed bundle is a real leak. ponytail: up to 20 short lines hidden in a bundle escape the
+# code scanners (never the secret scanners); count lines per KiB if that ever matters.
 _MINIFIABLE_SUFFIXES = (".js", ".mjs", ".cjs", ".css")
-_MINIFIED_MEAN_LINE_CHARS = 250
+_MINIFIED_SHORT_LINE_CHARS = 250
+_MINIFIED_MAX_SHORT_LINES = 20
 _MINIFIED_MIN_BYTES = 4096
+# The scanners that read every file, minified build output included.
+_FULL_TREE_TOOLS = frozenset({"gitleaks", "trivy", "osv-scanner", "syft"})
 _GIT = shutil.which("git") or "/usr/bin/git"
 # A scanner killed by the kernel (SIGKILL, almost always the out-of-memory killer): sh reports 137.
 _KILLED_EXIT_CODES = frozenset({137, -9})
@@ -82,23 +88,29 @@ class ScanStopped(RuntimeError):
 @dataclass(frozen=True)
 class Prepared:
     """What prepare copied: the repo-relative paths, the ones git does not track (None: no usable git
-    checkout, so unknown), how many files could not be read, and how many minified or source-map files
-    were left out."""
+    checkout, so unknown), how many files could not be read, and the minified build output and source maps
+    the code scanners skip (the secret and package scanners still read them)."""
 
     paths: list[str]
     untracked: frozenset[str] | None
     unreadable: int
-    generated: int = 0
+    generated: list[str] = field(default_factory=list)
 
 
-def is_generated(rel: str, head: bytes) -> bool:
-    """True for build output a minifier wrote: a source map, or a script or stylesheet whose `head` (its
-    first bytes) averages more than _MINIFIED_MEAN_LINE_CHARS characters per line."""
+def is_generated(rel: str, data: bytes) -> bool:
+    """True for build output a minifier wrote, judged on the whole file (`data`): a source map, or a script
+    or stylesheet of _MINIFIED_MIN_BYTES or more with at most _MINIFIED_MAX_SHORT_LINES short lines."""
     if rel.endswith(".map"):
         return True
-    if not rel.endswith(_MINIFIABLE_SUFFIXES) or len(head) < _MINIFIED_MIN_BYTES:
+    if not rel.endswith(_MINIFIABLE_SUFFIXES) or len(data) < _MINIFIED_MIN_BYTES:
         return False
-    return len(head) / (head.count(b"\n") + 1) > _MINIFIED_MEAN_LINE_CHARS
+    short = 0
+    for line in data.split(b"\n"):
+        if len(line) <= _MINIFIED_SHORT_LINE_CHARS:
+            short += 1
+            if short > _MINIFIED_MAX_SHORT_LINES:
+                return False
+    return True
 
 
 def _git_env() -> dict[str, str]:
@@ -195,13 +207,14 @@ def _listing(src: Path, top: Path | None) -> tuple[list[str], frozenset[str] | N
     return _contained(src, listing[0]), listing[1]
 
 
-def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int, int]:
+def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int, list[str]]:
     """Copy each listed regular file (never a symlink) from `src` into `work`: (the copied paths, how many
-    could not be read, how many were minified build output and left out). A file the container's user may
-    not read is skipped and counted, never fatal. Raises ScanStopped when kill_running() stops the scan
+    could not be read, the copied ones that are minified build output). A file the container's user may not
+    read is skipped and counted, never fatal. Raises ScanStopped when kill_running() stops the scan
     meanwhile."""
     copied: list[str] = []
-    unreadable = generated = 0
+    generated: list[str] = []
+    unreadable = 0
     for rel in paths:
         if _STOPPED.is_set():
             raise ScanStopped
@@ -210,13 +223,10 @@ def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int, 
             continue
         dest = work / rel
         try:
-            if rel.endswith((".map", *_MINIFIABLE_SUFFIXES)):
-                with full.open("rb") as f:
-                    if is_generated(rel, f.read(65536)):
-                        generated += 1
-                        continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(full, dest)
+            if rel.endswith((".map", *_MINIFIABLE_SUFFIXES)) and is_generated(rel, dest.read_bytes()):
+                generated.append(rel)
         except OSError:
             unreadable += 1
             continue
@@ -376,6 +386,24 @@ def _licence_adjustments(findings: list[Finding], root: Path) -> tuple[list[Find
     return findings, frozenset(direct)
 
 
+def _without(root: Path, dest: Path, drop: Sequence[str]) -> Path:
+    """`root` itself when `drop` is empty; otherwise a hard-linked twin of it at `dest` without the `drop`
+    paths, for the scanners that skip minified build output (no file's bytes are copied twice)."""
+    if not drop:
+        return root
+
+    def link(a: str, b: str) -> None:
+        try:
+            os.link(a, b)
+        except OSError:
+            shutil.copy2(a, b)
+
+    shutil.copytree(root, dest, symlinks=True, copy_function=link)
+    for rel in drop:
+        (dest / rel).unlink(missing_ok=True)
+    return dest
+
+
 def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
                on_tool_done: Callable[[str, int, int], None] | None = None, top: Path | None = None,
                ) -> tuple[list[dict[str, Any]], list[Finding], list[dict[str, Any]], frozenset[str], Prepared]:
@@ -386,9 +414,11 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
         root = Path(tmp) / "tree"
         root.mkdir()
         prepared = prepare(src, root, top)
+        code_root = _without(root, Path(tmp) / "code", prepared.generated)
         results = []
         with ThreadPoolExecutor(max_workers=concurrency or len(selected)) as pool:
-            futures = {pool.submit(run_one, s, root): s.name for s in selected}
+            futures = {pool.submit(run_one, s, root if s.name in _FULL_TREE_TOOLS else code_root): s.name
+                       for s in selected}
             for future in as_completed(futures):
                 results.append(future.result())
                 if on_tool_done is not None:
@@ -461,7 +491,8 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "health": code_health(health, runs, metrics),
         "exceptions": disclosure(sets["excepted"], exceptions[1]),
         "files": {
-            "scanned": len(prepared.paths), "unreadable": prepared.unreadable, "generated": prepared.generated,
+            "scanned": len(prepared.paths), "unreadable": prepared.unreadable,
+            "generated": sorted(prepared.generated),  # read by the secret and package scanners only
             "top_level": sorted({p.split("/", 1)[0] for p in prepared.paths})[:20],
             "git": prepared.untracked is not None,  # untracked: the files with a finding git does not track
             "untracked": (sorted(prepared.untracked & {f.file for f in [*health, *gating]})
@@ -475,8 +506,23 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
 if __name__ == "__main__":
     assert is_generated("web/dist/app.js.map", b"")
     assert is_generated("web/dist/index-Kr8bCr8H.js", b"var a=1;" * 1000)  # 8000 characters, one line
+    header = b"/*! licence */\n" * 5
+    assert is_generated("web/dist/vendor.js", header + b"var a=1;" * 1000)  # a licence header is allowed
     assert not is_generated("web/dist/index.js", ("const a = 1;\n" * 700).encode())  # ordinary code
+    # a long first line does not hide readable code after it (the whole file is judged)
+    assert not is_generated("evil.js", b"var a=1;" * 9000 + b"\n" + b"steal(document.cookie);\n" * 30)
     assert not is_generated("tiny.min.js", b"x" * 100)  # too small to judge
     assert not is_generated("data/report.json", b"x" * 9000)  # only scripts and stylesheets
     assert is_generated("site.css", b".a{color:red}" * 400)
+    import tempfile as _t
+    with _t.TemporaryDirectory() as d:
+        r = Path(d, "tree")
+        (r / "web").mkdir(parents=True)
+        (r / "web" / "app.js").write_text("ok", encoding="utf-8")
+        (r / "web" / "app.min.js").write_text("min", encoding="utf-8")
+        assert _without(r, Path(d, "x"), []) == r
+        twin = _without(r, Path(d, "code"), ["web/app.min.js"])
+        assert (twin / "web" / "app.js").is_file() and not (twin / "web" / "app.min.js").exists()
+        assert (r / "web" / "app.min.js").is_file()  # the full tree keeps it for the secret scanners
+    assert _FULL_TREE_TOOLS <= {t.name for t in TOOLS}
     print("scan self-check: all assertions passed")

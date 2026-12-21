@@ -47,7 +47,7 @@ from .scores import scan_data_status, vulnerability_data_as_of
 from .severity import SEVERITY_ORDER
 
 ROOT = Path("/src")
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 IMAGE = "ghcr.io/ratifyr/codescan"
 FINDINGS_MAX = 100
 RESULT_CHARS = 40_000  # under Claude Code's 50,000, past which a tool result is saved to a file instead
@@ -239,8 +239,11 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
         ]
     if files.get("unreadable"):
         summary["unreadable_files"] = files["unreadable"]
-    if files.get("generated"):
-        summary["minified_files_skipped"] = files["generated"]
+    if files.get("generated"):  # minified build output: secret- and package-scanned, not linted
+        summary["minified_files_not_linted"] = {
+            "count": len(files["generated"]),
+            "examples": [clip_middle(clean_text(_in(folder, g)), FILE_CHARS) for g in files["generated"][:5]],
+        }
     return summary
 
 
@@ -415,6 +418,11 @@ def _demo() -> None:
     stale = scan_view(_demo_result("z", 0, as_of="2026-11-01"), _DEMO_NOW)
     assert stale["findings"] == [] and stale["next_step"].startswith("Nothing to fix")
     assert f"docker pull {IMAGE}" in stale["summary"]["vulnerability_data_hint"]
+    assert "minified_files_not_linted" not in stale["summary"]
+    built = _demo_result("z", 0)
+    built["files"]["generated"] = [f"web/dist/b{i}.js" for i in range(7)]
+    skipped = scan_view(built, _DEMO_NOW, "app")["summary"]["minified_files_not_linted"]
+    assert skipped == {"count": 7, "examples": [f"app/web/dist/b{i}.js" for i in range(5)]}, skipped
 
     global ROOT
     saved = ROOT

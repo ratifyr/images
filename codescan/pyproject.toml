@@ -4,7 +4,7 @@
 # the image ratifyr pins (ratifyr's CI checks it).
 [project]
 name = "ratifyr-codescan"
-version = "1.0.3"
+version = "1.0.4"
 description = "codescan's scan core, Code Health report and MCP server (ratifyr/images)"
 license = "MIT"
 requires-python = ">=3.12"
