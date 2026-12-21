@@ -1146,11 +1146,11 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "statement": "Minerva timing side channel in python-ecdsa's ECDSA signing; no fixed release (upstream treats side channels as out of scope). checkov pulls ecdsa in; codescan runs checkov offline over repository files and never signs with ECDSA, so no observer can time repeated signatures of a long-lived key. Carried on 2026-12-19 with a Renovate bump to the newest release: checkov 3.3.16 -> 3.4.14.",
+      "statement": "Minerva timing side channel in python-ecdsa's ECDSA signing; no fixed release (upstream treats side channels as out of scope). checkov pulls ecdsa in; codescan runs checkov offline over repository files and never signs with ECDSA, so no observer can time repeated signatures of a long-lived key. Carried on 2026-12-19 with a Renovate bump to the newest release: checkov 3.3.16 -> 3.4.14. Carried on 2026-12-21 with a Renovate bump to the newest release: checkov 3.4.14 -> 3.4.15.",
       "judged_against": [
         {
           "tool": "checkov",
-          "version": "3.4.14",
+          "version": "3.4.15",
           "pin": "tools.lock.json:tools.checkov.version"
         }
       ],
