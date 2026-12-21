@@ -127,6 +127,20 @@ def _s01_dedup(ctx: SimpleNamespace) -> None:
     assert set(only.sources) == {"trivy", "osv-scanner"} and only.occurrences == 2
     # (ratifyr's two asserts on its dashboard row's confidence and tools stay in ratifyr.)
 
+    # trivy names the package by purl, osv-scanner by ecosystem and name: still one issue.
+    def _py(tool: str, package: dict[str, str]) -> Finding:
+        return replace(_vuln(tool, "CVE-2020-14343", "pyyaml", "critical"), file="requirements.txt", package=package)
+    trivy_py = _py("trivy", {"ecosystem": "pip", "name": "PyYAML", "version": "5.3", "purl": "pkg:pypi/pyyaml@5.3"})
+    osv_py = _py("osv-scanner", {"ecosystem": "PyPI", "name": "pyyaml", "version": "5.3"})
+    assert len(dedupe([trivy_py, osv_py])[0]) == 1, dedupe([trivy_py, osv_py])
+    scoped = _vuln("trivy", "CVE-2024-1234", "@acme/ui", "high")
+    scoped = replace(scoped, package={"ecosystem": "npm", "name": "@acme/ui", "purl": "pkg:npm/%40acme/ui@1.0.0?x=1"})
+    assert len(dedupe([scoped, replace(scoped, tool="osv-scanner", sources=("osv-scanner",),
+                                       package={"ecosystem": "npm", "name": "@acme/ui"})])[0]) == 1
+    maven = replace(scoped, package={"purl": "pkg:maven/org.acme/core@2.0"})
+    assert len(dedupe([maven, replace(maven, package={"ecosystem": "Maven", "name": "org.acme:core"})])[0]) == 1
+    assert len(dedupe([trivy_py, replace(osv_py, package={"ecosystem": "npm", "name": "pyyaml"})])[0]) == 2
+
     # Two genuinely different advisories on the same package must NOT collapse.
     other = _vuln("trivy", "CVE-2024-9999", "lodash", "low")
     assert len(dedupe([trivy_side, osv_side, other])[0]) == 2

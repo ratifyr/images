@@ -21,6 +21,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from typing import Any, Callable, Iterable, Mapping, Sequence
+from urllib.parse import unquote
 
 from . import sast_parsers
 from .rules import is_bypass_rule, is_platform_artifact_rule
@@ -1169,14 +1170,34 @@ def build_alias_map(findings: Sequence[Finding]) -> dict[str, str]:
     }
 
 
+# Each tool names ecosystems its own way (trivy "pip", osv-scanner "PyPI"); purl types are the shared names.
+_PURL_TYPES = {
+    "pip": "pypi", "pypi": "pypi", "npm": "npm", "yarn": "npm", "pnpm": "npm", "nuget": "nuget", "dotnet-core": "nuget",
+    "go": "golang", "gomod": "golang", "gobinary": "golang", "golang": "golang", "maven": "maven", "jar": "maven",
+    "pom": "maven", "gradle": "maven", "cargo": "cargo", "crates.io": "cargo", "rubygems": "gem", "gem": "gem",
+    "bundler": "gem", "gemspec": "gem", "composer": "composer", "packagist": "composer", "pub": "pub", "hex": "hex",
+}
+
+
 def _package_key(finding: Finding) -> str:
-    """A finding's package identity for dedup: its purl without qualifiers when present, else ecosystem:name,
-    lowercased."""
+    """A finding's package identity for dedup, the same whichever tool reported it: purl type (or the ecosystem
+    mapped to one) and name, lowercased, without version or qualifiers. trivy gives a purl and osv-scanner only
+    ecosystem and name, so keying on the raw purl kept every advisory both tools found twice."""
     pkg = finding.package or {}
-    purl = pkg.get("purl")
-    if purl:
-        return str(purl).lower().split("?", 1)[0]
-    return f"{(pkg.get('ecosystem') or '').lower()}:{(pkg.get('name') or '').lower()}"
+    purl = str(pkg.get("purl") or "")
+    if purl.startswith("pkg:") and "/" in purl:
+        kind, _, rest = purl[4:].partition("/")
+        name = unquote(rest.split("?", 1)[0].split("#", 1)[0].rsplit("@", 1)[0])
+        kind = kind.lower()
+    else:
+        ecosystem = str(pkg.get("ecosystem") or "").lower()
+        kind, name = _PURL_TYPES.get(ecosystem, ecosystem), str(pkg.get("name") or "")
+    name = name.lower()
+    if kind == "maven":
+        name = name.replace("/", ":")
+    elif kind == "pypi":
+        name = re.sub(r"[-_.]+", "-", name)
+    return f"{kind}:{name}"
 
 
 def _dedup_key(finding: Finding, alias_map: dict[str, str]) -> tuple[str, ...]:
