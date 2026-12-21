@@ -849,6 +849,10 @@ def _s07_offline_tools() -> None:
     # what it checks and its `--version` output (so the Code Health toolchain digest) per container.
     assert "--skip-check-update" in TOOLS_BY_NAME["trivy"].command and "--skip-version-check" in TOOLS_BY_NAME["trivy"].command
     assert "--offline-vulnerabilities" in TOOLS_BY_NAME["osv-scanner"].command
+    # --offline-vulnerabilities only keeps the vulnerability data local: without --no-resolve, osv-scanner
+    # resolves some requirements.txt files through api.deps.dev, and with no network it exits 127 (seen when
+    # requirements.txt pinned flask==3.1.3, jinja2==3.1.6, requests==2.33.0, pyyaml==6.0.2).
+    assert "--no-resolve" in TOOLS_BY_NAME["osv-scanner"].command
     # A scan with no trivy database fails with the reason, never scans blind. Renamed: ratifyr's
     # _TRIVY_DB_GUARD / TRIVY_NO_DB are core._trivy_db_guard() / settings.TRIVY_NO_DB here.
     _guard = _trivy_db_guard()

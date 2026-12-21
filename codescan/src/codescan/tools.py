@@ -85,7 +85,7 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "osv-scanner", "Apache-2.0", True,
-        f"{_bin('osv-scanner')} scan source --recursive --no-ignore --offline-vulnerabilities --local-db-path {settings.OSV_DB_DIR} "
+        f"{_bin('osv-scanner')} scan source --recursive --no-ignore --offline-vulnerabilities --no-resolve --local-db-path {settings.OSV_DB_DIR} "
         "--config /dev/null --format json --output agent-work/osv.json .",
         "agent-work/osv.json", parse_osv, f"{_bin('osv-scanner')} --version",
         nothing_to_scan_marker="No package sources found",

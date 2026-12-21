@@ -47,7 +47,7 @@ from .scores import scan_data_status, vulnerability_data_as_of
 from .severity import SEVERITY_ORDER
 
 ROOT = Path("/src")
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 IMAGE = "ghcr.io/ratifyr/codescan"
 FINDINGS_MAX = 100
 RESULT_CHARS = 40_000  # under Claude Code's 50,000, past which a tool result is saved to a file instead
