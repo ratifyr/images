@@ -48,9 +48,20 @@ computer, with no internet, and never changes your files.
 
 ### In your AI assistant
 
-ratifyr codescan works inside Claude Code, GitHub Copilot, Cursor and other AI assistants. Ask "scan my
-code and fix the problems" and your assistant fixes what it finds, worst first. Ask "make a codescan
-report" for a page you can share.
+ratifyr codescan works inside Claude Code, GitHub Copilot, Cursor and other AI assistants. It gives your
+assistant two tools: **scan** finds the problems and says how to fix each one, and **report** makes a page
+you can open or share. Things you can ask:
+
+| Tool | Ask your assistant |
+|---|---|
+| scan | "Scan my code with ratifyr codescan and fix the problems." |
+| scan | "Use ratifyr codescan to scan only web/src." |
+| scan | "Check this project for leaked passwords or keys." |
+| scan | "Find libraries with known security holes and upgrade the ones that have a fix." |
+| scan | "Scan again to check the fixes worked." |
+| report | "Make a ratifyr codescan report." |
+| report | "Make a ratifyr codescan report for web/src only." |
+| report | "Make a ratifyr codescan report and tell me the three things to fix first." |
 
 With Docker Desktop running, in your project folder:
 

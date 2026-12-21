@@ -60,10 +60,19 @@ If your app gives up after a minute, set its tool time limit to 15 minutes.
 
 ## What you can ask
 
-- "Scan my code and fix the problems." ratifyr codescan checks the project and your assistant fixes what
-  it finds, worst first.
-- "Make a codescan report." Your assistant saves `codescan-report.html`, a page you can open in any
-  browser or share.
+**scan** checks the project (or one folder of it) and your assistant fixes what it finds, worst first:
+
+- "Scan my code with ratifyr codescan and fix the problems."
+- "Use ratifyr codescan to scan only web/src." (Name the folder from the top of your project.)
+- "Check this project for leaked passwords or keys."
+- "Find libraries with known security holes and upgrade the ones that have a fix."
+- "Scan again to check the fixes worked."
+
+**report** makes `codescan-report.html`, a page you can open in any browser or share:
+
+- "Make a ratifyr codescan report."
+- "Make a ratifyr codescan report for web/src only."
+- "Make a ratifyr codescan report and tell me the three things to fix first."
 
 A scan takes from under a minute on a small project to several minutes on a large one, and a report up to
 10 minutes, because your assistant scans and then writes the page. Asking for the report right after a scan
