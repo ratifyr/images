@@ -22,9 +22,9 @@ import os
 import sys
 from pathlib import Path
 
+from .report import MANIFEST
 from .report_text import round_half_up
 
-MANIFEST = Path("/opt/ratifyr/codescan/manifest.json")
 
 
 def _badge(result: dict) -> dict:

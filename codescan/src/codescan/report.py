@@ -17,9 +17,10 @@ Self-check: `python -m codescan.report`.
 from __future__ import annotations
 
 import base64
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from html import escape
 from importlib import resources
@@ -47,6 +48,11 @@ GENERATED_CHARS = 32
 STATUS = {"met": "met", "not_met": "not met", "not_measured": "not measured", "not_applicable": "n/a"}
 
 PRODUCT = "ratifyr codescan"
+# The codescan release: the report names it, the MCP server announces it. A release also sets it in
+# pyproject.toml and server.json (docs/MAINTAINING.md).
+VERSION = "1.0.4"
+# The image's manifest (built_at: the day this codescan image was built, with its vulnerability data).
+MANIFEST = Path("/opt/ratifyr/codescan/manifest.json")
 UNBRANDED_PRODUCT = "codescan"
 COMPANY = "Bancroftway Systems"
 COMPANY_URL = "https://bancroftway.com"
@@ -147,14 +153,36 @@ def scan_policy_block(code_health: Mapping[str, Any], note: str = POLICY_NOTE) -
     )
 
 
+def _when(generated_at: str) -> datetime:
+    """The report's generated_at as a time; now when it does not parse."""
+    try:
+        return datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return datetime.now(timezone.utc)
+
+
+def build_date() -> str | None:
+    """The day this codescan image was built (YYYY-MM-DD, from its manifest); None outside the image."""
+    try:
+        return date.fromisoformat(str(json.loads(MANIFEST.read_text(encoding="utf-8"))["built_at"])[:10]).isoformat()
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def update_notice(built: str | None, now: datetime) -> str | None:
+    """Past SCAN_DATA_MAX_AGE_DAYS, the line telling the user to update codescan; None otherwise."""
+    status = scan_data_status(built, now)
+    if not status or not status["notice"]:
+        return None
+    pull = " (docker pull ghcr.io/ratifyr/codescan)" if branded() else ""
+    return (f"This codescan build is {status['age_days']} days old. Update it{pull} "
+            "for the latest checks and vulnerability data.")
+
+
 def scan_data_context(code_health: Mapping[str, Any], generated_at: str) -> list[dict[str, str]]:
     """The context row stating the vulnerability data's date -- and its age, once past
     SCAN_DATA_MAX_AGE_DAYS at the time the report was generated. [] when the scan recorded none."""
-    try:
-        when = datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
-    except (AttributeError, ValueError):
-        when = datetime.now(timezone.utc)
-    status = scan_data_status(code_health.get("vulnerability_data_as_of"), when)
+    status = scan_data_status(code_health.get("vulnerability_data_as_of"), _when(generated_at))
     if status is None:
         return []
     value = f"as of {status['as_of']}" + (f" ({status['age_days']} days old)" if status["notice"] else "")
@@ -327,9 +355,12 @@ def build_report(result: Mapping[str, Any], *, project: str, generated_at: str) 
                          generated_at=generated_at)
     if (policy := scan_policy_block(section)) is not None:
         view["scan_policy"] = policy
+    built = build_date()
     return {
         "header": {"project": display_code(project, PROJECT_CHARS), "files": section["files"] or 0,
-                   "generated_at": display_plain(generated_at, GENERATED_CHARS)},
+                   "generated_at": display_plain(generated_at, GENERATED_CHARS),
+                   "made_by": f"{PRODUCT if branded() else UNBRANDED_PRODUCT} {VERSION}" + (f", built {built}" if built else ""),
+                   "update_notice": update_notice(built, _when(generated_at))},
         "scores": [{"label": view["label"], "score": view["score"], "status": view["status"], "basis": view["basis"]}],
         "categories": {"code_health": view},
         "measured_note": MEASURED_NOTE,
@@ -432,7 +463,15 @@ def _demo() -> None:
     assert page.isascii() and "<title>Code Health report &#183; ratifyr codescan &#8212; Bancroftway Systems</title>" in page, page[:600]
     assert "<p>ratifyr codescan &#183; Built by Bancroftway Systems &#183; &#169; 2026</p>" in page
     assert '<span class="wordmark">ratifyr codescan</span>' in page and 'alt="Bancroftway Systems"' in page
-    assert "<li><code>demo</code> &#183; 42 files scanned &#183; generated 2026-12-20T09:30:00Z</li>" in page
+    assert "<li><code>demo</code> &#183; 42 files scanned &#183; generated 2026-12-20T09:30:00Z by ratifyr codescan " + VERSION in page
+    with patch(f"{__name__}.build_date", return_value="2026-12-19"):
+        fresh = report_html(_demo_result("x", 1), project="demo", now=_DEMO_NOW)
+    assert f"by ratifyr codescan {VERSION}, built 2026-12-19</li>" in fresh and "codescan build is" not in fresh
+    with patch(f"{__name__}.build_date", return_value="2026-12-01"):
+        old = report_html(_demo_result("x", 1), project="demo", now=_DEMO_NOW)
+    assert ("<li>This codescan build is 19 days old. Update it (docker pull ghcr.io/ratifyr/codescan) "
+            "for the latest checks and vulnerability data.</li>") in old, old
+    assert update_notice("2026-12-13", _DEMO_NOW) is None and update_notice(None, _DEMO_NOW) is None
     assert "<li>[high] x 0 @ <code>src/x/f0.py:0</code></li>" in page and "<li>+2 more</li>" in page
     assert "<td>Code Health</td><td>" in page and MEASURED_NOTE in page
     assert "<li>No open issues</li>" in report_html(_demo_result("x", 0), now=_DEMO_NOW)

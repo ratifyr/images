@@ -6,7 +6,10 @@
 #}
 <h2>Code Health report</h2>
 <ul>
-<li><code>{{ r.header.project }}</code> · {{ r.header.files }} files scanned · generated {{ r.header.generated_at }}</li>
+<li><code>{{ r.header.project }}</code> · {{ r.header.files }} files scanned · generated {{ r.header.generated_at }} by {{ r.header.made_by }}</li>
+{% if r.header.update_notice %}
+<li>{{ r.header.update_notice }}</li>
+{% endif %}
 </ul>
 <h3>Scores</h3>
 <table>

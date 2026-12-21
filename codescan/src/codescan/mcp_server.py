@@ -47,7 +47,7 @@ from .scores import scan_data_status, vulnerability_data_as_of
 from .severity import SEVERITY_ORDER
 
 ROOT = Path("/src")
-VERSION = "1.0.4"
+VERSION = report.VERSION
 IMAGE = "ghcr.io/ratifyr/codescan"
 FINDINGS_MAX = 100
 RESULT_CHARS = 40_000  # under Claude Code's 50,000, past which a tool result is saved to a file instead
@@ -229,9 +229,12 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
                                    key=lambda kv: -SEVERITY_ORDER.index(kv[0]) if kv[0] in SEVERITY_ORDER else 1)),
         "code_health": _code_health(category),
         "vulnerability_data": as_of,
+        "codescan": {"version": VERSION, "built": report.build_date()},
     }
     if stale:
         summary["vulnerability_data_hint"] = stale
+    if update := report.update_notice(summary["codescan"]["built"], now):
+        summary["codescan_update_hint"] = update + " Tell the user."
     if section["degraded"]:
         summary["failed_tools"] = [
             {"tool": t["name"], "why": _text(t.get("notes"), PROBLEM_CHARS)}
@@ -382,6 +385,7 @@ def main(root: Path = ROOT) -> int:
 def _demo() -> None:
     """Self-check of what the assistant reads: fix texts, order, caps, the folder guard (no scan, no server)."""
     import tempfile
+    from unittest.mock import patch
 
     from .report import _DEMO_NOW, _demo_result
 
@@ -418,6 +422,10 @@ def _demo() -> None:
     stale = scan_view(_demo_result("z", 0, as_of="2026-11-01"), _DEMO_NOW)
     assert stale["findings"] == [] and stale["next_step"].startswith("Nothing to fix")
     assert f"docker pull {IMAGE}" in stale["summary"]["vulnerability_data_hint"]
+    assert stale["summary"]["codescan"]["version"] == VERSION and "codescan_update_hint" not in stale["summary"]
+    with patch.object(report, "build_date", return_value="2026-12-01"):
+        old = scan_view(_demo_result("z", 0), _DEMO_NOW)["summary"]
+    assert old["codescan"]["built"] == "2026-12-01" and "19 days old" in old["codescan_update_hint"], old
     assert "minified_files_not_linted" not in stale["summary"]
     built = _demo_result("z", 0)
     built["files"]["generated"] = [f"web/dist/b{i}.js" for i in range(7)]
