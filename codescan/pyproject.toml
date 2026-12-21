@@ -13,7 +13,7 @@ dependencies = ["jinja2>=3.1"]
 mcp = ["mcp>=1.30"]
 
 [build-system]
-requires = ["uv_build>=0.14.0,<0.15"]
+requires = ["uv_build>=0.13.9,<0.15"]  # >= the oldest uv ratifyr builds with (its agent Dockerfile): uv then builds directly, no download
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
