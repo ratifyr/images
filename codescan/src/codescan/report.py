@@ -59,6 +59,10 @@ MANIFEST = Path("/opt/ratifyr/codescan/manifest.json")
 # The issue table: the worst findings first, each slot clipped (the page goes to the assistant whole).
 ISSUES_MAX = 15
 ISSUE_PROBLEM_CHARS, ISSUE_WHERE_CHARS, ISSUE_FIX_CHARS = 100, 80, 140
+# Score gauges: the arc's colour runs red (0) through amber (50) to green (100), from ratifyr's status
+# tokens (danger, warning-soft, success).
+GAUGE_STOPS = ((0, (0xB0, 0x1E, 0x3C)), (50, (0xE9, 0xB9, 0x49)), (100, (0x23, 0x7A, 0x4A)))
+_GAUGE_R = 52
 SEVERITY_ICON = {"critical": "\U0001F534", "high": "\U0001F7E0", "medium": "\U0001F7E1", "low": "\U0001F535", "info": "\u26AA"}
 UNBRANDED_PRODUCT = "codescan"
 COMPANY = "Bancroftway Systems"
@@ -203,6 +207,39 @@ def issues_block(result: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def gauge_color(score: float) -> str:
+    """The colour for a 0-100 score on the red-amber-green scale (GAUGE_STOPS), as #RRGGBB."""
+    score = max(0.0, min(100.0, float(score)))
+    for (lo, a), (hi, b) in zip(GAUGE_STOPS, GAUGE_STOPS[1:]):
+        if score <= hi:
+            t = (score - lo) / (hi - lo)
+            return "#" + "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(a, b))
+    return "#%02X%02X%02X" % GAUGE_STOPS[-1][1]
+
+
+def gauges_html(model: Mapping[str, Any]) -> str:
+    """The row of circular gauges at the top of the page: the Code Health score, then each scored leg
+    (Security, Complexity, Duplication, Maintainability), from build_report's model. Inline SVG with
+    presentation attributes only (no script, no style attribute); an unmeasured score shows "n/a"."""
+    items = [(s["label"], s["score"] if s["status"] == "measured" else None) for s in model["scores"]]
+    items += [(row["label"], row["score"] if row["status"] == "measured" else None)
+              for row in model["categories"]["code_health"]["rows"] if row.get("scored")]
+    circ = 2 * 3.141592653589793 * _GAUGE_R
+    out = []
+    for label, score in items:
+        shown = "n/a" if score is None else str(round(score))
+        arc = "" if not score else (
+            f'<circle cx="60" cy="60" r="{_GAUGE_R}" fill="none" stroke="{gauge_color(score)}" stroke-width="12" '
+            f'stroke-linecap="round" stroke-dasharray="{circ * min(score, 100) / 100:.1f} {circ:.1f}" transform="rotate(-90 60 60)"/>')
+        out.append(
+            f'<div class="gauge"><svg viewBox="0 0 120 120" width="96" height="96" role="img" '
+            f'aria-label="{escape(str(label))}: {shown} of 100">'
+            f'<circle cx="60" cy="60" r="{_GAUGE_R}" fill="none" stroke="#E5E0D5" stroke-width="12"/>{arc}'
+            f'<text x="60" y="70" text-anchor="middle" font-size="30" font-weight="700" fill="#1A2332">{shown}</text>'
+            f"</svg><span>{escape(str(label))}</span></div>")
+    return f'<div class="gauges">{"".join(out)}</div>\n'
+
+
 def score_bar(score: object) -> str:
     """A 0-100 score as ten blocks, filled to the nearest ten."""
     filled = max(0, min(10, round(score / 10))) if isinstance(score, int | float) else 0
@@ -314,6 +351,8 @@ CSS = (
     ".divider{width:1px;height:2rem;background:rgba(185,179,166,0.6)}"
     ".wordmark{font-size:1rem;font-weight:600;letter-spacing:-0.02em;line-height:1}"
     "main{padding:16px 20px;max-width:64rem}"
+    ".gauges{display:flex;flex-wrap:wrap;gap:12px 32px;padding:16px 20px;border-bottom:1px solid #B9B3A6;background:#FFFFFF}"
+    ".gauge{display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:600;font-size:13px}"
     "h2{font-size:20px;margin:0 0 8px}"
     "h3{font-size:16px;margin:20px 0 6px;padding:0 0 4px 8px;border-bottom:1px solid #B9B3A6;border-left:3px solid #B5431F}"
     "table{border-collapse:collapse;margin:6px 0;width:100%;background:#FFFFFF}"
@@ -328,12 +367,13 @@ CSS = (
 
 
 def standalone_html(fragment: str, product: str, *, home: str, links: Sequence[tuple[str, str]], year: int,
-                    title: str = "Code Health report") -> str:
+                    title: str = "Code Health report", banner: str = "") -> str:
     """A report fragment in a self-contained page: a CSP that allows no script, no network and no form,
     the Bancroftway lockup and the product wordmark top-left, and the attribution footer (DESIGN.md
     section 21: "<product> · Built by Bancroftway Systems · © <year>", with `links`). Unbranded copy:
     the wordmark and fragment only. Pure ASCII (anything else as a character reference), so a shell
-    redirect in any encoding writes a file every browser reads correctly."""
+    redirect in any encoding writes a file every browser reads correctly. `banner`: trusted page HTML
+    (codescan's gauges) between the header and the fragment."""
     light, dark = _brand_file("lockup-light.svg"), _brand_file("lockup-dark.svg")
     if light is not None and dark is not None:
         top = (f'<header class="top"><a class="brand" href="{escape(home)}"><span class="crop">'
@@ -351,7 +391,7 @@ def standalone_html(fragment: str, product: str, *, home: str, links: Sequence[t
         f"<meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
         f"<title>{escape(page_title)}</title>\n<style>{CSS}</style>\n</head>\n<body>\n"
-        f"{top}<main>\n{fragment}\n</main>\n{bottom}</body>\n</html>\n"
+        f"{top}{banner}<main>\n{fragment}\n</main>\n{bottom}</body>\n</html>\n"
     )
     return page.encode("ascii", "xmlcharrefreplace").decode("ascii")
 
@@ -424,7 +464,7 @@ def report_html(result: Mapping[str, Any], *, project: str = "project", now: dat
     when = now or datetime.now(timezone.utc)
     report = build_report(result, project=project, generated_at=when.strftime("%Y-%m-%dT%H:%M:%SZ"))
     product = PRODUCT if branded() else UNBRANDED_PRODUCT
-    return standalone_html(render_html(report), product, home=HOME, links=LINKS, year=when.year)
+    return standalone_html(render_html(report), product, home=HOME, links=LINKS, year=when.year, banner=gauges_html(report))
 
 
 # --- self-check -------------------------------------------------------------------------------
@@ -433,7 +473,8 @@ _FRAGMENT_MAX = 18_000  # every slot at its cap with worst-case text (sized from
 _PAGE_MAX = 34_000  # the fragment plus the stylesheet and both lockups; CJK text as character references.
 # Under mcp_server.RESULT_CHARS: the report tool hands the page to the assistant whole.
 _FRAGMENT_TAGS = frozenset({"h2", "h3", "table", "tr", "th", "td", "ul", "li", "b", "i", "code", "a", "details", "summary"})
-_PAGE_TAGS = _FRAGMENT_TAGS | {"html", "head", "meta", "title", "style", "body", "header", "span", "img", "main", "footer", "p", "nav"}
+_PAGE_TAGS = _FRAGMENT_TAGS | {"html", "head", "meta", "title", "style", "body", "header", "span", "img", "main", "footer", "p", "nav",
+                               "div", "svg", "circle", "text"}
 
 
 def _demo_result(text: str = "x", n: int = 3, *, scoped: Sequence[Mapping[str, Any]] = (), as_of: str = "2026-12-18") -> dict[str, Any]:
@@ -507,6 +548,12 @@ def _demo() -> None:
             "for the latest checks and vulnerability data.</li>") in old, old
     assert update_notice("2026-12-13", _DEMO_NOW) is None and update_notice(None, _DEMO_NOW) is None
     assert "<td>Code Health</td><td>&#9608;" in page and MEASURED_NOTE in page and score_bar(54) == "\u2588" * 5 + "\u2591" * 5
+    assert page.index('<div class="gauges">') < page.index("<main>") and page.count('<div class="gauge">') == 5
+    for label in ("Code Health", "Security", "Complexity", "Duplication", "Maintainability"):
+        assert f'aria-label="{label}: ' in page and f"<span>{label}</span>" in page, label
+    assert (gauge_color(0), gauge_color(50), gauge_color(100), gauge_color(25)) == ("#B01E3C", "#E9B949", "#237A4A", "#CC6C42")
+    assert "aria-label=\"Security: n/a of 100\"" in gauges_html({"scores": [], "categories": {"code_health": {"rows": [
+        {"label": "Security", "score": None, "status": "not_measured", "scored": True}]}}})
     assert "<li>&#128992; 5 high</li>" in page and "<h3>Fix these first</h3>" in page
     assert "<tr><td>&#128992;&#160;high</td><td>x 0 at <code>src/x/f0.py</code></td><td>x fix 0.</td></tr>" in page, page
     assert "<tr><td>&#128992;&#160;high</td><td>x 1 at <code>src/x/f1.py:1</code></td><td>x fix 1.</td></tr>" in page
