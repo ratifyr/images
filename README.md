@@ -28,6 +28,22 @@ scans) and the ratifyr sandbox composes them (`FROM toolchain` plus `COPY --from
 them. **No tool is installed twice** across the images: a tool lives in exactly one image and the
 others receive it by `COPY --from` (`scripts/check-no-duplicate-tools.sh` enforces it).
 
+## codescan in your AI assistant (MCP)
+
+codescan runs as an MCP server for Claude Code, GitHub Copilot (VS Code), Cursor and other assistants.
+Ask "scan my code and fix the problems": codescan checks the project offline and the assistant fixes what
+it finds, worst first. Ask "make a codescan report": the assistant saves the branded report as
+`codescan-report.html`. In Claude Code, run this in your project folder (Docker Desktop running):
+
+```
+docker pull ghcr.io/ratifyr/codescan
+claude mcp add --scope project codescan -- docker run -i --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan mcp
+```
+
+Setup for every app: [codescan/MCP.md](codescan/MCP.md). Listed in the official
+[MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.ratifyr/codescan) as
+`io.github.ratifyr/codescan`.
+
 | Image | Holds | Status |
 |---|---|---|
 | `scanbase` | trivy + DB, syft, grype + DB, cosign | built here |
