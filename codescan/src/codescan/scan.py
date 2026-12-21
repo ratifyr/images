@@ -62,13 +62,15 @@ TOOL_TIMEOUT_SECONDS = int(os.environ.get("CODESCAN_TOOL_TIMEOUT_SECONDS", "1800
 CONCURRENCY = int(os.environ.get("CODESCAN_CONCURRENCY", "0"))
 # Build output that a minifier wrote is no code a person can fix, and linting it is slow (one 3.8 MB bundle
 # kept eslint busy for over 20 minutes). The code scanners skip it: a source map, or a script or stylesheet of
-# 4 KiB or more with at most 20 lines of 250 characters or fewer in the whole file (a licence header, a source
-# map comment; hand-written code has far more). The secret and package scanners still read every file: a key
-# baked into a committed bundle is a real leak. ponytail: up to 20 short lines hidden in a bundle escape the
-# code scanners (never the secret scanners); count lines per KiB if that ever matters.
+# 4 KiB or more whose lines of 250 characters or fewer number at most 20, or one per 2 KiB of the whole file
+# (licence comments and embedded text: a real 3.8 MB bundle had 828; hand-written code has a short line every
+# 40 or so bytes). The secret and package scanners still read every file: a key baked into a committed bundle
+# is a real leak. ponytail: readable code within that allowance escapes the code scanners (never the secret
+# scanners); judge each line's shape instead if that ever matters.
 _MINIFIABLE_SUFFIXES = (".js", ".mjs", ".cjs", ".css")
 _MINIFIED_SHORT_LINE_CHARS = 250
 _MINIFIED_MAX_SHORT_LINES = 20
+_MINIFIED_BYTES_PER_SHORT_LINE = 2048
 _MINIFIED_MIN_BYTES = 4096
 # The scanners that read every file, minified build output included.
 _FULL_TREE_TOOLS = frozenset({"gitleaks", "trivy", "osv-scanner", "syft"})
@@ -99,16 +101,18 @@ class Prepared:
 
 def is_generated(rel: str, data: bytes) -> bool:
     """True for build output a minifier wrote, judged on the whole file (`data`): a source map, or a script
-    or stylesheet of _MINIFIED_MIN_BYTES or more with at most _MINIFIED_MAX_SHORT_LINES short lines."""
+    or stylesheet of _MINIFIED_MIN_BYTES or more with at most max(_MINIFIED_MAX_SHORT_LINES, one per
+    _MINIFIED_BYTES_PER_SHORT_LINE bytes) short lines."""
     if rel.endswith(".map"):
         return True
     if not rel.endswith(_MINIFIABLE_SUFFIXES) or len(data) < _MINIFIED_MIN_BYTES:
         return False
+    allowed = max(_MINIFIED_MAX_SHORT_LINES, len(data) // _MINIFIED_BYTES_PER_SHORT_LINE)
     short = 0
     for line in data.split(b"\n"):
         if len(line) <= _MINIFIED_SHORT_LINE_CHARS:
             short += 1
-            if short > _MINIFIED_MAX_SHORT_LINES:
+            if short > allowed:
                 return False
     return True
 
@@ -509,8 +513,10 @@ if __name__ == "__main__":
     header = b"/*! licence */\n" * 5
     assert is_generated("web/dist/vendor.js", header + b"var a=1;" * 1000)  # a licence header is allowed
     assert not is_generated("web/dist/index.js", ("const a = 1;\n" * 700).encode())  # ordinary code
+    # a real bundle's licence comments and embedded text (828 short lines in 3.8 MB) do not make it hand-written
+    assert is_generated("web/dist/index-big.js", (b"x" * 4000 + b"\n" + b"/* l */\n" * 1) * 900)
     # a long first line does not hide readable code after it (the whole file is judged)
-    assert not is_generated("evil.js", b"var a=1;" * 9000 + b"\n" + b"steal(document.cookie);\n" * 30)
+    assert not is_generated("evil.js", b"var a=1;" * 9000 + b"\n" + b"steal(document.cookie);\n" * 3000)
     assert not is_generated("tiny.min.js", b"x" * 100)  # too small to judge
     assert not is_generated("data/report.json", b"x" * 9000)  # only scripts and stylesheets
     assert is_generated("site.css", b".a{color:red}" * 400)
