@@ -56,6 +56,16 @@ _SCANNER_CONFIG_FILES: frozenset[str] = frozenset({
 _PLATFORM_SEMGREPIGNORE = "/agent-work/\ntest/\ntests/\n*_test.go\n*.min.js\n"
 
 TOOL_TIMEOUT_SECONDS = int(os.environ.get("CODESCAN_TOOL_TIMEOUT_SECONDS", "1800"))
+# How many scanners run at once; 0 (the default) starts them all together, so a scan takes about as long as
+# its slowest scanner. Lower it on a machine whose Docker has little memory (a scanner the kernel kills for
+# memory is reported as "out of memory").
+CONCURRENCY = int(os.environ.get("CODESCAN_CONCURRENCY", "0"))
+# Build output that a minifier wrote is no code a person can fix, and linting it is slow (one 3.8 MB bundle
+# kept eslint busy for over 20 minutes): a source map, or a script or stylesheet whose first 64 KiB average
+# more than this many characters per line, is not copied. Hand-written code stays far below it.
+_MINIFIABLE_SUFFIXES = (".js", ".mjs", ".cjs", ".css")
+_MINIFIED_MEAN_LINE_CHARS = 250
+_MINIFIED_MIN_BYTES = 4096
 _GIT = shutil.which("git") or "/usr/bin/git"
 # A scanner killed by the kernel (SIGKILL, almost always the out-of-memory killer): sh reports 137.
 _KILLED_EXIT_CODES = frozenset({137, -9})
@@ -72,11 +82,23 @@ class ScanStopped(RuntimeError):
 @dataclass(frozen=True)
 class Prepared:
     """What prepare copied: the repo-relative paths, the ones git does not track (None: no usable git
-    checkout, so unknown), and how many files could not be read."""
+    checkout, so unknown), how many files could not be read, and how many minified or source-map files
+    were left out."""
 
     paths: list[str]
     untracked: frozenset[str] | None
     unreadable: int
+    generated: int = 0
+
+
+def is_generated(rel: str, head: bytes) -> bool:
+    """True for build output a minifier wrote: a source map, or a script or stylesheet whose `head` (its
+    first bytes) averages more than _MINIFIED_MEAN_LINE_CHARS characters per line."""
+    if rel.endswith(".map"):
+        return True
+    if not rel.endswith(_MINIFIABLE_SUFFIXES) or len(head) < _MINIFIED_MIN_BYTES:
+        return False
+    return len(head) / (head.count(b"\n") + 1) > _MINIFIED_MEAN_LINE_CHARS
 
 
 def _git_env() -> dict[str, str]:
@@ -173,12 +195,13 @@ def _listing(src: Path, top: Path | None) -> tuple[list[str], frozenset[str] | N
     return _contained(src, listing[0]), listing[1]
 
 
-def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int]:
+def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int, int]:
     """Copy each listed regular file (never a symlink) from `src` into `work`: (the copied paths, how many
-    could not be read). A file the container's user may not read is skipped and counted, never fatal.
-    Raises ScanStopped when kill_running() stops the scan meanwhile."""
+    could not be read, how many were minified build output and left out). A file the container's user may
+    not read is skipped and counted, never fatal. Raises ScanStopped when kill_running() stops the scan
+    meanwhile."""
     copied: list[str] = []
-    unreadable = 0
+    unreadable = generated = 0
     for rel in paths:
         if _STOPPED.is_set():
             raise ScanStopped
@@ -187,13 +210,18 @@ def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int]:
             continue
         dest = work / rel
         try:
+            if rel.endswith((".map", *_MINIFIABLE_SUFFIXES)):
+                with full.open("rb") as f:
+                    if is_generated(rel, f.read(65536)):
+                        generated += 1
+                        continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(full, dest)
         except OSError:
             unreadable += 1
             continue
         copied.append(rel)
-    return copied, unreadable
+    return copied, unreadable, generated
 
 
 def file_list(src: Path, top: Path | None = None) -> list[str]:
@@ -212,14 +240,14 @@ def prepare(src: Path, work: Path, top: Path | None = None) -> Prepared:
     kept = [p for p in paths
             if p.rsplit("/", 1)[-1] not in _SCANNER_CONFIG_FILES
             and not any(p.startswith(f"{d}/") for d in drop)]
-    copied, unreadable = _copy(src, work, kept)
+    copied, unreadable, generated = _copy(src, work, kept)
     if not copied:
         why = f" ({unreadable} could not be read)" if unreadable else ""
         raise NoFilesError(f"codescan sees no files in {src}{why}. Check which folder your app shares with codescan.")
     (work / ".semgrepignore").write_text(_PLATFORM_SEMGREPIGNORE, encoding="utf-8")
     (work / "agent-work" / "jscpd").mkdir(parents=True, exist_ok=True)
     untracked = new & frozenset(copied) if new is not None else None
-    return Prepared(copied, untracked, unreadable)
+    return Prepared(copied, untracked, unreadable, generated)
 
 
 _RUNNING: set[subprocess.Popen[str]] = set()
@@ -359,7 +387,7 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
         root.mkdir()
         prepared = prepare(src, root, top)
         results = []
-        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        with ThreadPoolExecutor(max_workers=concurrency or len(selected)) as pool:
             futures = {pool.submit(run_one, s, root): s.name for s in selected}
             for future in as_completed(futures):
                 results.append(future.result())
@@ -404,7 +432,7 @@ def code_health(findings: list[Finding], runs: Sequence[Mapping[str, Any]], metr
 
 
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
-         severity_floor: str | None = None, concurrency: int = 3,
+         severity_floor: str | None = None, concurrency: int | None = None,
          exceptions: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] = ((), ()),
          on_tool_done: Callable[[str, int, int], None] | None = None, top: Path | None = None) -> dict[str, Any]:
     """Scan one tree: the result document (tools, Code Health findings, gating findings, scope rows, metrics,
@@ -415,7 +443,8 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
     if floor not in SEVERITY_ORDER[1:]:  # meets_or_exceeds is False for an unknown name: nothing would gate
         raise ValueError(f"severity floor {floor!r} is not one of {', '.join(SEVERITY_ORDER[1:])}")
     selected = [TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
-    runs, findings, fragments, direct, prepared = _run_tools(src, selected, concurrency, on_tool_done, top)
+    workers = CONCURRENCY if concurrency is None else concurrency
+    runs, findings, fragments, direct, prepared = _run_tools(src, selected, workers, on_tool_done, top)
     sets = _finding_sets(findings, policy, floor, direct, exceptions[0])
     health, gating = sets["health"], sets["gating"]
     metrics = _assemble_metrics(fragments)
@@ -432,7 +461,7 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "health": code_health(health, runs, metrics),
         "exceptions": disclosure(sets["excepted"], exceptions[1]),
         "files": {
-            "scanned": len(prepared.paths), "unreadable": prepared.unreadable,
+            "scanned": len(prepared.paths), "unreadable": prepared.unreadable, "generated": prepared.generated,
             "top_level": sorted({p.split("/", 1)[0] for p in prepared.paths})[:20],
             "git": prepared.untracked is not None,  # untracked: the files with a finding git does not track
             "untracked": (sorted(prepared.untracked & {f.file for f in [*health, *gating]})
@@ -441,3 +470,13 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "summary": {"findings": len(health), "gating": len(gating), "by_severity": dict(Counter(f.severity for f in health)),
                     "degraded": degraded, "deduped": sets["collapsed"], "all_findings": sets["total"]},
     }
+
+
+if __name__ == "__main__":
+    assert is_generated("web/dist/app.js.map", b"")
+    assert is_generated("web/dist/index-Kr8bCr8H.js", b"var a=1;" * 1000)  # 8000 characters, one line
+    assert not is_generated("web/dist/index.js", ("const a = 1;\n" * 700).encode())  # ordinary code
+    assert not is_generated("tiny.min.js", b"x" * 100)  # too small to judge
+    assert not is_generated("data/report.json", b"x" * 9000)  # only scripts and stylesheets
+    assert is_generated("site.css", b".a{color:red}" * 400)
+    print("scan self-check: all assertions passed")

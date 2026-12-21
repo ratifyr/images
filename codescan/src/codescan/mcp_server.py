@@ -47,7 +47,7 @@ from .scores import scan_data_status, vulnerability_data_as_of
 from .severity import SEVERITY_ORDER
 
 ROOT = Path("/src")
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 IMAGE = "ghcr.io/ratifyr/codescan"
 FINDINGS_MAX = 100
 RESULT_CHARS = 40_000  # under Claude Code's 50,000, past which a tool result is saved to a file instead
@@ -60,10 +60,11 @@ RULE_CHARS = 200  # semgrep ids run past 140; clipped in the middle, since the e
 REPORT_COMMAND = f"docker run --rm --network none -v .://src:ro {IMAGE} scan --format html > codescan-report.html"
 
 INSTRUCTIONS = (
-    "codescan checks the user's project for security problems (vulnerable packages, leaked secrets, risky "
-    "code, insecure configuration) and messy code (complexity, duplication, missing docs). Use `scan` when the "
-    "user asks to check, scan or secure their code, and after a batch of fixes to confirm them. Use `report` "
-    "when the user wants the codescan report to read or share. A scan takes a few minutes."
+    "ratifyr codescan checks the user's project for security problems (vulnerable packages, leaked secrets, "
+    "risky code, insecure configuration) and messy code (complexity, duplication, missing docs). Use `scan` when "
+    "the user asks to check, scan or secure their code, and after a batch of fixes to confirm them. Use `report` "
+    "when the user wants the codescan report to read or share. Before calling either, tell the user how long it "
+    "may take: a scan from under a minute to a few minutes on a large project, a report up to 10 minutes."
 )
 NEXT_STEP = (
     "Fix security findings first, worst first. For messy-code findings (complexity, duplication, docs), "
@@ -238,6 +239,8 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
         ]
     if files.get("unreadable"):
         summary["unreadable_files"] = files["unreadable"]
+    if files.get("generated"):
+        summary["minified_files_skipped"] = files["generated"]
     return summary
 
 
@@ -299,18 +302,20 @@ def build_server() -> FastMCP:  # type: ignore[type-arg]
 
     @server.tool(title="Scan code", annotations=ToolAnnotations(title="Scan code", **hints), structured_output=False)
     async def scan(ctx: Context, path: Annotated[str | None, Field(description=_PATH)] = None) -> str:  # type: ignore[type-arg]
-        """Checks your code for security problems and messy code, and tells you how to fix each one. Takes a
-        few minutes. `path`: a folder inside the project to scan instead of all of it (e.g. "src/api")."""
+        """Checks your code for security problems and messy code, and tells you how to fix each one. Takes from
+        under a minute to a few minutes on a large project; tell the user before calling. `path`: a folder inside
+        the project to scan instead of all of it (e.g. "src/api")."""
         target = _target(path)
         result = await _scan(target, ctx)
         folder = target.relative_to(ROOT.resolve()).as_posix()
         return json.dumps(scan_view(result, datetime.now(timezone.utc), "" if folder == "." else folder))
 
-    @server.tool(name="report", title="Make the codescan report",
-                 annotations=ToolAnnotations(title="Make the codescan report", **hints), structured_output=False)
+    @server.tool(name="report", title="Make the ratifyr codescan report",
+                 annotations=ToolAnnotations(title="Make the ratifyr codescan report", **hints), structured_output=False)
     async def report_tool(ctx: Context, path: Annotated[str | None, Field(description=_PATH)] = None) -> list[TextContent]:  # type: ignore[type-arg]
-        """Makes the ratifyr codescan report: a web page you can open or share. Reuses the last scan when no
-        file changed since. `path`: a folder inside the project to report on instead of all of it."""
+        """Makes the ratifyr codescan report: a web page you can open or share. Can take up to 10 minutes on a
+        large project (it scans first unless the last scan is still current); tell the user before calling.
+        `path`: a folder inside the project to report on instead of all of it."""
         target = _target(path)
         cached = _LAST.get("result") if _LAST.get("key") == await anyio.to_thread.run_sync(_fingerprint, target) else None
         result = cached or await _scan(target, ctx)
