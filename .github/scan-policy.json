@@ -52,8 +52,8 @@
     {
       "tool": "bandit",
       "rule_id": "B404",
-      "paths": ["codescan/src/codescan/scan.py", "imagescan/src/imagescan/__main__.py", "scripts/drift-pins.py"],
-      "reason": "Flags any import of subprocess. Running scanners is what these modules do; every call is covered by the B603 scope's reason."
+      "paths": ["codescan/src/codescan/scan.py", "codescan/src/codescan/smoke_mcp.py", "imagescan/src/imagescan/__main__.py", "scripts/drift-pins.py"],
+      "reason": "Flags any import of subprocess. Running scanners is what these modules do (codescan's L1 smoke starts the MCP server, git and python, fixed argv); every call is covered by the B603 scope's reason."
     },
     {
       "tool": "bandit",
