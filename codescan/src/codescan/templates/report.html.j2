@@ -10,15 +10,37 @@
 {% if r.header.update_notice %}
 <li>{{ r.header.update_notice }}</li>
 {% endif %}
+{% if r.issues.counts %}
+<li>{% for n in r.issues.counts %}{{ n.icon }} {{ n.count }} {{ n.severity }}{% if not loop.last %} · {% endif %}{% endfor %}</li>
+{% endif %}
 </ul>
 <h3>Scores</h3>
 <table>
 <tr><th>Category</th><th>Score</th><th>Basis</th></tr>
 {% for s in r.scores %}
-<tr><td>{{ s.label }}</td><td>{{ s.score if s.status == "measured" else STATUS[s.status] }}</td><td>{{ s.basis }}</td></tr>
+<tr><td>{{ s.label }}</td><td>{% if s.status == "measured" %}{{ s.bar }} {{ s.score }}{% else %}{{ STATUS[s.status] }}{% endif %}</td><td>{{ s.basis }}</td></tr>
 {% endfor %}
 </table>
+<h3>Fix these first</h3>
+{% if r.issues.rows %}
+<table>
+<tr><th>Severity</th><th>Problem</th><th>What to do</th></tr>
+{% for i in r.issues.rows %}
+<tr><td>{{ i.severity }}</td><td>{{ i.problem }} at <code>{{ i.where }}</code></td><td>{{ i.fix }}</td></tr>
+{% endfor %}
+</table>
+{% if r.issues.more %}
+<ul>
+<li>+{{ r.issues.more }} more. A codescan scan lists them all.</li>
+</ul>
+{% endif %}
+{% else %}
+<ul>
+<li>No open issues</li>
+</ul>
+{% endif %}
 {% set key = "code_health" %}
+{% set own_issue_table = true %}
 {% set c = r.categories.code_health %}
 {% include "category.html.j2" %}
 <ul>

@@ -40,9 +40,8 @@ from mcp.types import TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import report
-from .core import SECURITY_CATEGORIES
-from .redaction import redact_text
-from .report_text import clean_text, clip, clip_middle
+from .findings import FILE_CHARS, PROBLEM_CHARS, RULE_CHARS, findings_view, fix_text, in_folder, repo_text, rule_text
+from .report_text import clean_text, clip_middle
 from .scores import scan_data_status, vulnerability_data_as_of
 from .severity import SEVERITY_ORDER
 
@@ -51,10 +50,6 @@ VERSION = report.VERSION
 IMAGE = "ghcr.io/ratifyr/codescan"
 FINDINGS_MAX = 100
 RESULT_CHARS = 40_000  # under Claude Code's 50,000, past which a tool result is saved to a file instead
-PROBLEM_CHARS = 300
-FIX_CHARS = 400
-FILE_CHARS = 200
-RULE_CHARS = 200  # semgrep ids run past 140; clipped in the middle, since the end tells rules apart
 # `.://src:ro` and no path after `scan` (it defaults to /src): Git Bash, Claude Code's shell on Windows,
 # rewrites `.:/src:ro` and a bare `/src` argument into Windows paths; `//src` passes through every shell.
 REPORT_COMMAND = f"docker run --rm --network none -v .://src:ro {IMAGE} scan --format html > codescan-report.html"
@@ -111,77 +106,6 @@ def _fingerprint(target: Path) -> str:
 # --- what the assistant reads ------------------------------------------------------------------
 
 
-def _text(value: object, limit: int) -> str:
-    """Repository text for the assistant: cleaned, secrets redacted, clipped."""
-    return clip(redact_text(clean_text(value)), limit)
-
-
-def _fix(finding: Mapping[str, Any], untracked: frozenset[str] | None) -> str:
-    """What to do about one finding: generic per category, never per framework. `untracked`: the files
-    git does not track (None: the folder is no git checkout, so unknown)."""
-    kind = finding.get("category")
-    if kind == "vulnerability":
-        pkg = finding.get("package") or {}
-        name, fixed = clean_text(pkg.get("name")) or "the package", clean_text(pkg.get("fixed_version"))
-        if not fixed:
-            return "No fix exists yet; it does not block. Tell the user."
-        return (f"Raise {name} to {fixed} or newer in the file that declares it, then refresh the lock file with the "
-                f"package manager. Never edit a lock file by hand. If {name} is not declared directly, upgrade the "
-                "package that brings it in, or add an override.")
-    if kind == "secret":
-        if untracked is not None and finding.get("file") in untracked:
-            return "This file is not in git. Keep it out (add it to .gitignore). Do not delete the file or its values."
-        move = "Remove it from the code, read it from an environment variable or secret store, and rotate it"
-        return f"{move}: git history still has it." if untracked is not None else f"{move}."
-    message = _text(finding.get("message"), FIX_CHARS)
-    ref = " ".join(clean_text(x) for x in (finding.get("cwe"), finding.get("cve")) if x)
-    if message and message != _text(finding.get("title"), FIX_CHARS):
-        return clip(f"{message} ({ref})" if ref else message, FIX_CHARS)
-    return clip(f"Fix what rule {clean_text(finding.get('rule_id'))} reports" + (f" ({ref})." if ref else "."), FIX_CHARS)
-
-
-def rule_text(rule_id: object) -> str:
-    """A rule id as the assistant reads it."""
-    return clip_middle(clean_text(rule_id), RULE_CHARS)
-
-
-def _order(finding: Mapping[str, Any]) -> tuple[int, int, str, int]:
-    """Security before messy code, then worst severity first, then file and line."""
-    severity = finding.get("severity")
-    rank = SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else 0
-    line = finding.get("line")
-    return (0 if finding.get("category") in SECURITY_CATEGORIES else 1, -rank, str(finding.get("file") or ""),
-            line if isinstance(line, int) else -1)
-
-
-def findings_view(result: Mapping[str, Any], folder: str = "") -> list[dict[str, Any]]:
-    """Every Code Health finding (plus any gating one outside that set) as the assistant reads it, in the
-    order it should fix them. `folder`: the scanned sub-folder ("" for the whole project), put in front of
-    each file so the path is the project's."""
-    seen: dict[str, Mapping[str, Any]] = {}
-    for f in [*(result.get("findings") or []), *(result.get("gating_findings") or [])]:
-        seen.setdefault(str(f.get("finding_key")), f)
-    files = result.get("files") or {}
-    untracked = frozenset(files.get("untracked") or ()) if files.get("git") else None
-    return [
-        {
-            "severity": f.get("severity"),
-            "file": clip_middle(clean_text(_in(folder, f.get("file"))), FILE_CHARS),
-            "line": f.get("line"),
-            "problem": _text(f.get("title") or f.get("message") or f.get("rule_id"), PROBLEM_CHARS),
-            "fix": _fix(f, untracked),
-            "rule": rule_text(f.get("rule_id")),
-            "id": str(f.get("finding_key")),
-        }
-        for f in sorted(seen.values(), key=_order)
-    ]
-
-
-def _in(folder: str, path: object) -> object:
-    """`path` (relative to the scanned folder) as the project's path."""
-    return f"{folder}/{path}" if folder and path else path
-
-
 def _freshness(result: Mapping[str, Any], now: datetime) -> tuple[str | None, str | None]:
     """(the vulnerability data's date, a hint when it is older than SCAN_DATA_MAX_AGE_DAYS)."""
     as_of = vulnerability_data_as_of(result.get("tools") or [])
@@ -224,7 +148,7 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
     as_of, stale = _freshness(result, now)
     summary: dict[str, Any] = {
         "files_scanned": files.get("scanned"),
-        "top_level": [clip_middle(clean_text(_in(folder, t)), FILE_CHARS) for t in files.get("top_level") or []],
+        "top_level": [clip_middle(clean_text(in_folder(folder, t)), FILE_CHARS) for t in files.get("top_level") or []],
         "by_severity": dict(sorted(Counter(f["severity"] for f in findings).items(),
                                    key=lambda kv: -SEVERITY_ORDER.index(kv[0]) if kv[0] in SEVERITY_ORDER else 1)),
         "code_health": _code_health(category),
@@ -237,7 +161,7 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
         summary["codescan_update_hint"] = update + " Tell the user."
     if section["degraded"]:
         summary["failed_tools"] = [
-            {"tool": t["name"], "why": _text(t.get("notes"), PROBLEM_CHARS)}
+            {"tool": t["name"], "why": repo_text(t.get("notes"), PROBLEM_CHARS)}
             for t in result.get("tools") or [] if t["name"] in section["degraded"]
         ]
     if files.get("unreadable"):
@@ -245,7 +169,7 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
     if files.get("generated"):  # minified build output: security-scanned, not linted
         summary["minified_files_not_linted"] = {
             "count": len(files["generated"]),
-            "examples": [clip_middle(clean_text(_in(folder, g)), FILE_CHARS) for g in files["generated"][:5]],
+            "examples": [clip_middle(clean_text(in_folder(folder, g)), FILE_CHARS) for g in files["generated"][:5]],
         }
     return summary
 
@@ -270,7 +194,7 @@ def _run_scan(target: Path, on_tool_done: Callable[[str, int, int], None]) -> di
         except ScanStopped as exc:
             raise ToolError("The scan was stopped before it finished.") from exc
         except RuntimeError as exc:  # git failing on the tree: its message names repository paths
-            raise ToolError(f"The scan failed: {_text(exc, PROBLEM_CHARS)}") from exc
+            raise ToolError(f"The scan failed: {repo_text(exc, PROBLEM_CHARS)}") from exc
         _LAST.update(key=key, result=result)
         return result
     finally:
@@ -390,15 +314,15 @@ def _demo() -> None:
     from .report import _DEMO_NOW, _demo_result
 
     vuln = {"category": "vulnerability", "package": {"name": "lodash", "fixed_version": "4.17.21"}}
-    assert _fix(vuln, None).startswith("Raise lodash to 4.17.21 or newer") and "Never edit a lock file" in _fix(vuln, None)
-    assert _fix({"category": "vulnerability", "package": {"name": "x"}}, None).startswith("No fix exists yet")
+    assert fix_text(vuln, None).startswith("Raise lodash to 4.17.21 or newer") and "Never edit a lock file" in fix_text(vuln, None)
+    assert fix_text({"category": "vulnerability", "package": {"name": "x"}}, None).startswith("No fix exists yet")
     secret = {"category": "secret", "file": ".env.local"}
-    assert _fix(secret, frozenset({".env.local"})).startswith("This file is not in git")
-    assert _fix(secret, frozenset()).endswith("rotate it: git history still has it.")
-    assert _fix(secret, None).endswith("rotate it.")  # no git checkout: no claim about history
+    assert fix_text(secret, frozenset({".env.local"})).startswith("This file is not in git")
+    assert fix_text(secret, frozenset()).endswith("rotate it: git history still has it.")
+    assert fix_text(secret, None).endswith("rotate it.")  # no git checkout: no claim about history
     sast = {"category": "sast", "title": "XSS", "message": "Escape the value", "cwe": "CWE-79", "rule_id": "r1"}
-    assert _fix(sast, None) == "Escape the value (CWE-79)"
-    assert _fix({**sast, "message": "XSS", "cwe": None}, None) == "Fix what rule r1 reports."
+    assert fix_text(sast, None) == "Escape the value (CWE-79)"
+    assert fix_text({**sast, "message": "XSS", "cwe": None}, None) == "Fix what rule r1 reports."
     assert rule_text("a" * 300).count("a") < RULE_CHARS and len(rule_text("a" * 300)) <= RULE_CHARS
 
     result = _demo_result("x", 3)

@@ -2,6 +2,7 @@
   One report category: its rows, its top issues, its context lines and its evidence blocks. codescan's
   Code Health report and ratifyr's Metrics Report both include it, with `c` (the category view,
   report.category_view), `key` (its key) and STATUS (the environment's global) in the context.
+  A page with its own issue table (codescan's) sets own_issue_table, which drops the short issue list.
   The fragment rules of a report hold here: GitHub renders it as one raw HTML block, so no blank line
   and no line starting with 4 spaces; only GitHub-kept tags (h2/h3, table/tr/th/td, ul/li, b/i, code,
   a, details/summary), no style or class, every attribute quoted; autoescape is the only escaping.
@@ -13,7 +14,7 @@
 <tr><td>{{ row.label }}</td><td>{{ row.value }}</td><td>{{ (row.score if row.status == "measured" else STATUS[row.status]) if row.scored else "context, not scored" }}</td></tr>
 {% endfor %}
 </table>
-{% if key != "framework" %}
+{% if key != "framework" and not (own_issue_table is defined and own_issue_table) %}
 <ul>
 {% for i in c.issues["items"] %}
 <li>{{ i.text }}{% if i.text and i.code %} @ {% endif %}{% if i.code %}<code>{{ i.code }}</code>{% endif %}</li>

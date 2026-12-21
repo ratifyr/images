@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timezone
 from functools import lru_cache
@@ -30,9 +31,11 @@ from typing import Any
 
 from jinja2 import BaseLoader, ChoiceLoader, Environment, PackageLoader, StrictUndefined
 
+from .findings import findings_view
 from .redaction import redact_text
 from .report_text import clean_text, clip, clip_middle, neutralize_github
 from .scores import TOP_ISSUES, code_health_category, issue_text, scan_data_status, vulnerability_data_as_of
+from .severity import SEVERITY_ORDER
 
 LABEL_CHARS = 32  # category, row and context labels (code-built, clipped as defense)
 ROW_VALUE_CHARS = 96  # the longest designed value: DAST's counts with all three notes (ratifyr)
@@ -53,6 +56,10 @@ PRODUCT = "ratifyr codescan"
 VERSION = "1.0.4"
 # The image's manifest (built_at: the day this codescan image was built, with its vulnerability data).
 MANIFEST = Path("/opt/ratifyr/codescan/manifest.json")
+# The issue table: the worst findings first, each slot clipped (the page goes to the assistant whole).
+ISSUES_MAX = 15
+ISSUE_PROBLEM_CHARS, ISSUE_WHERE_CHARS, ISSUE_FIX_CHARS = 100, 80, 140
+SEVERITY_ICON = {"critical": "\U0001F534", "high": "\U0001F7E0", "medium": "\U0001F7E1", "low": "\U0001F535", "info": "\u26AA"}
 UNBRANDED_PRODUCT = "codescan"
 COMPANY = "Bancroftway Systems"
 COMPANY_URL = "https://bancroftway.com"
@@ -179,6 +186,29 @@ def update_notice(built: str | None, now: datetime) -> str | None:
             "for the latest checks and vulnerability data.")
 
 
+def issues_block(result: Mapping[str, Any]) -> dict[str, Any]:
+    """The findings worst first (severity, then security before messy code, as findings_view orders them):
+    a count per severity with its icon, the first ISSUES_MAX as rows, and how many more there are."""
+    rank = {s: i for i, s in enumerate(SEVERITY_ORDER)}
+    rows = sorted(findings_view(result), key=lambda f: -rank.get(f["severity"], 0))
+    counts = Counter(f["severity"] for f in rows)
+    return {
+        "counts": [{"icon": SEVERITY_ICON[s], "severity": s, "count": counts[s]} for s in reversed(SEVERITY_ORDER) if counts[s]],
+        "rows": [{"severity": f"{SEVERITY_ICON.get(f['severity'], '')}\u00a0{display_plain(f['severity'], LABEL_CHARS)}",
+                  "problem": clip(f["problem"], ISSUE_PROBLEM_CHARS),
+                  "where": clip_middle(f"{f['file']}:{f['line']}" if f["line"] else str(f["file"] or ""), ISSUE_WHERE_CHARS),
+                  "fix": clip(f["fix"].split(". ", 1)[0].rstrip(".") + ".", ISSUE_FIX_CHARS)}
+                 for f in rows[:ISSUES_MAX]],
+        "more": max(0, len(rows) - ISSUES_MAX),
+    }
+
+
+def score_bar(score: object) -> str:
+    """A 0-100 score as ten blocks, filled to the nearest ten."""
+    filled = max(0, min(10, round(score / 10))) if isinstance(score, int | float) else 0
+    return "\u2588" * filled + "\u2591" * (10 - filled)
+
+
 def scan_data_context(code_health: Mapping[str, Any], generated_at: str) -> list[dict[str, str]]:
     """The context row stating the vulnerability data's date -- and its age, once past
     SCAN_DATA_MAX_AGE_DAYS at the time the report was generated. [] when the scan recorded none."""
@@ -285,10 +315,10 @@ CSS = (
     ".wordmark{font-size:1rem;font-weight:600;letter-spacing:-0.02em;line-height:1}"
     "main{padding:16px 20px;max-width:64rem}"
     "h2{font-size:20px;margin:0 0 8px}"
-    "h3{font-size:16px;margin:20px 0 6px;padding-bottom:4px;border-bottom:1px solid #B9B3A6}"
+    "h3{font-size:16px;margin:20px 0 6px;padding:0 0 4px 8px;border-bottom:1px solid #B9B3A6;border-left:3px solid #B5431F}"
     "table{border-collapse:collapse;margin:6px 0;width:100%;background:#FFFFFF}"
     "th,td{border:1px solid #B9B3A6;padding:4px 8px;text-align:left;vertical-align:top}"
-    "th{font-weight:600}ul{margin:4px 0;padding-left:20px}"
+    "th{font-weight:600;background:#ECE7DC}tr:nth-child(even) td{background:#FBF9F4}ul{margin:4px 0;padding-left:20px}"
     "code{background:#FFFFFF;border:1px solid #E5E0D5;padding:1px 4px;border-radius:4px;font-size:12px;overflow-wrap:anywhere}"
     "a{color:#B5431F}details{margin:12px 0}summary{cursor:pointer;font-weight:600}"
     "footer{display:flex;flex-wrap:wrap;align-items:center;gap:0.5rem 2rem;margin-top:24px;padding:6px 20px;"
@@ -361,7 +391,9 @@ def build_report(result: Mapping[str, Any], *, project: str, generated_at: str) 
                    "generated_at": display_plain(generated_at, GENERATED_CHARS),
                    "made_by": f"{PRODUCT if branded() else UNBRANDED_PRODUCT} {VERSION}" + (f", built {built}" if built else ""),
                    "update_notice": update_notice(built, _when(generated_at))},
-        "scores": [{"label": view["label"], "score": view["score"], "status": view["status"], "basis": view["basis"]}],
+        "scores": [{"label": view["label"], "score": view["score"], "status": view["status"], "basis": view["basis"],
+                    "bar": score_bar(view["score"])}],
+        "issues": issues_block(result),
         "categories": {"code_health": view},
         "measured_note": MEASURED_NOTE,
     }
@@ -397,8 +429,9 @@ def report_html(result: Mapping[str, Any], *, project: str = "project", now: dat
 
 # --- self-check -------------------------------------------------------------------------------
 
-_FRAGMENT_MAX = 10_000  # every slot at its cap with worst-case text (sized from the check below)
-_PAGE_MAX = 16_000  # the fragment plus the stylesheet and both lockups
+_FRAGMENT_MAX = 18_000  # every slot at its cap with worst-case text (sized from the check below)
+_PAGE_MAX = 34_000  # the fragment plus the stylesheet and both lockups; CJK text as character references.
+# Under mcp_server.RESULT_CHARS: the report tool hands the page to the assistant whole.
 _FRAGMENT_TAGS = frozenset({"h2", "h3", "table", "tr", "th", "td", "ul", "li", "b", "i", "code", "a", "details", "summary"})
 _PAGE_TAGS = _FRAGMENT_TAGS | {"html", "head", "meta", "title", "style", "body", "header", "span", "img", "main", "footer", "p", "nav"}
 
@@ -412,7 +445,8 @@ def _demo_result(text: str = "x", n: int = 3, *, scoped: Sequence[Mapping[str, A
     metrics = {"complexity": {"mean_ccn": 2.0, "max_ccn": 9}, "duplication": {"percent": 1.5}}
     health = health_score(security_by_severity={"critical": 0, "high": n, "medium": 0, "low": 0, "info": 0}, security_measured=True,
                           maintainability_count=0, metrics=metrics, kloc=3.0, coverage_fraction=1.0)
-    findings = [{"file": f"src/{text}/f{i}.py", "line": i, "title": f"{text} {i}", "rule_id": "r", "severity": "high"} for i in range(n)]
+    findings = [{"file": f"src/{text}/f{i}.py", "line": i, "title": f"{text} {i}", "message": f"{text} fix {i}", "rule_id": "r",
+                 "severity": "high", "category": "sast", "finding_key": f"k{i}"} for i in range(n)]
     return {"tools": tools, "findings": findings, "health": health, "metrics": metrics, "scoped": list(scoped), "files": {"scanned": 42}}
 
 
@@ -472,8 +506,13 @@ def _demo() -> None:
     assert ("<li>This codescan build is 19 days old. Update it (docker pull ghcr.io/ratifyr/codescan) "
             "for the latest checks and vulnerability data.</li>") in old, old
     assert update_notice("2026-12-13", _DEMO_NOW) is None and update_notice(None, _DEMO_NOW) is None
-    assert "<li>[high] x 0 @ <code>src/x/f0.py:0</code></li>" in page and "<li>+2 more</li>" in page
-    assert "<td>Code Health</td><td>" in page and MEASURED_NOTE in page
+    assert "<td>Code Health</td><td>&#9608;" in page and MEASURED_NOTE in page and score_bar(54) == "\u2588" * 5 + "\u2591" * 5
+    assert "<li>&#128992; 5 high</li>" in page and "<h3>Fix these first</h3>" in page
+    assert "<tr><td>&#128992;&#160;high</td><td>x 0 at <code>src/x/f0.py</code></td><td>x fix 0.</td></tr>" in page, page
+    assert "<tr><td>&#128992;&#160;high</td><td>x 1 at <code>src/x/f1.py:1</code></td><td>x fix 1.</td></tr>" in page
+    assert page.count("[high] x") == 0, "the issue table replaces the category's short issue list"
+    many = report_html(_demo_result("x", ISSUES_MAX + 4), now=_DEMO_NOW)
+    assert many.count("<tr><td>&#128992;&#160;high</td>") == ISSUES_MAX and "<li>+4 more. A codescan scan lists them all.</li>" in many
     assert "<li>No open issues</li>" in report_html(_demo_result("x", 0), now=_DEMO_NOW)
     with patch(f"{__name__}._brand_file", return_value=None):
         bare = report_html(_demo_result("x", 1), project="demo", now=_DEMO_NOW)
