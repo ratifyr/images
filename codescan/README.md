@@ -1,6 +1,6 @@
-# codescan
+# ratifyr codescan
 
-**Using an AI assistant?** See [MCP.md](MCP.md): codescan as a tool for Claude Code, GitHub Copilot,
+**Using an AI assistant?** See [MCP.md](MCP.md): ratifyr codescan as a tool for Claude Code, GitHub Copilot,
 Cursor and others.
 
 Static code scanners as one CLI and an MCP server. scanbase's trivy (with its DB) and syft, on scanbase's own OS base (not

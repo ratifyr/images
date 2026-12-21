@@ -1,14 +1,14 @@
 # ratifyr codescan
 
-codescan checks your code for security holes, leaked passwords, risky libraries and messy code. Your AI
-assistant reads the results and fixes them.
+ratifyr codescan checks your code for security holes, leaked passwords, risky libraries and messy code.
+Your AI assistant reads the results and fixes them. It is free for any project; you do not need ratifyr.
 
 ## Before you start
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and keep it running. It is free
    for personal use and small companies. Companies with 250 or more employees, or more than $10 million a
    year in revenue, need a paid Docker plan, or any free tool that gives you the `docker` command.
-2. Download codescan once. It is about 0.8 GB, and downloading it first stops your app from giving
+2. Download ratifyr codescan once. It is about 0.8 GB, and downloading it first stops your app from giving
    up while it waits:
 
    ```
@@ -17,24 +17,26 @@ assistant reads the results and fixes them.
 
 ## Add it to your app
 
-Each setup below shares your project folder with codescan as `/src`. The `ro` at the end means codescan
+Each setup below shares your project folder with ratifyr codescan as `/src`. The `ro` at the end means it
 can read your files but can never change them.
 
 **Claude Code**: in your project folder, run
 
 ```
-claude mcp add --scope project codescan -- docker run -i --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan mcp
+claude mcp add --scope project ratifyr-codescan -- docker run -i --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan mcp
 ```
 
 (Two slashes in `//src`: on Windows, Git Bash would otherwise change the path, and the folder would not be
-read-only.)
+read-only.) Claude Code reads its tool list when it starts. If you use Claude Code inside VS Code, reload the
+window afterwards (Ctrl+Shift+P, then "Developer: Reload Window"); in a terminal, start a new `claude`
+session. `/mcp` should then show `ratifyr-codescan` as connected.
 
 **VS Code (GitHub Copilot)**: save this as `.vscode/mcp.json` in your project
 
 ```json
 {
   "servers": {
-    "codescan": {
+    "ratifyr-codescan": {
       "type": "stdio",
       "command": "docker",
       "args": ["run", "-i", "--rm", "--network", "none", "-v", "${workspaceFolder}:/src:ro",
@@ -58,19 +60,24 @@ If your app gives up after a minute, set its tool time limit to 15 minutes.
 
 ## What you can ask
 
-- "Scan my code and fix the problems." codescan checks the project (a few minutes) and your assistant
-  fixes what it finds, worst first.
+- "Scan my code and fix the problems." ratifyr codescan checks the project and your assistant fixes what
+  it finds, worst first.
 - "Make a codescan report." Your assistant saves `codescan-report.html`, a page you can open in any
   browser or share.
 
+A scan takes from under a minute on a small project to several minutes on a large one, and a report up to
+10 minutes, because your assistant scans and then writes the page. Asking for the report right after a scan
+reuses that scan.
+
 ## Keep it up to date
 
-codescan gets new security data every day. Run `docker pull ghcr.io/ratifyr/codescan` now and then;
-codescan tells you when its data is more than a week old.
+ratifyr codescan gets new security data every day. Run `docker pull ghcr.io/ratifyr/codescan` now and then
+(no need to set it up again: the next session uses the new copy). The scan tells you when its data is more
+than a week old.
 
 ## Privacy
 
-codescan runs on your computer with no internet (`--network none`) and never changes your files. Your
+ratifyr codescan runs on your computer with no internet (`--network none`) and never changes your files. Your
 assistant sees the results, the same way it sees your code.
 
 The code is MIT-licensed; the ratifyr and Bancroftway names and logos are not ([TRADEMARKS.md](../TRADEMARKS.md)).
