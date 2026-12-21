@@ -253,8 +253,11 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.tags }}
           build-args: ${{ inputs.build_args }}
-          # The commit the image was built from: ratifyr pins its ratifyr-codescan source to this.
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+          # The commit the image was built from (ratifyr moves its ratifyr-codescan source to it), and the
+          # release or dated tag in place of the OS base's version label (Ubuntu's "26.04").
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ inputs.version_tag || steps.tags.outputs.date }}
           provenance: false
           sbom: false
       - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4

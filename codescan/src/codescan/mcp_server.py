@@ -4,7 +4,8 @@
   report  makes the Code Health report page (report.report_html) and the shell command that writes it
 
 The assistant's app starts the container per session (`docker run -i --rm --network none -v
-<folder>:/src:ro ghcr.io/ratifyr/codescan mcp`). Rules the server keeps:
+<folder>://src:ro ghcr.io/ratifyr/codescan mcp`; `//src`, because Git Bash on Windows rewrites `:/src`
+into a Windows path and docker then mounts the folder read-write). Rules the server keeps:
 - One scan at a time. A scan runs in a worker thread; each finished scanner sends a progress
   notification, which also keeps the client's idle timer from firing.
 - Cancel kills every scanner's process group; end of input (the app closed the session) kills them and
@@ -46,7 +47,7 @@ from .scores import scan_data_status, vulnerability_data_as_of
 from .severity import SEVERITY_ORDER
 
 ROOT = Path("/src")
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 IMAGE = "ghcr.io/ratifyr/codescan"
 FINDINGS_MAX = 100
 RESULT_CHARS = 40_000  # under Claude Code's 50,000, past which a tool result is saved to a file instead
@@ -54,7 +55,9 @@ PROBLEM_CHARS = 300
 FIX_CHARS = 400
 FILE_CHARS = 200
 RULE_CHARS = 200  # semgrep ids run past 140; clipped in the middle, since the end tells rules apart
-REPORT_COMMAND = f"docker run --rm --network none -v .:/src:ro {IMAGE} scan /src --format html > codescan-report.html"
+# `.://src:ro` and no path after `scan` (it defaults to /src): Git Bash, Claude Code's shell on Windows,
+# rewrites `.:/src:ro` and a bare `/src` argument into Windows paths; `//src` passes through every shell.
+REPORT_COMMAND = f"docker run --rm --network none -v .://src:ro {IMAGE} scan --format html > codescan-report.html"
 
 INSTRUCTIONS = (
     "codescan checks the user's project for security problems (vulnerable packages, leaked secrets, risky "
@@ -95,7 +98,7 @@ def _fingerprint(target: Path) -> str:
     from .scan import file_list
 
     digest = hashlib.sha256(str(target).encode())
-    for rel in file_list(target):
+    for rel in file_list(target, ROOT.resolve()):
         try:
             st = (target / rel).stat()
         except OSError:
@@ -150,9 +153,10 @@ def _order(finding: Mapping[str, Any]) -> tuple[int, int, str, int]:
             line if isinstance(line, int) else -1)
 
 
-def findings_view(result: Mapping[str, Any]) -> list[dict[str, Any]]:
+def findings_view(result: Mapping[str, Any], folder: str = "") -> list[dict[str, Any]]:
     """Every Code Health finding (plus any gating one outside that set) as the assistant reads it, in the
-    order it should fix them."""
+    order it should fix them. `folder`: the scanned sub-folder ("" for the whole project), put in front of
+    each file so the path is the project's."""
     seen: dict[str, Mapping[str, Any]] = {}
     for f in [*(result.get("findings") or []), *(result.get("gating_findings") or [])]:
         seen.setdefault(str(f.get("finding_key")), f)
@@ -161,7 +165,7 @@ def findings_view(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [
         {
             "severity": f.get("severity"),
-            "file": clip_middle(clean_text(f.get("file")), FILE_CHARS),
+            "file": clip_middle(clean_text(_in(folder, f.get("file"))), FILE_CHARS),
             "line": f.get("line"),
             "problem": _text(f.get("title") or f.get("message") or f.get("rule_id"), PROBLEM_CHARS),
             "fix": _fix(f, untracked),
@@ -170,6 +174,11 @@ def findings_view(result: Mapping[str, Any]) -> list[dict[str, Any]]:
         }
         for f in sorted(seen.values(), key=_order)
     ]
+
+
+def _in(folder: str, path: object) -> object:
+    """`path` (relative to the scanned folder) as the project's path."""
+    return f"{folder}/{path}" if folder and path else path
 
 
 def _freshness(result: Mapping[str, Any], now: datetime) -> tuple[str | None, str | None]:
@@ -182,12 +191,13 @@ def _freshness(result: Mapping[str, Any], now: datetime) -> tuple[str | None, st
                    f"and run: docker pull {IMAGE}")
 
 
-def scan_view(result: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+def scan_view(result: Mapping[str, Any], now: datetime, folder: str = "") -> dict[str, Any]:
     """The `scan` tool's answer: a summary, the next step, and the findings worst first, at most
-    FINDINGS_MAX of them and RESULT_CHARS of JSON in all; `more` counts the rest."""
-    findings = findings_view(result)
+    FINDINGS_MAX of them and RESULT_CHARS of JSON in all (as the tool returns it: json.dumps, no indent);
+    `more` counts the rest. `folder`: as findings_view."""
+    findings = findings_view(result, folder)
     shown = findings[:FINDINGS_MAX]
-    view = {"summary": _summary(result, findings, now), "next_step": NEXT_STEP, "findings": shown,
+    view = {"summary": _summary(result, findings, now, folder), "next_step": NEXT_STEP, "findings": shown,
             "more": len(findings) - len(shown)}
     while shown and len(json.dumps(view)) > RESULT_CHARS:
         shown = shown[: max(len(shown) * 9 // 10, len(shown) - 1)]
@@ -204,7 +214,7 @@ def _code_health(category: Mapping[str, Any]) -> dict[str, Any]:
             "measured": {r["key"]: r["score"] if r["status"] == "measured" else r["value"] for r in rows}}
 
 
-def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: datetime, folder: str = "") -> dict[str, Any]:
     """The scan's summary: files, counts by severity, the Code Health score and what it measured, the data's
     date (with a hint when it is old), the tools that failed and the files that could not be read."""
     section = report.section_from_result(result)
@@ -213,7 +223,7 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
     as_of, stale = _freshness(result, now)
     summary: dict[str, Any] = {
         "files_scanned": files.get("scanned"),
-        "top_level": [clip_middle(clean_text(t), FILE_CHARS) for t in files.get("top_level") or []],
+        "top_level": [clip_middle(clean_text(_in(folder, t)), FILE_CHARS) for t in files.get("top_level") or []],
         "by_severity": dict(sorted(Counter(f["severity"] for f in findings).items(),
                                    key=lambda kv: -SEVERITY_ORDER.index(kv[0]) if kv[0] in SEVERITY_ORDER else 1)),
         "code_health": _code_health(category),
@@ -235,18 +245,23 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
 
 
 def _run_scan(target: Path, on_tool_done: Callable[[str, int, int], None]) -> dict[str, Any]:
-    """One scan of `target` in this (worker) thread; refuses while another is running. Remembers the
-    result for `report`."""
-    from .scan import NoFilesError, scan
+    """One scan of `target` in this (worker) thread; refuses while another is running. Remembers a finished
+    scan's result for `report`; a stopped one is never remembered."""
+    from .scan import NoFilesError, ScanStopped, reset_stop, scan
 
     if not _SCAN_LOCK.acquire(blocking=False):
         raise ToolError("A scan is already running (or still stopping). Wait for it to finish, then try again.")
     try:
+        reset_stop()  # here, before the fingerprint: a cancel from now on stops this scan
         key = _fingerprint(target)
         try:
-            result = scan(target, on_tool_done=on_tool_done)
+            result = scan(target, on_tool_done=on_tool_done, top=ROOT.resolve())
         except NoFilesError as exc:
             raise ToolError(str(exc)) from exc
+        except ScanStopped as exc:
+            raise ToolError("The scan was stopped before it finished.") from exc
+        except RuntimeError as exc:  # git failing on the tree: its message names repository paths
+            raise ToolError(f"The scan failed: {_text(exc, PROBLEM_CHARS)}") from exc
         _LAST.update(key=key, result=result)
         return result
     finally:
@@ -288,7 +303,8 @@ def build_server() -> FastMCP:  # type: ignore[type-arg]
         few minutes. `path`: a folder inside the project to scan instead of all of it (e.g. "src/api")."""
         target = _target(path)
         result = await _scan(target, ctx)
-        return json.dumps(scan_view(result, datetime.now(timezone.utc)), indent=1)
+        folder = target.relative_to(ROOT.resolve()).as_posix()
+        return json.dumps(scan_view(result, datetime.now(timezone.utc), "" if folder == "." else folder))
 
     @server.tool(name="report", title="Make the codescan report",
                  annotations=ToolAnnotations(title="Make the codescan report", **hints), structured_output=False)
@@ -381,6 +397,8 @@ def _demo() -> None:
     view = findings_view(result)
     assert [f["id"] for f in view] == ["g", "k2", "k1", "k0"], view  # security first, worst first; k2 once
     assert view[0]["fix"].endswith("rotate it.")
+    in_api = findings_view(result, "api")  # a sub-folder scan: paths stay the project's
+    assert [f["file"] for f in in_api][:2] == ["api/a.py", "api/src/x/f2.py"], in_api
 
     many = _demo_result("y" * 150, FINDINGS_MAX + 40)
     for i, f in enumerate(many["findings"]):

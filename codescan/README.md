@@ -57,7 +57,7 @@ shields.io can read them (a `badges` branch, Pages) and show them with
 `https://img.shields.io/endpoint?url=<raw URL of the JSON>`.
 
 ```
-docker run --rm --network none -v "$PWD:/src:ro" ghcr.io/ratifyr/codescan scan /src --format md
+docker run --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan scan --format md
 ```
 
 GitHub Action: `uses: ratifyr/images/codescan@<ref>` (see `action.yml`; one `docker run`, writes JSON,

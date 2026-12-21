@@ -1,9 +1,10 @@
 # The codescan Python package: the scan core, the Code Health report and the MCP server. The image copies
 # src/codescan into its venv (Dockerfile); this file lets ratifyr install the same code as a uv git
-# dependency (subdirectory "codescan"), at the commit its codescan image was built from.
+# dependency (subdirectory "codescan"), at a commit whose codescan package is byte-identical to the one in
+# the image ratifyr pins (ratifyr's CI checks it).
 [project]
 name = "ratifyr-codescan"
-version = "1.0.0"
+version = "1.0.1"
 description = "codescan's scan core, Code Health report and MCP server (ratifyr/images)"
 license = "MIT"
 requires-python = ">=3.12"
@@ -13,7 +14,10 @@ dependencies = ["jinja2>=3.1"]
 mcp = ["mcp>=1.30"]
 
 [build-system]
-requires = ["uv_build>=0.13.9,<0.15"]  # >= the oldest uv ratifyr builds with (its agent Dockerfile): uv then builds directly, no download
+# No upper bound: a uv whose own version satisfies this builds the package itself, with nothing to download;
+# ratifyr hashes every build dependency and lists none, so a bound would break every uv past it. The floor is
+# the oldest uv ratifyr builds with (its agent Dockerfile).
+requires = ["uv_build>=0.13.9"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]

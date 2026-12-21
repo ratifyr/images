@@ -32,6 +32,16 @@ _BIDI_AND_ZERO_WIDTH = frozenset(
 # Cc (controls), Cf (format) and Cs (lone surrogates: legal in a str from json.loads, but they make
 # .encode("utf-8") raise -- a failed DB or file write).
 _STRIP_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
+# Invisible characters outside those categories, used to hide text: the combining grapheme joiner and the
+# Hangul fillers. Always removed.
+_INVISIBLE = frozenset("\u034f\u115f\u1160\u3164\uffa0")
+
+
+def _variation_selector(ch: str) -> bool:
+    """Whether the character is a variation selector (VS1-16, VS17-256). One after a visible character picks
+    its glyph (an emoji's U+FE0F); a run of them can carry a hidden payload, so clean_text keeps only one."""
+    cp = ord(ch)
+    return 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF
 
 _MENTION_RE = re.compile(r"@(?=[A-Za-z0-9])")
 _ISSUE_REF_RE = re.compile(r"#(?=[0-9])")
@@ -45,15 +55,19 @@ _CLOSING_KEYWORD_RE = re.compile(
 
 
 def clean_text(value: object) -> str:
-    """`str(value)` (None -> ""), with Cc/Cf/Cs characters removed -- whitespace controls such as
-    newline, tab and carriage return become a space -- then NFC-normalized, whitespace runs
-    collapsed, and stripped."""
+    """`str(value)` (None -> ""), with Cc/Cf/Cs characters and the other invisible ones removed --
+    whitespace controls such as newline, tab and carriage return become a space -- and at most one
+    variation selector after a visible character; then NFC-normalized, whitespace runs collapsed, and
+    stripped."""
     text = "" if value is None else str(value)
-    kept = []
+    kept: list[str] = []
     for ch in text:
         if unicodedata.category(ch) in _STRIP_CATEGORIES or ch in _BIDI_AND_ZERO_WIDTH:
             if ch.isspace():
                 kept.append(" ")
+            continue
+        if ch in _INVISIBLE or (_variation_selector(ch) and (
+                not kept or kept[-1].isspace() or _variation_selector(kept[-1]))):
             continue
         kept.append(ch)
     return " ".join(unicodedata.normalize("NFC", "".join(kept)).split())
@@ -166,6 +180,11 @@ def _demo_clean_text() -> str:
     assert clean_text("a\u00a0\u2028\u3000b") == "a b"  # Unicode whitespace collapses too
     assert clean_text("bad \ud800 surrogate") == "bad surrogate"
     clean_text("x\ud800").encode("utf-8")  # never raises after cleaning
+    smuggled = "\U0001F600" + "".join(chr(0xE0100 + b) for b in b"hidden") + "\ufe0f\ufe0f"
+    assert clean_text(smuggled) == "\U0001F600\U000E0168", ascii(clean_text(smuggled))  # one selector survives
+    assert clean_text("\u2764\ufe0f ok") == "\u2764\ufe0f ok"  # an emoji's presentation selector stays
+    assert clean_text("\ufe0fa \ufe0f b") == "a b"  # a selector after nothing visible goes
+    assert clean_text("a\u034fb\u3164c\u115f\u1160\uffa0d") == "abcd"
     cjk = "\u6f22\u5b57\u30c6\u30b9\u30c8"
     assert clean_text(cjk) == cjk
     return cjk

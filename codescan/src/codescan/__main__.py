@@ -1,5 +1,5 @@
 """codescan CLI.
-  codescan scan <path> [--format json|sarif|md|html] [--out FILE] [--tools a,b] [--policy scan-policy.json]
+  codescan scan [path] [--format json|sarif|md|html] [--out FILE] [--tools a,b] [--policy scan-policy.json]
                        [--severity-floor medium] [--health-floor N] [--exceptions osv-scanner.toml ...]
                        [--semgrep-rule-timeout 30]
                        [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE]
@@ -151,7 +151,7 @@ def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="codescan")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sc = sub.add_parser("scan")
-    sc.add_argument("path")
+    sc.add_argument("path", nargs="?", default="/src", help="the folder to scan (default /src, the mount)")
     sc.add_argument("--format", choices=("json", "sarif", "md", "html"), default="json")
     sc.add_argument("--out")
     sc.add_argument("--tools")

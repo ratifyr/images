@@ -212,7 +212,8 @@ def _report_checks(c: _Client) -> list[str]:
 
 
 def _cancel_checks(c: _Client) -> list[str]:
-    """A scan cancelled after its first finished scanner: no scanner left within STOP_SECONDS."""
+    """A scan cancelled after its first finished scanner: no scanner left within STOP_SECONDS, and `report`
+    still answers from the earlier full scan, never from the stopped one (its tools all 'failed')."""
     rid = c.send("tools/call", {"name": "scan", "arguments": {}, "_meta": {"progressToken": "cancel"}})
     c.wait(lambda m: m.get("method") == "notifications/progress" and m["params"].get("progressToken") == "cancel",
            SCAN_SECONDS)
@@ -220,7 +221,13 @@ def _cancel_checks(c: _Client) -> list[str]:
     deadline = time.monotonic() + STOP_SECONDS
     while (left := _scanner_pids(c.proc.pid)) and time.monotonic() < deadline:
         time.sleep(0.2)
-    return [f"cancel: scanners still running after {STOP_SECONDS} s: {left}"] if left else []
+    if left:
+        return [f"cancel: scanners still running after {STOP_SECONDS} s: {left}"]
+    time.sleep(2)  # the abandoned worker returns once its scanners are gone
+    error, texts = c.tool("report", timeout=60)
+    page = texts[-1] if texts else ""
+    return [f"report after cancel: error={error}, the stopped scan's failed tools shown"] if (
+        error or "Tools that failed" in page) else []
 
 
 def _in_process_checks(tmp: Path, clean: dict[str, Any]) -> list[str]:
@@ -243,6 +250,28 @@ def _in_process_checks(tmp: Path, clean: dict[str, Any]) -> list[str]:
     view = scan_view(clean, datetime.now(timezone.utc))
     if view["findings"] or not view["next_step"].startswith("Nothing to fix"):
         fails.append(f"clean: {len(view['findings'])} findings, next_step {view['next_step']!r}")
+    return fails + _listing_checks(tmp)
+
+
+def _listing_checks(tmp: Path) -> list[str]:
+    """A sub-folder of a checkout is listed by git under the root's .gitignore; an index entry under a
+    folder that became a symlink (here to /etc) is never listed."""
+    from .scan import file_list
+
+    fails = []
+    repo = tmp / "listing"
+    for name, text in ((".gitignore", ".env\n"), ("sub/.env", "K=v\n"), ("sub/a.py", "x = 1\n"), ("d/passwd", "p\n")):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "listing")
+    if (got := file_list(repo / "sub", repo)) != ["a.py"]:
+        fails.append(f"sub-folder listing: {got} (want ['a.py']: the root .gitignore drops .env)")
+    shutil.rmtree(repo / "d")
+    (repo / "d").symlink_to("/etc")
+    if "d/passwd" in (got := file_list(repo)):
+        fails.append(f"listing through a symlinked folder: {got}")
     return fails
 
 

@@ -23,8 +23,11 @@ can read your files but can never change them.
 **Claude Code**: in your project folder, run
 
 ```
-claude mcp add --scope project codescan -- docker run -i --rm --network none -v .:/src:ro ghcr.io/ratifyr/codescan mcp
+claude mcp add --scope project codescan -- docker run -i --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan mcp
 ```
+
+(Two slashes in `//src`: on Windows, Git Bash would otherwise change the path, and the folder would not be
+read-only.)
 
 **VS Code (GitHub Copilot)**: save this as `.vscode/mcp.json` in your project
 
