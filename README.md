@@ -50,14 +50,19 @@ computer, with no internet, and never changes your files.
 
 ratifyr codescan works inside Claude Code, GitHub Copilot, Cursor and other AI assistants. It gives your
 assistant two tools: **scan** finds the problems and says how to fix each one, and **report** makes a page
-you can open or share. Things you can ask:
+you can open or share. After a scan, your assistant has what it needs to fix each problem. Things you can ask:
 
-| Tool | Ask your assistant |
+| Step | Ask your assistant |
 |---|---|
 | scan | "Scan my code with ratifyr codescan and fix the problems." |
 | scan | "Use ratifyr codescan to scan only web/src." |
 | scan | "Check this project for leaked passwords or keys." |
-| scan | "Find libraries with known security holes and upgrade the ones that have a fix." |
+| scan | "Which libraries in this project have known security holes?" |
+| fix | "Fix the critical and high security problems from the scan, worst first." |
+| fix | "Move the leaked key into an environment variable and tell me what to rotate." |
+| fix | "Upgrade the libraries that have a fix, then scan again." |
+| fix | "Simplify the three most complex functions, one at a time, without changing what they do." |
+| fix | "If a finding looks wrong, tell me why instead of fixing it." |
 | scan | "Scan again to check the fixes worked." |
 | report | "Make a ratifyr codescan report." |
 | report | "Make a ratifyr codescan report for web/src only." |

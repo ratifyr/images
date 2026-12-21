@@ -65,8 +65,16 @@ If your app gives up after a minute, set its tool time limit to 15 minutes.
 - "Scan my code with ratifyr codescan and fix the problems."
 - "Use ratifyr codescan to scan only web/src." (Name the folder from the top of your project.)
 - "Check this project for leaked passwords or keys."
-- "Find libraries with known security holes and upgrade the ones that have a fix."
+- "Which libraries in this project have known security holes?"
 - "Scan again to check the fixes worked."
+
+**Fixing**: after a scan, your assistant knows where each problem is and how to fix it:
+
+- "Fix the critical and high security problems from the scan, worst first."
+- "Move the leaked key into an environment variable and tell me what to rotate."
+- "Upgrade the libraries that have a fix, then scan again."
+- "Simplify the three most complex functions, one at a time, without changing what they do."
+- "If a finding looks wrong, tell me why instead of fixing it."
 
 **report** makes `codescan-report.html`, a page you can open in any browser or share:
 
