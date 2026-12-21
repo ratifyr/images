@@ -1,0 +1,59 @@
+# Publishes codescan/server.json to the official MCP Registry (registry.modelcontextprotocol.io) as
+# io.github.ratifyr/codescan. Login is GitHub Actions OIDC: the registry grants io.github.<repository owner>/*,
+# so no token or secret exists. The registry checks that the image's io.modelcontextprotocol.server.name
+# label equals the name. daily-rebuild.yml calls this after a codescan vX.Y.Z release; run it by hand to
+# republish server.json alone.
+name: MCP Registry
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: "the codescan release just built (vX.Y.Z); server.json must already pin it"
+        required: true
+        type: string
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  publish:
+    # The registry token can publish or overwrite any io.github.ratifyr/* server: main only.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.41
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: server.json pins this release
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          want="ghcr.io/ratifyr/codescan:${VERSION}"
+          got=$(jq -r '.packages[0].identifier' codescan/server.json)
+          ver=$(jq -r '.version' codescan/server.json)
+          if [ "$got" != "$want" ] || [ "v$ver" != "$VERSION" ]; then
+            echo "::error::codescan/server.json pins $got (version $ver); this release is $VERSION. Update server.json and mcp_server.VERSION before the release run."
+            exit 1
+          fi
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: download and verify mcp-publisher
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      - run: ./mcp-publisher validate codescan/server.json
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish codescan/server.json

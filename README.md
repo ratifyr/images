@@ -73,6 +73,10 @@ and Docker Hub as `:YYYY.MM.DD`, `:vX.Y.Z` and `:latest`, attaches SLSA Build **
 `cosign verify ghcr.io/ratifyr/<image>@<digest> --certificate-identity-regexp '^https://github.com/ratifyr/images/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
 or `gh attestation verify oci://ghcr.io/ratifyr/<image>@<digest> --owner ratifyr`.
 
+A codescan release: set the new version in `codescan/server.json` (both places) and `mcp_server.VERSION`,
+push, then run `daily-rebuild.yml` with `codescan_version=vX.Y.Z`. After the codescan build passes, its
+`mcp-registry` job publishes `server.json` to the MCP Registry (`mcp-registry.yml`, GitHub OIDC, no secret).
+
 On every pull request, `pr-build.yml` runs `release.yml` with the push off for each image the change
 touches (`scripts/pr-images.py` picks them: the image's directory, a file its Dockerfile copies, its
 imagescan policy, or a `tools.lock.json` entry it installs). Renovate automerges only once those are
