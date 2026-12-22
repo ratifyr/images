@@ -282,9 +282,12 @@ def _listing_checks(tmp: Path) -> list[str]:
 
 def _hash_seed_checks() -> list[str]:
     """The report page is the same bytes under any PYTHONHASHSEED, and equals this process's."""
+    import ratifyr_report
+
     from . import report
 
-    root = str(Path(report.__file__).resolve().parent.parent)
+    # Both packages' parent directories: one in the image's venv, two in a checkout (src, ../report/src).
+    root = os.pathsep.join(dict.fromkeys(str(Path(m.__file__).resolve().parent.parent) for m in (report, ratifyr_report)))
     digests = {
         subprocess.run([sys.executable, "-c", "from codescan.report import _demo_digest; print(_demo_digest())"],
                        env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": root}, capture_output=True, text=True,

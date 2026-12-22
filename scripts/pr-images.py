@@ -44,7 +44,7 @@ def by_path(f: str, imgs: list, text: dict) -> set:
     m = re.fullmatch(r"imagescan/policies/([^/]+)\.json", f)
     parts = f.split("/")
     named = ["/".join(parts[:n]) for n in range(2, len(parts) + 1)]  # the file and its parents below the top
-    out = {i for i in imgs if i in (parts[0], m and m.group(1)) or any(re.search(rf"{re.escape(d)}(?![\w./-])", text[i]) for d in named)}
+    out = {i for i in imgs if i in (parts[0], m and m.group(1)) or any(re.search(rf"{re.escape(d)}/?(?![\w./-])", text[i]) for d in named)}
     return out | {"imagescan"} if f in WORKFLOWS else out
 
 
@@ -89,7 +89,7 @@ def selftest() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for img, body in {"scanbase": 'RUN /fetch.sh "$A" trivy syft\nCOPY scripts/fetch.sh /fetch.sh',
-                          "codescan": "ARG BASE\nRUN /fetch.sh semgrep  # rule_packs\nCOPY report/src/pkg /x",
+                          "codescan": "ARG BASE\nRUN /fetch.sh semgrep  # rule_packs\nCOPY report/src/pkg/ /x",
                           "toolchain": "RUN uv sync"}.items():
             (root / img).mkdir()
             (root / img / "Dockerfile").write_text(body, encoding="utf-8")
