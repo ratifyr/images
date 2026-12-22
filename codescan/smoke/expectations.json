@@ -208,7 +208,7 @@
    },
    "semgrep": {
     "status": "ok",
-    "count": 6,
+    "count": 4,
     "rule_ids": [
      "opt.aidw.semgrep-rules.aidw-platform.aidw-platform-name",
      "opt.aidw.semgrep-rules.aidw-platform.aidw-test-auth-seam",

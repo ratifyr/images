@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import shlex
 import sys
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -81,8 +80,8 @@ def semgrep_jobs(meminfo: str = "/proc/meminfo") -> int:
 
 
 def vendored_rule_packs(rules_dir: str) -> str:
-    """One --config per rule pack directory under `rules_dir` except the platform pack, so the default pass
-    never reads it; the whole `rules_dir` when it lists none (a host without the image's packs). semgrep
+    """One --config per rule pack directory under `rules_dir` except the platform pack, so the general pass of
+    either profile never reads it (--profile ratifyr reads it in semgrep-platform, at its fixed path); the whole `rules_dir` when it lists none (a host without the image's packs). semgrep
     prefixes a rule id with its rule file's own path, not the --config argument (measured at 1.189.0 on the
     smoke fixture: the same 104 rules, ids and finding keys as one --config of the whole directory)."""
     platform = os.path.basename(PLATFORM_RULES_DIR)
@@ -98,7 +97,6 @@ def vendored_rule_packs(rules_dir: str) -> str:
 # 12 CPUs). semgrep calls the flag deprecated; if a release drops it, the L1 smoke fails on the update.
 _SEMGREP_FLAGS = f"{_SEMGREP_ROOT_MODE_FLAGS} --x-parmap -j {semgrep_jobs()}"
 SEMGREP_COMMAND = _build_semgrep_command(_SEMGREP_FLAGS, vendored_rule_packs(settings.SEMGREP_RULES_DIR))
-RATIFYR_SEMGREP_COMMAND = _build_semgrep_command(_SEMGREP_FLAGS)  # every pack, the platform's included
 # The first-party checks are this package's own stdlib modules, run by file with this interpreter (-I: no
 # environment, no user site, no script directory on the path).
 _PY = shlex.quote(sys.executable)
@@ -250,8 +248,9 @@ RATIFYR_TOOLS: tuple[ToolSpec, ...] = (
 
 PROFILES: dict[str, tuple[ToolSpec, ...]] = {
     "default": TOOLS,
-    "ratifyr": tuple(replace(t, command=RATIFYR_SEMGREP_COMMAND) if t.name == "semgrep" else t for t in TOOLS)
-    + RATIFYR_TOOLS,
+    # The general pass is the default one: its rule ids carry the --config path as given, so ratifyr keeps its
+    # stored finding keys by passing its own SEMGREP_RULES_DIR (/opt/ratifyr/codescan/semgrep-rules).
+    "ratifyr": TOOLS + RATIFYR_TOOLS,
 }
 
 

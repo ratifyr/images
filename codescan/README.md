@@ -33,7 +33,7 @@ profile, and a name outside it is a usage error (exit 2).
 | tool | profile | what it finds |
 |---|---|---|
 | scc, lizard, jscpd, interrogate | default | size, cyclomatic complexity, duplication, Python docstring coverage |
-| semgrep | default | SAST with the two MIT rule packs (`--profile ratifyr`: every pack under the rules dir) |
+| semgrep | default | SAST with the two MIT rule packs (both profiles; `--profile ratifyr` reads the platform pack in semgrep-platform) |
 | bandit, eslint-security, checkov | default | Python and JS/TS security rules, IaC misconfigurations |
 | gitleaks, trivy, osv-scanner, syft | default | secrets, vulnerable dependencies (offline databases), the SBOM and its licences |
 | wcag-contrast | default | a CSS rule whose text colour on its background is under WCAG AA's 4.5:1 |
@@ -95,6 +95,8 @@ baseline, gate and scan policy, so the JSON result also carries:
 - `direct_dependencies`: the sorted package names the tree's `package-lock.json` files declare in their root
   entry (`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), or `null`. As in
   ratifyr, the lockfiles are read only when a licence finding needs them, so no licence finding means `null`.
+- `complexity_by_path`: lizard's highest cyclomatic complexity per file (`{path: ccn}`), or `null` when lizard
+  did not run. ratifyr runs git-churn itself and joins the two into the churn hotspots.
 
 and takes these flags:
 

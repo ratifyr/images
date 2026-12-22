@@ -21,7 +21,8 @@ from the profile's tools. `tools --profile P` lists them (without --profile: eve
 entry names leave the gate and the score and are listed under `exceptions` with their reasons.
 Box mode (ratifyr runs the CLI in its scan box and keeps its own baseline, gate and policy): the JSON also
 holds `raw_findings` (every finding after dedupe and --exceptions, before the Code Health filter and
---policy; the `findings` entries' fields) and `direct_dependencies` (sorted package names, or null);
+--policy; the `findings` entries' fields), `direct_dependencies` (sorted package names, or null) and
+`complexity_by_path` (lizard's highest CCN per file, or null);
 --sbom writes syft's SBOM, --gitleaks-stopword/--gitleaks-allow-path extend gitleaks' allowlist (no quote
 or line break), --platform-tree DIR has semgrep-platform scan DIR (--profile ratifyr only), and
 AIDW_TRIVY_DB_DIR moves trivy's database as AIDW_OSV_DB_DIR moves osv-scanner's (settings.RATIFYR_TUNED).

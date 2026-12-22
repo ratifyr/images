@@ -1277,16 +1277,15 @@ def _s10_platform_pack() -> None:
 
 def _s10_profiles() -> None:
     """Self-check: the two profiles -- default is today's table plus wcag-contrast and its semgrep pass never
-    reads the platform pack; ratifyr adds RATIFYR_TOOLS and reads every pack -- and the --tools rule."""
+    reads the platform pack; ratifyr adds RATIFYR_TOOLS, the same general pass -- and the --tools rule."""
     _default = [t.name for t in PROFILES["default"]]
     assert _default == ["scc", "lizard", "jscpd", "gitleaks", "trivy", "osv-scanner", "semgrep", "checkov",
                         "interrogate", "bandit", "eslint-security", "wcag-contrast", "syft"], _default
     assert [t.name for t in PROFILES["ratifyr"]] == [*_default, "semgrep-platform", "nosem", "design-colors",
                                                      "responsive-widths", "unhandled-subscribe"]
     _ratifyr = {t.name: t for t in PROFILES["ratifyr"]}
-    assert all(_ratifyr[t.name] == t for t in TOOLS if t.name != "semgrep"), "only the semgrep pass differs"
+    assert all(_ratifyr[t.name] == t for t in TOOLS), "the ratifyr profile adds tools, never changes one"
     assert "aidw-platform" not in TOOLS_BY_NAME["semgrep"].command
-    assert f"--config {settings.SEMGREP_RULES_DIR} " in _ratifyr["semgrep"].command
     assert "--x-parmap" in _ratifyr["semgrep"].command and " --no-git-ignore --project-root . " in _ratifyr["semgrep"].command
     for _name, _leaf in (("wcag-contrast", "wcag_contrast.py"), ("unhandled-subscribe", "unhandled_subscribe.py")):
         assert _leaf in _ratifyr[_name].command and _ratifyr[_name].command.endswith(f" . > agent-work/{_name}.json")
@@ -1378,6 +1377,7 @@ _BOX_FOUND = {
               _box_finding("trivy", "CVE-1", "package-lock.json", "vulnerability", package={"name": "left-pad"})],  # excepted
 }
 _BOX_TOOLS = "gitleaks,trivy,bandit,syft,semgrep-platform"
+_BOX_FRAGMENTS = {"lizard": {"complexity": {"avg_ccn": 4.0, "_by_path": {"src/a.py": 7}}}}
 
 
 def _box_cli(argv: list[str], commands: dict[str, str]) -> tuple[int | str | None, str]:
@@ -1396,7 +1396,8 @@ def _box_cli(argv: list[str], commands: dict[str, str]) -> tuple[int | str | Non
             (root / "agent-work" / "sbom.json").write_text('{"bomFormat": "CycloneDX"}', encoding="utf-8")
         found = _BOX_FOUND.get(spec.name, [])
         return ({"name": spec.name, "license": spec.license, "permissive": spec.permissive, "version": "1", "db_version": None,
-                 "status": "ok", "exit_code": 0, "duration_ms": 1, "findings": len(found), "notes": ""}, found, {})
+                 "status": "ok", "exit_code": 0, "duration_ms": 1, "findings": len(found), "notes": ""}, found,
+                _BOX_FRAGMENTS.get(spec.name, {}))
 
     err = io.StringIO()
     with patch.object(scan_module, "run_one", _run_one), contextlib.redirect_stderr(err):
@@ -1470,6 +1471,11 @@ def _s12_box_mode_defaults() -> None:
         # A tool set without syft writes no SBOM; nor does a tree without lockfiles name direct dependencies.
         assert _box_cli(["scan", str(tree / "src"), "--tools", "scc", "--out", str(out), "--sbom", str(sbom)], commands)[0] == 0
         assert not sbom.exists() and json.loads(out.read_text(encoding="utf-8"))["direct_dependencies"] is None
+        assert json.loads(out.read_text(encoding="utf-8"))["complexity_by_path"] is None, "no lizard, no map"
+        # lizard's per-file CCN reaches ratifyr (its churn join), while `metrics` stays as it was.
+        assert _box_cli(["scan", str(tree / "src"), "--tools", "lizard", "--out", str(out)], commands)[0] == 0
+        _lizard = json.loads(out.read_text(encoding="utf-8"))
+        assert _lizard["complexity_by_path"] == {"src/a.py": 7} and "_by_path" not in _lizard["metrics"]["complexity"], _lizard
         # Usage errors: --platform-tree outside the ratifyr profile or naming no folder, and an allowlist entry
         # that would end its TOML literal string.
         for argv, says in ((["--platform-tree", str(d / "tree.full")], "--profile ratifyr"),

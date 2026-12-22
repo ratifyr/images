@@ -566,6 +566,10 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         # tree's package-lock.json files declare (read only when a licence finding needs them, else null).
         "raw_findings": [asdict(f) for f in sets["raw"]],
         "direct_dependencies": sorted(direct) or None,
+        # lizard's highest CCN per file (null without lizard): ratifyr runs git-churn itself and joins the two
+        # for the churn hotspots (core._assemble_metrics, which pops this map out of `metrics`).
+        "complexity_by_path": next((f["complexity"]["_by_path"] for f in fragments
+                                    if "_by_path" in (f.get("complexity") or {})), None),
     }
 
 
