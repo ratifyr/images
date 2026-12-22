@@ -56,7 +56,7 @@ folder's full path in place of `<your project folder>`:
 run -i --rm --network none -v <your project folder>:/src:ro ghcr.io/ratifyr/codescan mcp
 ```
 
-If your app gives up after a minute, set its tool time limit to 15 minutes.
+If your app gives up after a minute when making a report, set its tool time limit to 15 minutes.
 
 ## What you can ask
 
@@ -82,8 +82,9 @@ If your app gives up after a minute, set its tool time limit to 15 minutes.
 - "Make a ratifyr codescan report for web/src only."
 - "Make a ratifyr codescan report and tell me the three things to fix first."
 
-A scan takes from under a minute on a small project to several minutes on a large one, and a report up to
-10 minutes, because your assistant scans and then writes the page. Asking for the report right after a scan
+A scan answers within about a minute. On a large project that first answer holds what the quick scanners
+found, and your assistant starts fixing while the rest finish; it asks again for the rest. A report can take
+up to 10 minutes, because it waits for every scanner. Asking for the report right after a scan
 reuses that scan.
 
 ## Keep it up to date

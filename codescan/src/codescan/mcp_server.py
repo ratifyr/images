@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import anyio
-import anyio.from_thread
 import anyio.to_thread
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -49,6 +48,9 @@ ROOT = Path("/src")
 VERSION = report.VERSION
 IMAGE = "ghcr.io/ratifyr/codescan"
 FINDINGS_MAX = 100
+# A scan answers in rounds: each `scan` call returns within ROUND_SECONDS with what the finished scanners
+# found and not yet sent, and the next call collects more of the same scan. Under Codex's 60 s tool limit.
+ROUND_SECONDS = 50
 RESULT_CHARS = 40_000  # under Claude Code's 50,000, past which a tool result is saved to a file instead
 # `.://src:ro` and no path after `scan` (it defaults to /src): Git Bash, Claude Code's shell on Windows,
 # rewrites `.:/src:ro` and a bare `/src` argument into Windows paths; `//src` passes through every shell.
@@ -57,9 +59,10 @@ REPORT_COMMAND = f"docker run --rm --network none -v .://src:ro {IMAGE} scan --f
 INSTRUCTIONS = (
     "ratifyr codescan checks the user's project for security problems (vulnerable packages, leaked secrets, "
     "risky code, insecure configuration) and messy code (complexity, duplication, missing docs). Use `scan` when "
-    "the user asks to check, scan or secure their code, and after a batch of fixes to confirm them. Use `report` "
-    "when the user wants the codescan report to read or share. Before calling either, tell the user how long it "
-    "may take: a scan from under a minute to a few minutes on a large project, a report up to 10 minutes."
+    "the user asks to check, scan or secure their code, and after a batch of fixes to confirm them. `scan` answers "
+    "within about a minute with what the finished scanners found; while `still_running` lists scanners, fix what you "
+    "have and call `scan` again with the same path to collect the rest. Use `report` when the user wants the "
+    "codescan report to read or share; tell the user first that it can take up to 10 minutes."
 )
 NEXT_STEP = (
     "Fix security findings first, worst first. For messy-code findings (complexity, duplication, docs), "
@@ -72,6 +75,46 @@ NEXT_STEP = (
 _PATH = "A folder inside the project, e.g. src/api, to use instead of the whole project. Leave it out for all of it."
 _SCAN_LOCK = threading.Lock()
 _LAST: dict[str, Any] = {}  # {"key": the files' fingerprint, "result": that scan's result}
+ROUND_STEP = (
+    "More scanners are still running (still_running). Fix these findings first, then call scan again with the "
+    "same path: it returns only findings not sent before, and the score once every scanner is done."
+)
+
+
+class _Run:
+    """One scan in its worker thread, collected over one or more `scan` calls (rounds)."""
+
+    def __init__(self, target: Path) -> None:
+        """A scan of `target`, not started yet."""
+        self.target = target
+        self.lock = threading.Lock()
+        self.findings: list[Any] = []  # the finished scanners' findings (scan.Finding)
+        self.finished: list[str] = []  # scanner names, in finishing order
+        self.total = 0
+        self.result: dict[str, Any] | None = None
+        self.error: BaseException | None = None
+        self.sent: set[str] = set()  # finding ids an earlier round returned
+        self.collected = False  # the last round (with the result) was returned
+        self.done = threading.Event()
+
+    def tool_done(self, name: str, done: int, total: int, findings: list[Any]) -> None:
+        """One scanner finished (called from the worker thread)."""
+        with self.lock:
+            self.finished.append(name)
+            self.total = total
+            self.findings.extend(findings)
+
+    def work(self) -> None:
+        """The worker thread: the scan, its result or its error, then done."""
+        try:
+            self.result = _run_scan(self.target, self.tool_done)
+        except BaseException as exc:  # noqa: BLE001 -- handed to the round that collects it
+            self.error = exc
+        finally:
+            self.done.set()
+
+
+_CURRENT: list[_Run] = []  # the latest scan, if any
 
 
 # --- the folder --------------------------------------------------------------------------------
@@ -91,15 +134,21 @@ def _target(path: str | None) -> Path:
 
 def _fingerprint(target: Path) -> str:
     """The scan's input, cheaply: every listed file with its size and modification time."""
-    from .scan import file_list
+    from concurrent.futures import ThreadPoolExecutor
 
-    digest = hashlib.sha256(str(target).encode())
-    for rel in file_list(target, ROOT.resolve()):
+    from .scan import IO_WORKERS, file_list
+
+    def entry(rel: str) -> str:
         try:
             st = (target / rel).stat()
         except OSError:
-            continue
-        digest.update(f"{rel}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8", "surrogateescape"))
+            return ""
+        return f"{rel}\0{st.st_size}\0{st.st_mtime_ns}\n"
+
+    digest = hashlib.sha256(str(target).encode())
+    with ThreadPoolExecutor(IO_WORKERS) as pool:  # stats over Docker Desktop's file share wait on latency
+        for line in pool.map(entry, file_list(target, ROOT.resolve())):
+            digest.update(line.encode("utf-8", "surrogateescape"))
     return digest.hexdigest()
 
 
@@ -116,19 +165,30 @@ def _freshness(result: Mapping[str, Any], now: datetime) -> tuple[str | None, st
                    f"and run: docker pull {IMAGE}")
 
 
-def scan_view(result: Mapping[str, Any], now: datetime, folder: str = "") -> dict[str, Any]:
-    """The `scan` tool's answer: a summary, the next step, and the findings worst first, at most
-    FINDINGS_MAX of them and RESULT_CHARS of JSON in all (as the tool returns it: json.dumps, no indent);
-    `more` counts the rest. `folder`: as findings_view."""
-    findings = findings_view(result, folder)
+def _fit(view: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
+    """`view` with the findings worst first, at most FINDINGS_MAX of them and RESULT_CHARS of JSON in all (as
+    the tool returns it: json.dumps, no indent); `more` counts the rest."""
     shown = findings[:FINDINGS_MAX]
-    view = {"summary": _summary(result, findings, now, folder), "next_step": NEXT_STEP, "findings": shown,
-            "more": len(findings) - len(shown)}
+    view.update(findings=shown, more=len(findings) - len(shown))
     while shown and len(json.dumps(view)) > RESULT_CHARS:
         shown = shown[: max(len(shown) * 9 // 10, len(shown) - 1)]
         view.update(findings=shown, more=len(findings) - len(shown))
-    if not findings:
+    return view
+
+
+def scan_view(result: Mapping[str, Any], now: datetime, folder: str = "", sent: set[str] | None = None) -> dict[str, Any]:
+    """The `scan` tool's answer for a finished scan: a summary of all of it, the next step, and the findings
+    worst first (_fit). `folder`: as findings_view. `sent`: the ids earlier rounds returned, left out here;
+    the ones shown are added to it."""
+    every = findings_view(result, folder)
+    findings = [f for f in every if f["id"] not in sent] if sent else every
+    view = _fit({"summary": _summary(result, every, now, folder), "still_running": [], "next_step": NEXT_STEP}, findings)
+    if not every:
         view["next_step"] = "Nothing to fix: codescan found no problems."
+    elif not findings:
+        view["next_step"] = f"Every scanner is done and earlier rounds sent every finding. {NEXT_STEP}"
+    if sent is not None:
+        sent.update(f["id"] for f in view["findings"])
     return view
 
 
@@ -177,7 +237,7 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
 # --- running a scan ----------------------------------------------------------------------------
 
 
-def _run_scan(target: Path, on_tool_done: Callable[[str, int, int], None]) -> dict[str, Any]:
+def _run_scan(target: Path, on_tool_done: Callable[[str, int, int, list[Any]], None]) -> dict[str, Any]:
     """One scan of `target` in this (worker) thread; refuses while another is running. Remembers a finished
     scan's result for `report`; a stopped one is never remembered."""
     from .scan import NoFilesError, ScanStopped, reset_stop, scan
@@ -201,23 +261,82 @@ def _run_scan(target: Path, on_tool_done: Callable[[str, int, int], None]) -> di
         _SCAN_LOCK.release()
 
 
-async def _scan(target: Path, ctx: Context) -> dict[str, Any]:  # type: ignore[type-arg]
-    """Run a scan in a worker thread with one progress notification per finished scanner. Cancelled:
-    the scanners are killed and the worker is abandoned (it ends on its own once they are gone)."""
+def _folder(target: Path) -> str:
+    """`target` relative to the project ("" for all of it)."""
+    folder = target.relative_to(ROOT.resolve()).as_posix()
+    return "" if folder == "." else folder
+
+
+def _start(target: Path) -> _Run:
+    """Start a scan of `target` in a worker thread; it becomes the current one."""
+    run = _Run(target)
+    _CURRENT[:] = [run]
+    threading.Thread(target=run.work, name="codescan-scan", daemon=True).start()
+    return run
+
+
+def _current(target: Path) -> _Run | None:
+    """The scan of `target` still to collect, if any. Refuses while a scan of another folder is running."""
+    run = _CURRENT[0] if _CURRENT else None
+    if run is None:
+        return None
+    if run.target != target:
+        if not run.done.is_set():
+            where = repr(_folder(run.target)) if _folder(run.target) else "the whole project"
+            raise ToolError(f"A scan of {where} is still running. Call scan with that path to collect it, or wait.")
+        return None
+    return None if run.collected else run
+
+
+async def _wait(run: _Run, ctx: Context, seconds: float | None) -> None:  # type: ignore[type-arg]
+    """Wait until `run` finishes or `seconds` pass (None: no limit), with one progress notification per
+    finished scanner. Cancelled: the scanners are killed."""
     from .scan import kill_running
 
-    def progress(name: str, done: int, total: int) -> None:
-        """Report one finished scanner to the client (from the worker thread)."""
-        try:
-            anyio.from_thread.run(ctx.report_progress, done, total, f"{name} finished ({done} of {total})")
-        except Exception as exc:  # noqa: BLE001 -- a closed or cancelled request must not stop the scan
-            print(f"codescan: progress for {name} not sent: {exc!r}", file=sys.stderr)
-
+    deadline = None if seconds is None else anyio.current_time() + seconds
+    told = 0
     try:
-        return await anyio.to_thread.run_sync(_run_scan, target, progress, abandon_on_cancel=True)
+        while True:
+            with run.lock:
+                finished, total = list(run.finished), run.total
+            for n, name in enumerate(finished[told:], told + 1):
+                try:
+                    await ctx.report_progress(n, total, f"{name} finished ({n} of {total})")
+                except Exception as exc:  # noqa: BLE001 -- a closed request must not stop the scan
+                    print(f"codescan: progress for {name} not sent: {exc!r}", file=sys.stderr)
+            told = len(finished)
+            if run.done.is_set() or (deadline is not None and anyio.current_time() >= deadline):
+                return
+            await anyio.sleep(0.25)
     except anyio.get_cancelled_exc_class():
         kill_running()
         raise
+
+
+def _collect(run: _Run) -> dict[str, Any]:
+    """A finished scan's result, which ends its rounds; raises its error."""
+    run.collected = True
+    if isinstance(run.error, ToolError):
+        raise run.error
+    if run.error is not None or run.result is None:
+        raise ToolError(f"The scan failed: {repo_text(run.error, PROBLEM_CHARS)}")
+    return run.result
+
+
+def round_view(run: _Run, folder: str = "") -> dict[str, Any]:
+    """A round's answer while scanners still run: the findings of the finished ones not sent before (worst
+    first, capped as scan_view caps), what is still running, and how to collect the rest."""
+    from .scan import partial_result
+    from .tools import TOOLS
+
+    with run.lock:
+        found, finished = list(run.findings), list(run.finished)
+    every = findings_view(partial_result(found), folder)
+    view = _fit({"summary": {"found_so_far": dict(Counter(f["severity"] for f in every))},
+                 "still_running": [t.name for t in TOOLS if t.name not in finished],
+                 "next_step": f"{ROUND_STEP} {NEXT_STEP}"}, [f for f in every if f["id"] not in run.sent])
+    run.sent.update(f["id"] for f in view["findings"])
+    return view
 
 
 def build_server() -> FastMCP:  # type: ignore[type-arg]
@@ -232,13 +351,16 @@ def build_server() -> FastMCP:  # type: ignore[type-arg]
 
     @server.tool(title="Scan code", annotations=ToolAnnotations(title="Scan code", **hints), structured_output=False)
     async def scan(ctx: Context, path: Annotated[str | None, Field(description=_PATH)] = None) -> str:  # type: ignore[type-arg]
-        """Checks your code for security problems and messy code, and tells you how to fix each one. Takes from
-        under a minute to a few minutes on a large project; tell the user before calling. `path`: a folder inside
-        the project to scan instead of all of it (e.g. "src/api")."""
+        """Checks your code for security problems and messy code, and tells you how to fix each one. Answers within
+        about a minute with what the finished scanners found; while `still_running` lists scanners, fix those
+        findings and call scan again with the same path for the rest. `path`: a folder inside the project to
+        scan instead of all of it (e.g. "src/api")."""
         target = _target(path)
-        result = await _scan(target, ctx)
-        folder = target.relative_to(ROOT.resolve()).as_posix()
-        return json.dumps(scan_view(result, datetime.now(timezone.utc), "" if folder == "." else folder))
+        run = _current(target) or _start(target)
+        await _wait(run, ctx, ROUND_SECONDS)
+        if not run.done.is_set():
+            return json.dumps(round_view(run, _folder(target)))
+        return json.dumps(scan_view(_collect(run), datetime.now(timezone.utc), _folder(target), run.sent))
 
     @server.tool(name="report", title="Make the ratifyr codescan report",
                  annotations=ToolAnnotations(title="Make the ratifyr codescan report", **hints), structured_output=False)
@@ -247,8 +369,13 @@ def build_server() -> FastMCP:  # type: ignore[type-arg]
         large project (it scans first unless the last scan is still current); tell the user before calling.
         `path`: a folder inside the project to report on instead of all of it."""
         target = _target(path)
-        cached = _LAST.get("result") if _LAST.get("key") == await anyio.to_thread.run_sync(_fingerprint, target) else None
-        result = cached or await _scan(target, ctx)
+        run = _current(target)
+        if run is None:
+            fresh = _LAST.get("key") == await anyio.to_thread.run_sync(_fingerprint, target)
+            run = None if fresh else _start(target)
+        if run is not None:
+            await _wait(run, ctx, None)
+        result = _collect(run) if run is not None else _LAST["result"]
         page = report.report_html(result, project=report.project_name(target, ROOT))
         how = (f"The report page follows. Save it unchanged as codescan-report.html in the project folder. If you can "
                f"run shell commands, this command in the project folder writes the same report (it scans again):\n"
@@ -371,7 +498,42 @@ def _demo() -> None:
                 raise AssertionError(f"{bad!r} was accepted")
         finally:
             ROOT = saved
+    _demo_rounds()
     print("mcp_server self-check: ok")
+
+
+def _demo_rounds() -> None:
+    """Rounds: a round returns the finished scanners' findings once each and names what still runs; the last
+    round leaves out what earlier rounds sent but its summary counts everything."""
+    from .report import _DEMO_NOW, _demo_result
+    from .sarif import Finding
+
+    def finding(i: int, severity: str = "high") -> Finding:
+        return Finding(finding_key=f"k{i}", tool="bandit", rule_id=f"B{i}", severity=severity, raw_severity=severity,
+                       file=f"/a{i}.py", line=i, message=f"problem {i}", category="sast", title=f"problem {i}")
+
+    run = _Run(ROOT)
+    run.tool_done("bandit", 1, 12, [finding(1), finding(2, "critical")])
+    first = round_view(run)
+    assert [f["id"] for f in first["findings"]] == ["k2", "k1"] and first["findings"][0]["file"] == "a2.py", first
+    assert "bandit" not in first["still_running"] and "semgrep" in first["still_running"]
+    assert first["next_step"].startswith(ROUND_STEP) and first["summary"]["found_so_far"] == {"critical": 1, "high": 1}
+    run.tool_done("gitleaks", 2, 12, [finding(3)])
+    assert [f["id"] for f in round_view(run)["findings"]] == ["k3"]  # only what is new
+    assert round_view(run)["findings"] == [] and run.sent == {"k1", "k2", "k3"}
+    result = _demo_result("x", 3)
+    for i, f in enumerate(result["findings"]):
+        f.update(finding_key=f"k{i + 1}")
+    last = scan_view(result, _DEMO_NOW, "", run.sent)
+    assert last["findings"] == [] and last["still_running"] == [] and last["summary"]["by_severity"] == {"high": 3}
+    assert last["next_step"].startswith("Every scanner is done")
+    run.collected = False
+    run.error = ToolError("stopped")
+    try:
+        _collect(run)
+        raise AssertionError("a failed scan's error is raised")
+    except ToolError:
+        assert run.collected
 
 
 if __name__ == "__main__":

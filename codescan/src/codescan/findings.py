@@ -61,6 +61,17 @@ def fix_order(finding: Mapping[str, Any]) -> tuple[int, int, str, int]:
             line if isinstance(line, int) else -1)
 
 
+def problem_text(finding: Mapping[str, Any]) -> str:
+    """What is wrong, in words. A title that is only the rule id (semgrep's: the rule file's dotted path
+    plus the rule's own id) reads as the rule's own id: "javascript-obfuscation-blatant" becomes
+    "Javascript obfuscation blatant"."""
+    title, rule = finding.get("title"), finding.get("rule_id")
+    if title and title == rule:
+        name = str(rule).rsplit(".", 1)[-1].replace("-", " ").replace("_", " ").strip()
+        title = name[:1].upper() + name[1:] if name else title
+    return repo_text(title or finding.get("message") or rule, PROBLEM_CHARS)
+
+
 def findings_view(result: Mapping[str, Any], folder: str = "") -> list[dict[str, Any]]:
     """Every Code Health finding (plus any gating one outside that set) as the assistant reads it, in the
     order it should fix them. `folder`: the scanned sub-folder ("" for the whole project), put in front of
@@ -75,7 +86,7 @@ def findings_view(result: Mapping[str, Any], folder: str = "") -> list[dict[str,
             "severity": f.get("severity"),
             "file": clip_middle(clean_text(in_folder(folder, f.get("file"))), FILE_CHARS),
             "line": f.get("line"),
-            "problem": repo_text(f.get("title") or f.get("message") or f.get("rule_id"), PROBLEM_CHARS),
+            "problem": problem_text(f),
             "fix": fix_text(f, untracked),
             "rule": rule_text(f.get("rule_id")),
             "id": str(f.get("finding_key")),
@@ -87,3 +98,16 @@ def findings_view(result: Mapping[str, Any], folder: str = "") -> list[dict[str,
 def in_folder(folder: str, path: object) -> object:
     """`path` (relative to the scanned folder) as the project's path."""
     return f"{folder}/{path}" if folder and path else path
+
+
+def _demo() -> None:
+    """Self-check: a semgrep title (the rule's dotted path) reads as the rule's own id; others stay."""
+    rule = "opt.aidw.semgrep-rules.malicious-code-ruleset.obfuscation.javascript_typescript.javascript-obfuscation-blatant"
+    assert problem_text({"title": rule, "rule_id": rule}) == "Javascript obfuscation blatant"
+    assert problem_text({"title": "Prototype Pollution in lodash", "rule_id": "GHSA-x"}) == "Prototype Pollution in lodash"
+    assert problem_text({"title": None, "message": "m", "rule_id": "r"}) == "m"
+    print("findings self-check: ok")
+
+
+if __name__ == "__main__":
+    _demo()

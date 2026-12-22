@@ -195,11 +195,21 @@ def _walk_listing(src: Path, top: Path | None = None) -> list[str]:
     return [p for p in paths if p not in ignored]
 
 
+# Threads for the per-file work on the user's folder (listing checks, copying): on Docker Desktop the folder
+# is a file share where every stat and open waits on a round trip, so the time is latency, not CPU.
+IO_WORKERS = 16
+
+
 def _contained(src: Path, paths: Sequence[str]) -> list[str]:
     """The listed paths that stay inside `src`: none that is a symlink or passes through one. git lists
     what its index holds, and a crafted index can list d/passwd after d became a link to /etc."""
     base = os.path.realpath(src)
-    return [p for p in paths if os.path.realpath(os.path.join(base, p)) == os.path.join(base, *p.split("/"))]
+
+    def inside(p: str) -> bool:
+        return os.path.realpath(os.path.join(base, p)) == os.path.join(base, *p.split("/"))
+
+    with ThreadPoolExecutor(IO_WORKERS) as pool:
+        return [p for p, ok in zip(paths, pool.map(inside, paths)) if ok]
 
 
 def _listing(src: Path, top: Path | None) -> tuple[list[str], frozenset[str] | None]:
@@ -216,26 +226,28 @@ def _copy(src: Path, work: Path, paths: Sequence[str]) -> tuple[list[str], int, 
     could not be read, the copied ones that are minified build output). A file the container's user may not
     read is skipped and counted, never fatal. Raises ScanStopped when kill_running() stops the scan
     meanwhile."""
-    copied: list[str] = []
-    generated: list[str] = []
-    unreadable = 0
-    for rel in paths:
+    def one(rel: str) -> str:
+        """'ok', 'generated', 'skip' (a symlink or no regular file), 'unreadable' or 'stopped'."""
         if _STOPPED.is_set():
-            raise ScanStopped
+            return "stopped"
         full = src / rel
         if full.is_symlink() or not full.is_file():
-            continue
+            return "skip"
         dest = work / rel
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(full, dest)
-            if rel.endswith((".map", *_MINIFIABLE_SUFFIXES)) and is_generated(rel, dest.read_bytes()):
-                generated.append(rel)
+            minified = rel.endswith((".map", *_MINIFIABLE_SUFFIXES)) and is_generated(rel, dest.read_bytes())
         except OSError:
-            unreadable += 1
-            continue
-        copied.append(rel)
-    return copied, unreadable, generated
+            return "unreadable"
+        return "generated" if minified else "ok"
+
+    with ThreadPoolExecutor(IO_WORKERS) as pool:
+        outcome = dict(zip(paths, pool.map(one, paths)))
+    if _STOPPED.is_set():
+        raise ScanStopped
+    copied = [p for p in paths if outcome[p] in ("ok", "generated")]
+    return copied, sum(o == "unreadable" for o in outcome.values()), [p for p in copied if outcome[p] == "generated"]
 
 
 def file_list(src: Path, top: Path | None = None) -> list[str]:
@@ -409,11 +421,11 @@ def _without(root: Path, dest: Path, drop: Sequence[str]) -> Path:
 
 
 def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
-               on_tool_done: Callable[[str, int, int], None] | None = None, top: Path | None = None,
+               on_tool_done: Callable[[str, int, int, list[Finding]], None] | None = None, top: Path | None = None,
                ) -> tuple[list[dict[str, Any]], list[Finding], list[dict[str, Any]], frozenset[str], Prepared]:
     """Prepare a copy of `src` and run every selected tool on it: (runs, findings, metric fragments, the
-    direct dependency names the licence rule reads, what prepare copied). `on_tool_done(name, done, total)`
-    is called as each tool finishes. Raises ScanStopped when kill_running() stopped the scan."""
+    direct dependency names the licence rule reads, what prepare copied). `on_tool_done(name, done, total,
+    findings)` is called as each tool finishes, with that tool's findings. Raises ScanStopped when kill_running() stopped the scan."""
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
         root = Path(tmp) / "tree"
         root.mkdir()
@@ -426,7 +438,7 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
             for future in as_completed(futures):
                 results.append(future.result())
                 if on_tool_done is not None:
-                    on_tool_done(futures[future], len(results), len(futures))
+                    on_tool_done(futures[future], len(results), len(futures), results[-1][1])
         if _STOPPED.is_set():
             raise ScanStopped
         order = {s.name: i for i, s in enumerate(selected)}
@@ -468,7 +480,7 @@ def code_health(findings: list[Finding], runs: Sequence[Mapping[str, Any]], metr
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
          severity_floor: str | None = None, concurrency: int | None = None,
          exceptions: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] = ((), ()),
-         on_tool_done: Callable[[str, int, int], None] | None = None, top: Path | None = None) -> dict[str, Any]:
+         on_tool_done: Callable[[str, int, int, list[Finding]], None] | None = None, top: Path | None = None) -> dict[str, Any]:
     """Scan one tree: the result document (tools, Code Health findings, gating findings, scope rows, metrics,
     the Code Health score, the documented exceptions, the files scanned and a summary). `top`: the project
     folder `src` is in (file_list). Raises NoFilesError when the tree holds no readable file, ScanStopped
@@ -505,6 +517,16 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         "summary": {"findings": len(health), "gating": len(gating), "by_severity": dict(Counter(f.severity for f in health)),
                     "degraded": degraded, "deduped": sets["collapsed"], "all_findings": sets["total"]},
     }
+
+
+def partial_result(findings: Sequence[Finding], floor: str | None = None) -> dict[str, Any]:
+    """What the tools finished so far found, deduped and gated as scan() does it, for an answer before the
+    scan ends: a result document holding only its findings. No scan policy, exceptions or licence context
+    (they need the whole scan); the final result has them."""
+    clean = [replace(f, file=f.file.lstrip("/")) if f.file.startswith("/") else f for f in findings]
+    sets = _finding_sets(clean, (), floor or settings.SECURITY_SEVERITY_FLOOR, frozenset(), ())
+    return {"findings": [asdict(f) for f in sets["health"]], "gating_findings": [asdict(f) for f in sets["gating"]],
+            "files": {}}
 
 
 if __name__ == "__main__":

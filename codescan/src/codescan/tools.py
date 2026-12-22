@@ -4,6 +4,7 @@ table (its repo_scan.TOOLS), with semgrep-platform, nosem, git-churn, dotnet-doc
 design-colors/responsive-widths and unhandled-subscribe besides these."""
 from __future__ import annotations
 
+import os
 from functools import partial
 
 from . import settings
@@ -40,14 +41,32 @@ from .core import (
 _C = "/opt/ratifyr/codescan"
 _ESLINT = f"{_C}/node/bin/node {_C}/lint/node_modules/eslint/bin/eslint.js"
 # The agent's quick_scan.ESLINT_SECURITY_COMMAND and BANDIT_COMMAND (sandbox-copied gate module) with
-# codescan's paths; the eslint tail is _eslint_root_command's un-ignore list.
+# codescan's paths; the eslint tail is _eslint_root_command's un-ignore list. `--concurrency auto` (eslint
+# 9.34+): lint in worker threads, not one -- a 2,700-file project went from 119 s to 46 s, same messages.
 ESLINT_SECURITY_COMMAND = (
-    f"{_ESLINT} --no-config-lookup "
+    f"{_ESLINT} --no-config-lookup --concurrency auto "
     f"--config {_C}/lint/eslint.config.mjs --no-error-on-unmatched-pattern --no-inline-config "
     "-f json -o agent-work/eslint.json "
     + " ".join(f"--ignore-pattern '!**/{n}/**'" for n in _NON_APPLICATION_DIR_NAMES if n not in _ROOT_EXCLUDED)
     + " . || true"
 )
+
+
+def semgrep_jobs(meminfo: str = "/proc/meminfo") -> int:
+    """semgrep's worker processes: one per CPU, at most one per 400 MB of free memory (each holds the rules
+    and one file's syntax tree; 12 took 3.4 GB on a 3,000-file project)."""
+    try:
+        with open(meminfo, encoding="ascii") as f:
+            free_mb = next(int(line.split()[1]) for line in f if line.startswith("MemAvailable:")) // 1024
+    except (OSError, StopIteration, ValueError, IndexError):
+        free_mb = 4096
+    return max(1, min(os.cpu_count() or 1, free_mb // 400))
+
+
+# `--x-parmap -j N`: semgrep's process-based parallelism. Its default (threads sharing one heap) spent most of
+# a scan in garbage collection: 222 s against 71 s for the same files, rules and findings (semgrep 1.189.0,
+# 12 CPUs). semgrep calls the flag deprecated; if a release drops it, the L1 smoke fails on the update.
+SEMGREP_COMMAND = _build_semgrep_command(f"{_SEMGREP_ROOT_MODE_FLAGS} --x-parmap -j {semgrep_jobs()}")
 BANDIT_COMMAND = (
     f"{_bin('bandit')} -r . -f json -o agent-work/bandit.json -s B101 "
     "-x './node_modules,./.venv,./apps/*/.venv,./venv/,./agent-work,./.ai-dev-workflow' --ignore-nosec --ini /dev/null --exit-zero"
@@ -93,7 +112,7 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "semgrep", "LGPL-2.1", False,
-        _build_semgrep_command(_SEMGREP_ROOT_MODE_FLAGS),
+        SEMGREP_COMMAND,
         "agent-work/semgrep.sarif", parse_semgrep, f"{_bin('semgrep')} --version",
         ok_exit_codes=_SEMGREP_OK_EXIT_CODES,
     ),

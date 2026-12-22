@@ -177,9 +177,14 @@ def _scan_checks(c: _Client, cli: dict[str, Any]) -> list[str]:
     names = sorted(t["name"] for t in c.call("tools/list")["tools"])
     fails = [] if names == ["report", "scan"] else [f"tools/list: {names} (want ['report', 'scan'])"]
     error, texts = c.tool("scan", progress="full")
+    sent: list[dict[str, Any]] = []
+    while not error and (view := json.loads(texts[0]))["still_running"]:  # rounds: collect until every scanner is done
+        sent += view["findings"]
+        error, texts = c.tool("scan")
     if error:
         return [*fails, f"scan failed: {texts}"]
-    return fails + _view_checks(json.loads(texts[0]), cli, c.notes) + _report_checks(c)
+    view["findings"] = sent + view["findings"]
+    return fails + _view_checks(view, cli, c.notes) + _report_checks(c)
 
 
 def _view_checks(view: dict[str, Any], cli: dict[str, Any], notes: list[dict[str, Any]]) -> list[str]:
