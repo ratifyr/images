@@ -7,7 +7,7 @@
 //
 // input (stdin, so a saved session never lands in a file):
 //         {baseUrl, routes:[{path, storageState (a Playwright storage state object)|null, touched}], viewports:[{width,height,mobile}],
-//          perRouteTimeoutMs, findingsMax,
+//          perRouteTimeoutMs, findingsMax, ignoreHTTPSErrors (true only when every host is this machine),
 //          design: null | {tokens:{name:value}, families:[...], leadFamilies:[...], undeliveredFamilies:[...],
 //                          colors:[...], logo:{sha256, svgPathData|null}|null, favicon:{sha256}|null}}
 //         families: every name in every typography stack. leadFamilies: the first name of each stack.
@@ -503,6 +503,7 @@ const probe = async (out, chromium) => {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
   const { baseUrl, routes, viewports, perRouteTimeoutMs, design } = input;
   const findingsMax = input.findingsMax ?? DEFAULT_FINDINGS_MAX;
+  const ignoreHTTPSErrors = input.ignoreHTTPSErrors === true; // the caller's call: every host is this machine
   const origin = new URL(baseUrl).origin;
   const finding = (check, route, viewport, { selector = null, rect = null, cause = null }, message) => ({
     check,
@@ -649,7 +650,7 @@ const probe = async (out, chromium) => {
         context = await browser.newContext({
           viewport: { width, height },
           reducedMotion: 'reduce',
-          ignoreHTTPSErrors: true, // the IdP's cert is this run's own self-signed CA
+          ignoreHTTPSErrors, // a local IdP's cert is the run's own self-signed CA; a remote host stays verified
           storageState: route.storageState ?? undefined,
           ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
         });

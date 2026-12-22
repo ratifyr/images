@@ -122,7 +122,8 @@ def run_zap(run: Runner, scan_id: str, *, targets: list[dict[str, Any]], seeds: 
             exclude: Sequence[str] = ()) -> dict[str, Any]:
     """Scan `targets` ([{base_url, tier, credential, framework?}], each credential's values registered under
     `scan_id`) from `seeds` ([{path, source}]) and return the record. `active` False leaves the active scan out
-    (a passive scan); `exclude` adds the caller's paths to the auth plumbing the signed-in pass never requests.
+    (a passive scan); `exclude` are the caller's paths neither pass requests (the auth plumbing stays out of the
+    signed-in pass).
     A ZAP or file error is a failed scan with its masked reason, never a raise."""
     covered: dict[str, Any] = {"targets": [{"origin": t["base_url"], "tier": t["tier"]} for t in targets],
                                "seed_count": 0, "mapped": None, "unseen": None}
@@ -140,7 +141,7 @@ def run_zap(run: Runner, scan_id: str, *, targets: list[dict[str, Any]], seeds: 
         passes, seed_urls = passes_and_seeds(targets, seeds)
         covered["seed_count"] = len(seed_urls)
         plan = zap_plan.build_plan(targets, seed_urls, filters, safe_methods_only, home, REPORT_NAME,  # type: ignore[arg-type]
-                                   [*AUTH_PLUMBING_ROUTES, *exclude], active=active)
+                                   list(AUTH_PLUMBING_ROUTES), active=active, user_exclude=exclude)
         ran = _run(run, scan_id, home, plan)
         final, anonymous, sites = _outputs(home)
         coverage = zap_report.seed_coverage(sites, seed_urls, secrets=redaction.secrets_for(scan_id))
@@ -215,8 +216,9 @@ def _demo() -> None:
         assert not os.path.exists(call["home"]), "the home (plan, credential, reports) is removed"
         kinds = [j["type"] for j in zap.plan["jobs"]]
         assert kinds.count("activeScan") == 2 and "replacer" in kinds, kinds
-        excluded = zap.plan["env"]["contexts"][1]["excludePaths"]
-        assert len(excluded) == len(AUTH_PLUMBING_ROUTES) + 1, excluded
+        anonymous_ctx, signed_in_ctx = zap.plan["env"]["contexts"]
+        assert len(signed_in_ctx["excludePaths"]) == len(AUTH_PLUMBING_ROUTES) + 1, signed_in_ctx
+        assert anonymous_ctx["excludePaths"][-1] == signed_in_ctx["excludePaths"][-1], "the caller's paths: both passes"
         assert (out["status"], out["passes"], out["reason"], out["seed_count"]) == ("complete", ["anonymous", "signed-in"], "", 2), out
         assert out["mapped"] == {"http://127.0.0.1:3100": 1} and out["unseen"] == ["http://127.0.0.1:3100/gone"], out
         assert out["targets"] == [{"origin": "http://127.0.0.1:3100", "tier": "ui"}] and isinstance(out["elapsed"], int)

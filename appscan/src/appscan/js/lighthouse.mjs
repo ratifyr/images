@@ -38,12 +38,15 @@ const { chromium } = req('playwright');
 const { launch: launchChrome } = req('lighthouse/node_modules/chrome-launcher');
 const lighthouse = req('lighthouse').default ?? req('lighthouse');
 
-// The CLI's `--only-categories=a,b` is the only flag this platform ever passes; parsed here because
-// the API takes it as a real array, not a string. Anything else is intentionally ignored: `--quiet`
-// and `--output=json` describe CLI-only behavior this API call already matches (silent; JSON).
+// The CLI's `--only-categories=a,b` is parsed here because the API takes it as a real array, not a
+// string. `--ignore-certificate-errors` comes only when every host is this machine (appscan.lighthouse):
+// a remote host keeps certificate checks, since the saved session's cookies go to it. Anything else is
+// intentionally ignored: `--quiet` and `--output=json` describe CLI-only behavior this API call already
+// matches (silent; JSON).
 const onlyCategories = lighthouseFlags
   .find((f) => f.startsWith('--only-categories='))
   ?.slice('--only-categories='.length).split(',');
+const ignoreCertificateErrors = lighthouseFlags.includes('--ignore-certificate-errors');
 
 const onIdp = (u) => Boolean(idpOrigin) && new URL(u).origin === idpOrigin;
 
@@ -53,8 +56,8 @@ const chrome = await launchChrome({
   // --ignore-certificate-errors (not Playwright's context-level ignoreHTTPSErrors): the probe
   // reuses chrome-launcher's own default context, which Playwright's connectOverCDP cannot pass
   // per-context options into, and the SAME browser-level flag also covers lighthouse's own later
-  // navigation. The IdP's cert is this run's own self-signed CA.
-  chromeFlags: ['--headless', '--no-sandbox', '--disable-gpu', '--ignore-certificate-errors'],
+  // navigation. A local IdP's cert is the run's own self-signed CA.
+  chromeFlags: ['--headless', '--no-sandbox', '--disable-gpu', ...(ignoreCertificateErrors ? ['--ignore-certificate-errors'] : [])],
 });
 let code = 0;
 try {

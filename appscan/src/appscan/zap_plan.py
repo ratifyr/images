@@ -295,12 +295,14 @@ def build_plan(
     report_name: str,
     exclude_paths: list[str],
     active: bool = True,
+    user_exclude: Iterable[str] = (),
 ) -> dict:
     """The AF plan for one scan.
     - `active` False leaves the active scan out of both passes (a passive scan: spider and passive rules).
     - `seeds` are absolute GET URLs; one outside every target's origin is dropped.
     - `filters` are admin rows (`{rule_id, path, reason}`); a malformed one is dropped (usable_filters).
     - `exclude_paths` are the platform's auth plumbing routes (P18), kept out of the signed-in pass.
+    - `user_exclude` are the caller's paths the scan never requests: kept out of BOTH passes.
     - The report lands at `<report_dir>/<report_name>.json`; with a signed-in pass, the anonymous
       pass's report first at `<report_name>-anonymous.json`; the site tree last at `<report_name>-sites.yaml`.
 
@@ -311,7 +313,8 @@ def build_plan(
         raise ValueError("a ZAP plan needs at least one target")
     every = list(credentials)
     signed_in = [origin for origin, credential in credentials.items() if credential]
-    exclude = [_exclude_regex(path) for path in exclude_paths]
+    never = [_exclude_regex(path) for path in user_exclude]
+    exclude = [_exclude_regex(path) for path in exclude_paths] + never
     # Keep each auth-gated origin's bare root out of the ANONYMOUS pass: its unauthenticated response
     # is a 307 to the sign-in page, which ZAP flags 10038/10020 ("status 307, expected 200") -- a
     # false positive no app change clears. Excluded from the anonymous context (so the spider won't
@@ -321,8 +324,9 @@ def build_plan(
     anon_root_excludes = [f"^{_origin_prefix(origin)}/?(?:[?#].*)?$" for origin in signed_in]
 
     def seeds_in(origins: list[str]) -> list[str]:
-        """The seed URLs on any of the given origins, in order, de-duplicated."""
-        return list(dict.fromkeys(url for url in seeds if _origin(url) in origins))
+        """The seed URLs on any of the given origins, in order, de-duplicated, none the caller excluded."""
+        return list(dict.fromkeys(url for url in seeds if _origin(url) in origins
+                                  and not any(re.fullmatch(rx, url) for rx in never)))
 
     def anon_seeds() -> list[str]:
         """The seeds for the anonymous pass: every seed except the root of an origin that also has a
@@ -356,7 +360,7 @@ def build_plan(
     jobs.append({"type": "export", "parameters": {
         "type": "yaml", "source": "sitestree", "fileName": f"{report_dir}/{report_name}{SITES_SUFFIX}",
     }})
-    contexts = [_context(_ANONYMOUS, every, anon_root_excludes)] + (
+    contexts = [_context(_ANONYMOUS, every, anon_root_excludes + never)] + (
         [_context(_SIGNED_IN, signed_in, exclude)] if signed_in else [])
     return {
         "env": {
@@ -539,6 +543,14 @@ def _demo() -> None:
                     continue
                 raise AssertionError(f"exclude path {bad!r} accepted")
             assert "excludePaths" not in str(plan_for(plan_targets=[targets[2]], exclude=plumbing)["env"]), "no signed-in pass"
+            # The caller's own exclusions reach BOTH passes, with a credential or without, and drop their seeds.
+            for plan_targets in (targets, [targets[2]]):
+                mine = build_plan(plan_targets, [svc + "/admin/x", svc + "/ok"], [], False, "/r", "zap-report",
+                                  plumbing, user_exclude=["/admin/**"])
+                assert all(any(re.fullmatch(rx, svc + "/Admin/x") for rx in c["excludePaths"])
+                           for c in mine["env"]["contexts"]), mine["env"]["contexts"]
+                asked = [r["url"] for j in mine["jobs"] if j["type"] == "requestor" for r in j["requests"]]
+                assert svc + "/ok" in asked and svc + "/admin/x" not in asked, asked
 
             # One credential per site: each rule full-matches its own origin (port included) and nothing else.
             rules = jobs[replacer]["rules"]

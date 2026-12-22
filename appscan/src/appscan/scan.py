@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -41,7 +42,8 @@ from . import lighthouse, probe, rows, settings, ui_probe, zap, zap_report
 from . import runner as runners
 from .probe import Runner
 from .report import VERSION
-from .routes import concrete_paths, matches_patterns, split_method
+from .routes import concrete_paths, matches_patterns, route_as_written, split_method
+from .zap_plan import _exclude_regex
 
 CHECKS = scan_input.CHECKS
 GRACE_SECONDS = 10.0  # after the deadline, what a timed-out check gets to kill its process and clean up
@@ -70,6 +72,7 @@ class Scan:
     storage_state: dict[str, Any] | None
     idp_origin: str
     idp_port: int | None
+    local_tls: bool  # every target and the IdP are this machine: the browsers may skip certificate checks
 
 
 Executor = Callable[[Scan], "tuple[str, Any, str]"]
@@ -126,9 +129,11 @@ def _credential(doc: Mapping[str, Any], tier: str) -> dict[str, str] | None:
 
 
 def _excluded(path: str, exclude: list[str]) -> bool:
-    """Whether `path` is an excluded path or under one (ZAP's own rule for them: zap_plan._exclude_regex)."""
-    stems = [p.removesuffix("/**").removesuffix("/*").rstrip("/") for p in exclude]
-    return bool(stems) and matches_patterns(path, [*stems, *(f"{s}/*" for s in stems)])
+    """Whether `path`, as written or with its dot segments resolved, is an excluded path or under one. The one
+    rule for them is ZAP's (zap_plan._exclude_regex), the one input.load validates: the seeds and the scan
+    never disagree."""
+    regexes = [re.compile(_exclude_regex(p)) for p in exclude]
+    return any(rx.fullmatch(f"http://h{form}") for rx in regexes for form in {path, route_as_written(path)})
 
 
 def _file_seed(lists: dict[str, list[Any]], route: Mapping[str, Any], page: bool) -> None:
@@ -180,7 +185,9 @@ def _scan(doc: dict[str, Any], run: Runner, scan_id: str, ca_bundle: str | None,
     return Scan(doc=doc, run=run, scan_id=scan_id, ca_bundle=ca_bundle, zap_active=zap_active, targets=targets, base=base,
                 services=[t["base_url"] for t in targets if t["base_url"] != base], pages=pages, apis=apis,
                 anonymous=anonymous, seeds=seeds, touched=touched, storage_state=ui_state, idp_origin=idp_origin,
-                idp_port=idp.port if idp.hostname and probe.is_local_host(idp.hostname) else None)
+                idp_port=idp.port if idp.hostname and probe.is_local_host(idp.hostname) else None,
+                local_tls=all(is_this_machine(urlsplit(u).hostname or "")
+                              for u in [*(t["base_url"] for t in targets), *([idp_origin] if idp_origin else [])]))
 
 
 def _write_ca(work: str, doc: Mapping[str, Any]) -> str | None:
@@ -232,7 +239,7 @@ def _check_lighthouse(s: Scan) -> tuple[str, Any, str]:
     """Lighthouse over the pages; no readable report anywhere is a check that could not measure."""
     routes, states = _browser_routes(s)
     record = lighthouse.run_lighthouse(s.run, base=s.base, routes=routes, storage_states=states,
-                                       idp_origin=s.idp_origin, scan_id=s.scan_id)
+                                       idp_origin=s.idp_origin, scan_id=s.scan_id, ignore_tls_errors=s.local_tls)
     if record is None:
         return "failed", None, "no route produced a readable Lighthouse report"
     record["boot"] = "production"
@@ -243,7 +250,7 @@ def _check_ui(s: Scan) -> tuple[str, Any, str]:
     """The responsive and brand probe over the pages."""
     routes, states = _browser_routes(s)
     record = ui_probe.measure_ui_probe(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states,
-                                       touched=s.touched, design=s.doc["design"])
+                                       touched=s.touched, design=s.doc["design"], ignore_tls_errors=s.local_tls)
     return ("failed" if record["status"] == "not_measured" else "ok"), record, record["reason"]
 
 
@@ -608,6 +615,21 @@ def _demo_routes() -> None:
     api_only = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000", "tier": "api"}]}),
                      runners.local, "s", None, True)
     assert _not_applicable("lighthouse", api_only) == "no ui target" and api_only.pages == []
+    assert s.local_tls and bare.local_tls, "loopback targets and IdP: the browsers may skip certificate checks"
+    for targets, identity in (([{"url": "https://staging.example.com"}], {}),
+                              ([{"url": "http://127.0.0.1:3000"}], {"idp_origin": "https://login.example.com"})):
+        far = _scan(scan_input.load({"schema_version": 1, "targets": targets, "identity": identity}),
+                    runners.local, "s", None, False)
+        assert not far.local_tls, (targets, identity)
+
+
+def _demo_excluded() -> None:
+    """One exclude rule (ZAP's): any case, under the path, dot segments resolved, a sibling prefix kept, and a
+    path outside the route-pattern grammar still excluded (it once failed open)."""
+    for path, hit in (("/admin", True), ("/ADMIN/users", True), ("/admin/", True), ("/public/../admin/x", True),
+                      ("/administrator", False), ("/about", False), ("/a b/c", True), ("/a b", True)):
+        assert _excluded(path, ["/admin/**", "/a b"]) is hit, (path, hit)
+    assert not _excluded("/admin", [])
 
 
 class _App:
@@ -617,6 +639,7 @@ class _App:
     def __init__(self) -> None:
         """Nothing run yet."""
         self.ran: list[str] = []
+        self.argv: list[list[str]] = []
         self.cacert: list[bool] = []
 
     def __call__(self, argv: Any, *, stdin: bytes | None = None, timeout: float | None = None, env: Any = None) -> Any:
@@ -625,6 +648,7 @@ class _App:
 
         name = os.path.basename(argv[0]) if argv[0] != "node" else os.path.basename(argv[1])
         self.ran.append(name)
+        self.argv.append(list(argv))
         if name == "curl":
             url = argv[argv.index("--url") + 1]
             self.cacert.append("--cacert" in argv and os.path.exists(argv[argv.index("--cacert") + 1]))
@@ -653,6 +677,8 @@ def _demo_real_checks() -> None:
     assert result["auth_check"]["passed"] and result["prod_routes"]["passed"] and result["zap"]["status"] == "complete"
     assert set(app.ran) == {"curl", "zap.sh", "lighthouse.mjs", "ui-probe.mjs"} and all(app.cacert), (set(app.ran), app.cacert)
     assert result["lighthouse"]["boot"] == "production" and result["ui_probe"]["status"] == "passed"
+    signed_in = [a for a in app.argv if a[0] == "node" and a[1].endswith("lighthouse.mjs")]
+    assert signed_in and all(a[-1] == "--ignore-certificate-errors" for a in signed_in), "local: the IdP's own CA"
     remote = run(_demo_doc(targets=[{"url": "https://staging.example.com"}], credentials=[], checks=["zap"]), runner=_App(),
                  allow_remote=True, now=_DEMO_NOW)
     assert "passive scan" in remote["checks"]["zap"]["reason"], remote["checks"]
@@ -665,6 +691,7 @@ def _demo() -> None:
     _demo_deadline()
     _demo_safety()
     _demo_routes()
+    _demo_excluded()
     _demo_real_checks()
     print("scan self-check: ok")
 

@@ -60,14 +60,17 @@ def probe_routes(routes: list[str], sessions: Mapping[str, Any], landed: dict[st
     return list(out.values())
 
 
-def probe_input(base: str, routes: list[dict[str, Any]], design: dict[str, Any] | None) -> dict[str, Any]:
-    """js/ui-probe.mjs' input. Pure, but for its live setting."""
+def probe_input(base: str, routes: list[dict[str, Any]], design: dict[str, Any] | None,
+                ignore_tls_errors: bool = False) -> dict[str, Any]:
+    """js/ui-probe.mjs' input; certificate checks stay on unless `ignore_tls_errors` (every host is this
+    machine). Pure, but for its live setting."""
     return {
         "baseUrl": base.rstrip("/"),
         "routes": routes,
         "viewports": [{"width": w, "height": h, "mobile": m} for w, h, m in VIEWPORTS],
         "perRouteTimeoutMs": settings.UI_PROBE_TIMEOUT_SECONDS * 1000,
         "findingsMax": FINDINGS_MAX,
+        "ignoreHTTPSErrors": ignore_tls_errors,
         "design": design,
     }
 
@@ -121,10 +124,10 @@ def _run_probe(run: Runner, masked: Any, payload: dict[str, Any]) -> tuple[Ran, 
 def measure_ui_probe(run: Runner, scan_id: str, *, base: str, routes: list[str],
                      storage_states: Mapping[str, dict[str, Any]] | None = None, landed: dict[str, str] | None = None,
                      touched: Iterable[str] = (), design: dict[str, Any] | None = None,
-                     notices: Iterable[str] = ()) -> dict[str, Any]:
+                     notices: Iterable[str] = (), ignore_tls_errors: bool = False) -> dict[str, Any]:
     """Probe the app at `base` over the first E2E_ROUTES_MAX `routes` (the caller puts touched ones first; the
     rest is counted in `over_cap`) and return the record. `storage_states` maps a route to its saved session (a
-    Playwright storage state),
+    Playwright storage state; certificate errors are ignored only with `ignore_tls_errors`),
     `landed` a signed-in route to the path it opens on (landed_route), `touched` names the routes whose
     findings block, `design` turns the brand checks on, `notices` are the caller's design notes. Everything
     the probe prints is masked with the secrets registered under `scan_id`."""
@@ -144,7 +147,7 @@ def measure_ui_probe(run: Runner, scan_id: str, *, base: str, routes: list[str],
         return record("not_measured", "no route could be opened: none is public, and no test persona signed in")
     try:
         sessions = {route: (storage_states or {}).get(route) for route in scanned}
-        payload = probe_input(base, probe_routes(scanned, sessions, landed or {}, set(touched)), design)
+        payload = probe_input(base, probe_routes(scanned, sessions, landed or {}, set(touched)), design, ignore_tls_errors)
         ran, output = _run_probe(run, masked, payload)
     except Exception as exc:  # noqa: BLE001 -- a probe fault is a measurement gap, never a crash
         return record("not_measured", f"the UI probe could not run: {masked(str(exc))}")
@@ -209,6 +212,7 @@ def _demo_input() -> dict[str, Any]:
     with mock.patch.dict(os.environ, {"AIDW_UI_PROBE_TIMEOUT_SECONDS": "20"}):
         payload = probe_input("http://localhost:3100/", merged, None)
     assert payload["baseUrl"] == "http://localhost:3100" and payload["perRouteTimeoutMs"] == 20_000 and payload["findingsMax"] == 12
+    assert payload["ignoreHTTPSErrors"] is False and probe_input("http://h", [], None, True)["ignoreHTTPSErrors"] is True
     assert [(v["width"], v["height"], v["mobile"]) for v in payload["viewports"]] == [(320, 640, True), (768, 1024, True), (1280, 800, False)]
     assert exec_timeout(payload) == 2 * 3 * (20 + CLOSE_SECONDS) + EXEC_MARGIN_SECONDS
     return payload

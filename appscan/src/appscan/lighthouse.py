@@ -83,21 +83,23 @@ def lighthouse_routes(routes: list[str], anonymous: list[str], storage_state: st
 _FLAGS = ("--output=json", "--only-categories=performance,accessibility", "--quiet")
 
 
-def lighthouse_command(url: str, signed_in: bool, idp_origin: str) -> list[str]:
-    """One route's lighthouse argv. Signed in, through js/lighthouse.mjs (the session goes on its stdin);
-    otherwise the plain CLI. Same categories and a JSON report on stdout either way, so both feed the same
-    reducer. Pure."""
+def lighthouse_command(url: str, signed_in: bool, idp_origin: str, ignore_tls_errors: bool = False) -> list[str]:
+    """One route's lighthouse argv. Signed in, through js/lighthouse.mjs (the session goes on its stdin),
+    which skips certificate checks only with `ignore_tls_errors` (every host is this machine: the session's
+    cookies never go to a host it cannot verify); otherwise the plain CLI. Same categories and a JSON report
+    on stdout either way, so both feed the same reducer. Pure."""
     if signed_in:
-        return ["node", f"{settings.JS_DIR}/lighthouse.mjs", idp_origin, url, *_FLAGS]
+        tls = ["--ignore-certificate-errors"] if ignore_tls_errors else []
+        return ["node", f"{settings.JS_DIR}/lighthouse.mjs", idp_origin, url, *_FLAGS, *tls]
     return ["lighthouse", url, "--output-path=stdout", *_FLAGS, "--chrome-flags=--headless --no-sandbox --disable-gpu"]
 
 
 def _lighthouse_route(run: Runner, *, url: str, storage_state: dict[str, Any] | None, idp_origin: str,
-                      secrets: Sequence[str]) -> tuple[str, Any]:
+                      secrets: Sequence[str], ignore_tls_errors: bool) -> tuple[str, Any]:
     """Runs Lighthouse on one route and reads its report. ("ok", the summary), ("signed_out", None) when the
     session could only open the page signed out, or ("unreadable", None) when no readable report came back."""
     try:
-        ran = run(lighthouse_command(url, bool(storage_state), idp_origin),
+        ran = run(lighthouse_command(url, bool(storage_state), idp_origin, ignore_tls_errors),
                   stdin=json.dumps(storage_state).encode() if storage_state else None,
                   timeout=settings.E2E_LIGHTHOUSE_TIMEOUT_SECONDS,
                   env={"NODE_PATH": settings.NODE_MODULES_DIR} if storage_state else None)
@@ -114,11 +116,12 @@ def _lighthouse_route(run: Runner, *, url: str, storage_state: dict[str, Any] | 
 
 
 def run_lighthouse(run: Runner, *, base: str, routes: list[str], storage_states: Mapping[str, dict[str, Any]] | None = None,
-                   idp_origin: str = "", scan_id: str = "") -> dict[str, Any] | None:
+                   idp_origin: str = "", scan_id: str = "", ignore_tls_errors: bool = False) -> dict[str, Any] | None:
     """Worst-of-routes Lighthouse scores for the live app at `base` over the first E2E_ROUTES_MAX routes, or
     None when no route produced a score AND none was refused as signed out (tool missing, browser
     incompatibility, non-HTML responses). A route in `storage_states` (route -> a Playwright storage state)
-    runs signed in. What it logs is masked with `scan_id`'s registered secrets."""
+    runs signed in, skipping certificate checks only with `ignore_tls_errors`. What it logs is masked with
+    `scan_id`'s registered secrets."""
     per_route: dict[str, dict[str, Any]] = {}
     failing: list[dict[str, Any]] = []
     seen_audits: set[Any] = set()
@@ -126,7 +129,8 @@ def run_lighthouse(run: Runner, *, base: str, routes: list[str], storage_states:
     secrets = sorted(redaction.secrets_for(scan_id))
     for route in routes[:settings.E2E_ROUTES_MAX]:
         outcome, summary = _lighthouse_route(run, url=f"{base.rstrip('/')}{route}", idp_origin=idp_origin,
-                                             storage_state=(storage_states or {}).get(route), secrets=secrets)
+                                             storage_state=(storage_states or {}).get(route), secrets=secrets,
+                                             ignore_tls_errors=ignore_tls_errors)
         if outcome == "signed_out":
             not_measured.append({"route": route, "reason": _SIGNED_OUT_REASON})
             continue
@@ -272,6 +276,9 @@ def _demo_command() -> None:
     assert signed[:5] == ["node", "/opt/ratifyr/appscan/js/lighthouse.mjs", "https://localhost:9400",
                           "http://localhost:3000/orders", "--output=json"], signed
     assert not any(a.startswith("--chrome-flags") for a in signed), signed
+    assert "--ignore-certificate-errors" not in signed, "certificate checks stay on unless the caller says local"
+    local = lighthouse_command("http://localhost:3000/orders", True, "https://localhost:9400", ignore_tls_errors=True)
+    assert local == [*signed, "--ignore-certificate-errors"], local
     plain = lighthouse_command("http://localhost:3000/", False, "")
     assert plain == ["lighthouse", "http://localhost:3000/", "--output-path=stdout", "--output=json",
                      "--only-categories=performance,accessibility", "--quiet",
