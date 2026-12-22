@@ -9,6 +9,7 @@ Self-check: `PYTHONPATH=src python -m ratifyr_report.badges`.
 
 from __future__ import annotations
 
+import html
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -64,8 +65,7 @@ def _text_width(text: str) -> float:
 
 def _xml(text: str) -> str:
     """XML text in pure ASCII: markup escaped, anything else as a character reference."""
-    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-    return "".join(c if c.isascii() else f"&#{ord(c)};" for c in text)
+    return html.escape(text).encode("ascii", "xmlcharrefreplace").decode("ascii")
 
 
 def svg_badge(badge: Mapping[str, Any]) -> str:
@@ -94,10 +94,32 @@ def write_badges(directory: str | Path, badges: Mapping[str, Mapping[str, Any]])
         (d / f"{name}.svg").write_text(svg_badge(badge), encoding="ascii")
 
 
+def _balanced(markup: str) -> bool:
+    """True when every element in this module's own SVG output closes in order (a well-formedness check
+    without an XML parser)."""
+    from html.parser import HTMLParser
+
+    stack: list[str] = []
+    ok = [True]
+
+    class _Tags(HTMLParser):
+        def handle_starttag(self, tag: str, attrs: Any) -> None:
+            stack.append(tag)
+
+        def handle_startendtag(self, tag: str, attrs: Any) -> None:
+            pass
+
+        def handle_endtag(self, tag: str) -> None:
+            ok[0] = ok[0] and bool(stack) and stack.pop() == tag
+
+    _Tags().feed(markup)
+    return ok[0] and not stack
+
+
 def _demo() -> None:
     """Self-check: the colour floors, the three status cases, rounding, unmeasured, the SVG, and the files."""
+    import re
     import tempfile
-    from xml.etree import ElementTree  # parses this module's own output only
 
     assert [score_color(s) for s in (100, 90, 89.9, 80, 70, 60, 40, 39)] == [
         "brightgreen", "brightgreen", "green", "green", "yellowgreen", "yellow", "orange", "red"]
@@ -113,10 +135,10 @@ def _demo() -> None:
         assert (Path(d) / "b" / "x.svg").read_text(encoding="ascii") == svg_badge(endpoint("x", "y", "red"))
     svg = svg_badge(score_badge("code health", 87))
     assert svg.isascii() and "87/100 &#183; self-reported" in svg and 'fill="#97ca00"' in svg
-    assert ElementTree.fromstring(svg).get("width") == "212"  # 64.1 + 127.8 px of text, 5 px padding each side
+    assert re.match(r'<svg [^>]*width="212"', svg) and _balanced(svg)  # 64.1 + 127.8 px of text, 5 px padding each side
     evil = svg_badge(endpoint("<script>", 'a"&b', "chartreuse"))  # repo text never becomes markup; unknown colour grey
     assert "<script>" not in evil and "&lt;script&gt;" in evil and "a&quot;&amp;b" in evil and COLORS["lightgrey"] in evil
-    ElementTree.fromstring(evil)
+    assert _balanced(evil) and not _balanced("<g><text></g>")
     print("badges self-check: ok")
 
 
