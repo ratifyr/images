@@ -53,7 +53,7 @@ STATUS = {"met": "met", "not_met": "not met", "not_measured": "not measured", "n
 PRODUCT = "ratifyr codescan"
 # The codescan release: the report names it, the MCP server announces it. A release also sets it in
 # pyproject.toml and server.json (docs/MAINTAINING.md).
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 # The image's manifest (built_at: the day this codescan image was built, with its vulnerability data).
 MANIFEST = Path("/opt/ratifyr/codescan/manifest.json")
 # The issue table: the worst findings first, each slot clipped (the page goes to the assistant whole).
