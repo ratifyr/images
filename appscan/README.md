@@ -72,7 +72,7 @@ prints its schema. Every key but `schema_version` and `targets` is optional:
 {
   "schema_version": 1,
   "targets": [{"name": "web", "url": "http://localhost:3000", "tier": "ui"},
-              {"name": "api", "url": "http://localhost:5000", "tier": "api", "openapi": "/swagger/v1/swagger.json"}],
+              {"name": "api", "url": "http://localhost:5000", "tier": "api"}],
   "routes": [{"path": "/orders/[id]", "access": "signed_in"}, {"path": "/reports", "credential": "reader"},
              {"path": "/about", "credential": null}, {"path": "/api/orders", "method": "POST", "tier": "api"}],
   "anonymous": ["/", "/about"],
@@ -122,8 +122,7 @@ Next.js web app on a .NET API:
       "start": {"dev": "dotnet run", "prod": "cd {out} && dotnet Api.dll"},
       "port_env": "ASPNETCORE_URLS", "port_format": "http://127.0.0.1:{port}",
       "env": {"WEB_ORIGIN": "{origin:web}"},
-      "ready": {"path": "/health", "status": 200},
-      "openapi": "/swagger/v1/swagger.json"
+      "ready": {"path": "/health", "status": 200}
     },
     "web": {
       "cwd": "apps/web", "tier": "ui", "primary": true,

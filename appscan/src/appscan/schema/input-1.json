@@ -36,7 +36,6 @@
         "name": {"type": "string", "minLength": 1, "maxLength": 64},
         "url": {"type": "string", "pattern": "^https?://[^/?#\\s]+", "maxLength": 2048},
         "tier": {"enum": ["ui", "api"]},
-        "openapi": {"type": "string", "pattern": "^/"},
         "framework": {"type": "string", "maxLength": 64}
       }
     },

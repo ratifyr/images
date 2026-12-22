@@ -44,8 +44,7 @@
         "port_format": {"type": "string", "description": "port_env's value; default {port}."},
         "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Variables the process starts with. A value may hold the command's placeholders: {url:api} for a server's call to the process api, {origin:web} for the browser-facing origin of web (WEB_ORIGIN, AUTH_URL)."},
         "depends_on": {"type": "array", "items": {"type": "string"}},
-        "ready": {"type": "object", "additionalProperties": false, "properties": {"path": {"type": "string", "pattern": "^/"}, "status": {"type": "integer", "minimum": 100, "maximum": 599}}},
-        "openapi": {"type": "string", "pattern": "^/"}
+        "ready": {"type": "object", "additionalProperties": false, "properties": {"path": {"type": "string", "pattern": "^/"}, "status": {"type": "integer", "minimum": 100, "maximum": 599}}}
       }
     },
     "config": {

@@ -229,7 +229,7 @@ def _path_rules(doc: Mapping[str, Any]) -> list[str]:
 def _default_targets(doc: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The targets, each named, tiered and without a trailing slash."""
     return [{"name": t.get("name") or f"target-{i + 1}", "url": t["url"].rstrip("/"), "tier": t.get("tier", "ui"),
-             **{k: t[k] for k in ("openapi", "framework") if k in t}} for i, t in enumerate(doc["targets"])]
+             **({"framework": t["framework"]} if "framework" in t else {})} for i, t in enumerate(doc["targets"])]
 
 
 def _default_routes(doc: Mapping[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -306,7 +306,7 @@ def _example() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "targets": [{"name": "web", "url": "http://127.0.0.1:3101/", "tier": "ui"},
-                    {"name": "api", "url": "http://127.0.0.1:3102", "tier": "api", "openapi": "/swagger/v1/swagger.json"}],
+                    {"name": "api", "url": "http://127.0.0.1:3102", "tier": "api"}],
         "routes": [{"path": "/orders/[id]", "method": "get", "tier": "ui", "access": "roles", "roles": ["admin"], "source": "rule"},
                    {"path": "/reports", "credential": "reader"}, {"path": "/about", "credential": None}],
         "anonymous": ["/", "/about"],

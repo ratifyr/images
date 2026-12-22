@@ -107,6 +107,10 @@ runs:
         if [ "$code" = "0" ]; then
           docker run --rm --network host "${mounts[@]}" -w /src "$IN_IMAGE" "${args[@]}" || code=$?
         fi
+        case "$code" in  # docker's own codes (125: the image did not start; 137: killed) mean an incomplete scan
+          0|1|2) ;;
+          *) echo "::error::appscan: the scan container exited $code (125: docker could not start it; 137: killed, out of memory?)"; code=2 ;;
+        esac
         if [ -f "$state/stop.sh" ]; then sh "$state/stop.sh"; fi
         {
           echo "json=$out/appscan.json"; echo "sarif=$out/appscan.sarif"; echo "md=$out/appscan.md"

@@ -34,7 +34,6 @@ class Step(TypedDict):
     url: str
     ready: dict[str, Any]
     depends_on: list[str]
-    openapi: str | None
 
 
 def url(port: int) -> str:
@@ -84,7 +83,7 @@ def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int]
             build=filled(build, name) if build else None, start=filled(process["start"][block], name), env=env,
             port=port[name], url=url(port[name]),
             ready={"url": url(port[name]) + ready.get("path", "/"), "status": ready.get("status")},
-            depends_on=list(process.get("depends_on") or []), openapi=process.get("openapi")))
+            depends_on=list(process.get("depends_on") or [])))
     return steps
 
 
@@ -94,8 +93,7 @@ def targets(steps: Sequence[Step]) -> dict[str, Any]:
     an api process at its URL."""
     ranked = sorted(steps, key=lambda s: not s["primary"])
     return {"targets": [{"name": s["name"], "url": origin(s["port"]) if s["tier"] == "ui" else s["url"],
-                         "tier": s["tier"],
-                         **({"openapi": s["openapi"]} if s["openapi"] else {})} for s in ranked]}
+                         "tier": s["tier"]} for s in ranked]}
 
 
 def _sh(text: str) -> str:
@@ -228,7 +226,7 @@ def _demo() -> None:
                           "PORT": "3101"}, "{url:} server to server; a process may name its own origin"
     assert web["start"] == "npx next start -p 3101" and web["build"] == "npm run build"
     assert web["ready"] == {"url": "http://127.0.0.1:3101/", "status": None} and web["primary"]
-    assert api["openapi"] == "/swagger/v1/swagger.json" and web["depends_on"] == ["api"]
+    assert web["depends_on"] == ["api"]
     dev_api, dev_web = plan(_example(), profile="dev", ports={"web": 8080}, port_base=4000)
     assert dev_api["start"] == "dotnet run" and dev_api["build"] is None and dev_api["port"] == 4000
     assert dev_web["url"] == "http://127.0.0.1:8080" and dev_api["env"]["WEB_ORIGIN"] == "http://localhost:8080"
@@ -254,9 +252,9 @@ def _demo() -> None:
         assert want in script, want
     assert script.index("building api") < script.index("building web") < script.index("starting api")
     body = script.split("<<'TARGETS'\n")[1].split("\nTARGETS")[0]
-    assert json.loads(body)["targets"] == [{"name": "web", "url": "http://localhost:3101", "tier": "ui"},
-                                           {"name": "api", "url": "http://127.0.0.1:3100", "tier": "api",
-                                            "openapi": "/swagger/v1/swagger.json"}], "ui at its origin"
+    want_targets = [{"name": "web", "url": "http://localhost:3101", "tier": "ui"},
+                    {"name": "api", "url": "http://127.0.0.1:3100", "tier": "api"}]
+    assert json.loads(body)["targets"] == want_targets, "ui at its origin"
     assert "exec $detach env -- API_BASE_URL=" in script and "set -m" not in script, "own group; no option"
     sh = shutil.which("sh")
     if sh is None:

@@ -116,7 +116,7 @@ def _example() -> dict[str, Any]:
             "api": {"cwd": "apps/api", "tier": "api", "build": {"prod": "dotnet publish -c Release -o {out}"},
                     "start": {"dev": "dotnet run", "prod": "cd {out} && dotnet Api.dll"},
                     "port_env": "ASPNETCORE_URLS", "port_format": "http://127.0.0.1:{port}",
-                    "env": {"WEB_ORIGIN": "{origin:web}"}, "openapi": "/swagger/v1/swagger.json"},
+                    "env": {"WEB_ORIGIN": "{origin:web}"}},
             "web": {"cwd": "apps/web", "tier": "ui", "primary": True, "build": {"prod": "npm run build"},
                     "start": {"dev": "npm run dev", "prod": "npx next start -p {port}"}, "port_env": "PORT",
                     "env": {"API_BASE_URL": "{url:api}", "AUTH_URL": "{origin:web}", "HOME_DIR": "${HOME}/x"},
