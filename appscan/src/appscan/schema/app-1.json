@@ -26,7 +26,7 @@
       }
     },
     "anonymous": {"type": "array", "items": {"type": "string", "pattern": "^/"}},
-    "exclude": {"type": "array", "items": {"type": "string", "pattern": "^/"}}
+    "exclude": {"type": "array", "items": {"type": "string", "pattern": "^(/[A-Za-z0-9._~-]+)+/?(/\\*\\*?)?$"}}
   },
   "$defs": {
     "command": {"type": "string", "minLength": 1, "description": "A shell command, run from cwd. Placeholders: {port}, {url:<process>}, {out}."},

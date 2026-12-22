@@ -186,8 +186,20 @@ def _scan(doc: dict[str, Any], run: Runner, scan_id: str, ca_bundle: str | None,
                 services=[t["base_url"] for t in targets if t["base_url"] != base], pages=pages, apis=apis,
                 anonymous=anonymous, seeds=seeds, touched=touched, storage_state=ui_state, idp_origin=idp_origin,
                 idp_port=idp.port if idp.hostname and probe.is_local_host(idp.hostname) else None,
-                local_tls=all(is_this_machine(urlsplit(u).hostname or "")
-                              for u in [*(t["base_url"] for t in targets), *([idp_origin] if idp_origin else [])]))
+                local_tls=all(map(is_this_machine, _tls_hosts(doc, targets))))
+
+
+def _tls_hosts(doc: Mapping[str, Any], targets: list[dict[str, Any]]) -> list[str]:
+    """Every host a browser check could send a saved session to: the targets, the IdP, and each host the saved
+    sessions hold cookies or storage for (a cookie's leading dot dropped). An unreadable one is "", never local."""
+    hosts = [urlsplit(t["base_url"]).hostname or "" for t in targets]
+    hosts += [urlsplit(doc["identity"]["idp_origin"]).hostname or ""] if doc["identity"]["idp_origin"] else []
+    for credential in doc["credentials"]:
+        state = credential.get("storage_state") or {}
+        hosts += [str(c.get("domain") or "").lstrip(".") if isinstance(c, dict) else "" for c in state.get("cookies") or []]
+        hosts += [(urlsplit(str(o.get("origin") or "")).hostname or "") if isinstance(o, dict) else ""
+                  for o in state.get("origins") or []]
+    return hosts
 
 
 def _write_ca(work: str, doc: Mapping[str, Any]) -> str | None:
@@ -621,15 +633,26 @@ def _demo_routes() -> None:
         far = _scan(scan_input.load({"schema_version": 1, "targets": targets, "identity": identity}),
                     runners.local, "s", None, False)
         assert not far.local_tls, (targets, identity)
+    for state in ({"cookies": [{"name": "a", "value": "bbbb", "domain": ".example.com"}]},
+                  {"origins": [{"origin": "https://example.com", "localStorage": []}]}, {"cookies": [{"name": "a"}]}):
+        mixed = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}],
+                                       "credentials": [{"storage_state": state}]}), runners.local, "s", None, True)
+        assert not mixed.local_tls, ("a session for another host keeps certificate checks on", state)
 
 
 def _demo_excluded() -> None:
-    """One exclude rule (ZAP's): any case, under the path, dot segments resolved, a sibling prefix kept, and a
-    path outside the route-pattern grammar still excluded (it once failed open)."""
+    """One exclude rule (ZAP's): any case, under the path, dot segments resolved, percent-encoded characters, a
+    sibling prefix kept, and a path outside the route-pattern grammar still excluded (it once failed open)."""
     for path, hit in (("/admin", True), ("/ADMIN/users", True), ("/admin/", True), ("/public/../admin/x", True),
-                      ("/administrator", False), ("/about", False), ("/a b/c", True), ("/a b", True)):
-        assert _excluded(path, ["/admin/**", "/a b"]) is hit, (path, hit)
+                      ("/%61dmin", True), ("/administrator", False), ("/about", False), ("/v1.0/x", True), ("/v1x0", False)):
+        assert _excluded(path, ["/admin/**", "/v1.0"]) is hit, (path, hit)
     assert not _excluded("/admin", [])
+    try:
+        scan_input.load(_demo_doc(exclude=["/a b"]))
+    except scan_input.InputError as exc:
+        assert "exclude[0]" in str(exc), exc
+    else:
+        raise AssertionError("an exclude ZAP could never match as written was accepted")
 
 
 class _App:

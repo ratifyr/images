@@ -196,13 +196,27 @@ def default_filters(targets: Iterable[dict]) -> list[dict]:
     return out
 
 
+_UNRESERVED_SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")  # RFC 3986 unreserved: nothing a URL must encode
+
+
+def _encoded(char: str) -> str:
+    """One unreserved character as a regex: raw, or percent-encoded in either case of a letter (a server that
+    decodes `%41dmin` reads `/Admin`)."""
+    codes = sorted({f"%{ord(c):02X}" for c in (char.lower(), char.upper())})
+    return f"(?:{re.escape(char)}|{'|'.join(codes)})"
+
+
 def _exclude_regex(path: object) -> str:
-    """One platform plumbing route (an exact path, or a `/*` or `/**` prefix, route_model's grammar)
-    as a context exclusion: that path and everything under it, any case, `/` raw or encoded."""
+    """One excluded path (an exact path, or a `/*` or `/**` prefix, route_model's grammar) as a context
+    exclusion: that path and everything under it, any case, each character raw or percent-encoded. A segment
+    must be unreserved characters only, so the path and the URL ZAP sees (always encoded) cannot differ:
+    input.load validates with this very function, so what passes is what ZAP enforces."""
     stem = path.removesuffix("/**").removesuffix("/*") if isinstance(path, str) else ""
-    if not stem.startswith("/") or not stem.strip("/") or "*" in stem:
-        raise ValueError(f"exclude path {path!r} must be a path below '/', optionally ending in /* or /**")
-    body = _SLASH.join(re.escape(segment) for segment in stem.rstrip("/").split("/"))
+    segments = stem.rstrip("/").split("/")[1:]
+    if not stem.startswith("/") or not segments or not all(_UNRESERVED_SEGMENT.fullmatch(s) for s in segments):
+        raise ValueError(f"exclude path {path!r} must be a path below '/' of letters, digits and . _ ~ - "
+                         "only, optionally ending in /* or /**")
+    body = "".join(_SLASH + "".join(map(_encoded, segment)) for segment in segments)
     return f"^{_ANY_ORIGIN}(?i:{body})(?:(?:/|%2[Ff]|[;?#]).*)?$"
 
 
@@ -532,11 +546,13 @@ def _demo() -> None:
             excluded = contexts[_SIGNED_IN]["excludePaths"]
             assert len(excluded) == len(plumbing)
             for url in (web + "/api/auth", web + "/api/auth/signout", api + "/API/Auth/csrf?x=1", web + "/api%2Fauth%2Fsignout",
-                        web + "/signout", web + "/signout?callbackUrl=/", web + "/SignOut/", web + "/microsoftidentity/account/signout"):
+                        web + "/signout", web + "/signout?callbackUrl=/", web + "/SignOut/", web + "/microsoftidentity/account/signout",
+                        web + "/%73ignout", web + "/SIGN%4Fut", web + "/sign%6fut/x", web + "/api%2fauth"):
                 assert any(re.fullmatch(rx, url) for rx in excluded), url
-            for url in (web + "/api/authors", web + "/signouts", web + "/dashboard", web + "/", web + "/x/signout"):
+            for url in (web + "/api/authors", web + "/signouts", web + "/dashboard", web + "/", web + "/x/signout",
+                        web + "/%73ignouts", web + "/sign%20out"):
                 assert not any(re.fullmatch(rx, url) for rx in excluded), url
-            for bad in ("/", "/*", "/**", "", "signout", "/a/*/b", None):
+            for bad in ("/", "/*", "/**", "", "signout", "/a/*/b", None, "/a b", "/a%20b", "/a//b", "/a@b", "/é"):
                 try:
                     plan_for(exclude=[bad])
                 except ValueError:
