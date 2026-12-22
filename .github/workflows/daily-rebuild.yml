@@ -98,7 +98,7 @@ jobs:
       id-token: write
       attestations: write
   # A codescan release republishes its MCP Registry entry (server.json pins the new tag).
-  mcp-registry:
+  mcp-registry-codescan:
     needs: [codescan]
     if: ${{ inputs.codescan_version != '' && github.ref == 'refs/heads/main' }}
     uses: ./.github/workflows/mcp-registry.yml
