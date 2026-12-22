@@ -19,7 +19,8 @@ Signed-out probe (`check_auth`), classification is allowlist-of-proof, not block
   * SPA dev servers serve 200 + index.html for EVERY path: detected via a catch-all probe that answers an HTML
     200, after which an HTML 200 on the UI origin is NOT-APPLICABLE and only API routes carry the verdict. Any
     other 2xx there (an API handler's JSON behind the SPA fallback) is still a VIOLATION.
-A pass needs evidence: at least one route proven protected.
+A pass needs evidence: at least one route proven protected, and every probe sent. Probes over the cap
+(AUTH_GATE_MAX_PROBES) leave an otherwise clean check incomplete (`probe_error`, not measured), never passed.
 
 Production route check (`check_prod_routes`, `verdicts`): generic rules, no framework knowledge:
   * error -- a 5xx, no answer (0), or a redirect chain that ended on a local 3xx (a loop) on ANY tier. Blocks.
@@ -276,20 +277,18 @@ def _probe_verdicts(probes: list[tuple[str, str, str, bool, str]], answers: list
     return verdicts
 
 
-def _pass_feedback(probed: int, spa_shell: bool, inconclusive: int, dropped: int, max_probes: int) -> str:
-    """The feedback line of a passing check: the probe count, plus the SPA-shell, inconclusive and over-the-cap
-    notes that apply."""
+def _pass_feedback(probed: int, spa_shell: bool, inconclusive: int) -> str:
+    """The feedback line of a passing check: the probe count, plus the SPA-shell and inconclusive notes that
+    apply."""
     feedback = f"auth enforcement verified on {probed} probe(s)"
     if spa_shell:
         feedback += " (SPA shell detected -- page-route 200s not applicable, APIs carried the verdict)"
     if inconclusive:
         feedback += f"; {inconclusive} inconclusive (404/405/5xx before auth) -- reported, not blocking"
-    if dropped:
-        feedback += f"; {dropped} probe(s) dropped over the {max_probes} cap"
     return feedback
 
 
-def _auth_feedback(verdicts: list[dict[str, Any]], spa_shell: bool, dropped: int, max_probes: int) -> tuple[bool, str]:
+def _auth_feedback(verdicts: list[dict[str, Any]], spa_shell: bool) -> tuple[bool, str]:
     """(passed, feedback) for the signed-out probe's verdicts: violations and errors fail; a pass needs at least
     one route proven protected."""
     violations = [v for v in verdicts if v["verdict"] in ("violation", "error")]
@@ -310,7 +309,7 @@ def _auth_feedback(verdicts: list[dict[str, Any]], spa_shell: bool, dropped: int
             "or redirect to the identity provider when requested signed out -- make sure the app's protected "
             "routes exist and are named in the launch report's routes and api_routes."
         )
-    return True, _pass_feedback(len(verdicts), spa_shell, len(inconclusive), dropped, max_probes)
+    return True, _pass_feedback(len(verdicts), spa_shell, len(inconclusive))
 
 
 def check_auth(run: Runner, scan_id: str, *, base: str, routes: list[str], api_routes: list[str],
@@ -320,7 +319,8 @@ def check_auth(run: Runner, scan_id: str, *, base: str, routes: list[str], api_r
     `base` and every API route on `base` and each service, catch-all first, in ONE batch, retried once for
     the unanswered (a development boot). {spa_shell, probed, dropped_over_cap, anonymous_routes, verdicts,
     passed, feedback}. A probe that could not run (a platform fault) is `probe_error: True` with the reason,
-    masked: never a crash."""
+    masked: never a crash. So is a clean probe that left routes over the cap unsent (incomplete, not measured);
+    a violation or error among the probes sent still fails it."""
     base = base.rstrip("/")
     try:
         probes = _auth_probes(base, routes, api_routes, service_urls, anonymous_routes)
@@ -341,9 +341,14 @@ def check_auth(run: Runner, scan_id: str, *, base: str, routes: list[str], api_r
     # over everything, and a non-HTML catch-all 200 is no page shell -- NOT an SPA shell.
     spa_shell = 200 <= catchall_status < 300 and not _left_app(catchall_final, idp_port) and _is_html(catchall_type)
     verdicts = _probe_verdicts(probes, answers[1:], base, spa_shell, idp_port)
-    passed, feedback = _auth_feedback(verdicts, spa_shell, dropped, max_probes)
-    return {"spa_shell": spa_shell, "probed": len(verdicts), "dropped_over_cap": dropped,
-            "anonymous_routes": anonymous_routes, "verdicts": verdicts, "passed": passed, "feedback": feedback}
+    passed, feedback = _auth_feedback(verdicts, spa_shell)
+    record = {"spa_shell": spa_shell, "probed": len(verdicts), "dropped_over_cap": dropped,
+              "anonymous_routes": anonymous_routes, "verdicts": verdicts, "passed": passed, "feedback": feedback}
+    if passed and dropped:
+        record.update(passed=False, probe_error=True, feedback=(
+            f"the signed-out probe is incomplete: {dropped} of {len(verdicts) + dropped} probe(s) fell over the "
+            f"{max_probes} cap (AIDW_AUTH_GATE_MAX_PROBES) and were not sent; raise the cap to measure every route"))
+    return record
 
 
 # ---- the production route check ----
@@ -764,7 +769,8 @@ def _demo_check_auth_evidence() -> None:
 
 
 def _demo_check_auth_caps() -> None:
-    """The cap and timeout have code floors; the default cap probes a large app whole; a lower cap is reported."""
+    """The cap and timeout have code floors; the default cap probes a large app whole; probes over a lower cap
+    leave a clean check incomplete, never passed, while a violation among the probes sent still fails it."""
     from unittest import mock
 
     floored_run = _Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x")
@@ -778,7 +784,12 @@ def _demo_check_auth_caps() -> None:
     with mock.patch.dict(os.environ, {"AIDW_AUTH_GATE_MAX_PROBES": "41"}):
         capped = check_auth(_Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x"), "t", base="http://localhost:3000",
                             routes=[f"/p{i}" for i in range(50)], api_routes=[], service_urls=[], anonymous_routes=[])
-    assert (capped["probed"], capped["dropped_over_cap"]) == (41, 9) and "9 probe(s) dropped over the 41 cap" in capped["feedback"]
+        opened = check_auth(_Batch(lambda _m, u: f"200 {u} application/json" if u.endswith("/p3") else "401 http://127.0.0.1:3000/x"),
+                            "t", base="http://localhost:3000", routes=[f"/p{i}" for i in range(50)], api_routes=[],
+                            service_urls=[], anonymous_routes=[])
+    assert (capped["probed"], capped["dropped_over_cap"]) == (41, 9) and capped["probe_error"] and not capped["passed"], capped
+    assert "incomplete: 9 of 50 probe(s) fell over the 41 cap" in capped["feedback"], capped["feedback"]
+    assert not opened["passed"] and not opened.get("probe_error") and opened["dropped_over_cap"] == 9, opened
 
 
 def _demo_check_auth_dead() -> None:

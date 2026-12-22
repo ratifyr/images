@@ -1,6 +1,6 @@
 [project]
 name = "ratifyr-appscan"
-version = "1.0.0"
+version = "1.0.1"
 description = "ratifyr's running-app checks (OWASP ZAP, Lighthouse, a responsive UI probe, signed-out and production route probes) as one CLI, with the App Scan report."
 license = "MIT"
 requires-python = ">=3.12"
