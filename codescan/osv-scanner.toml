@@ -47,3 +47,23 @@ reason = "wcmatch is pinned ~=8.3 by semgrep (fixed in 11.2, a major semgrep doe
 id = "PYSEC-2026-1325"
 ignoreUntil = 2027-02-27T00:00:00Z
 reason = "ecdsa 0.19.2 (via checkov) has no fixed release; upstream treats timing side channels as out of scope. The Minerva leak needs many timed ECDSA signatures with a secret key; codescan's checkov signs nothing."
+
+[[IgnoredVulns]]
+id = "CVE-2026-120506"
+ignoreUntil = 2027-03-22T00:00:00Z
+reason = "orjson 3.13.0 (via checkov: cloudsplaining, policy-sentry; and rdflib via spdx-tools) has no fixed release on PyPI. In the image, orjson.loads reads only policy-sentry's bundled IAM database: checkov parses the scanned repository's IaC itself and hands cloudsplaining dicts. No codescan path calls orjson.dumps (only rdflib's JSON-LD and SPARQL serializers do, and checkov's output is JSON, not RDF)."
+
+[[IgnoredVulns]]
+id = "CVE-2026-111182"
+ignoreUntil = 2027-03-22T00:00:00Z
+reason = "orjson 3.13.0 (via checkov: cloudsplaining, policy-sentry; and rdflib via spdx-tools) has no fixed release on PyPI. In the image, orjson.loads reads only policy-sentry's bundled IAM database: checkov parses the scanned repository's IaC itself and hands cloudsplaining dicts. No codescan path calls orjson.dumps (only rdflib's JSON-LD and SPARQL serializers do, and checkov's output is JSON, not RDF)."
+
+[[IgnoredVulns]]
+id = "CVE-2026-111186"
+ignoreUntil = 2027-03-22T00:00:00Z
+reason = "orjson 3.13.0 (via checkov: cloudsplaining, policy-sentry; and rdflib via spdx-tools) has no fixed release on PyPI. In the image, orjson.loads reads only policy-sentry's bundled IAM database: checkov parses the scanned repository's IaC itself and hands cloudsplaining dicts. No codescan path calls orjson.dumps (only rdflib's JSON-LD and SPARQL serializers do, and checkov's output is JSON, not RDF)."
+
+[[IgnoredVulns]]
+id = "CVE-2026-111189"
+ignoreUntil = 2027-03-22T00:00:00Z
+reason = "orjson 3.13.0 (via checkov: cloudsplaining, policy-sentry; and rdflib via spdx-tools) has no fixed release on PyPI. In the image, orjson.loads reads only policy-sentry's bundled IAM database: checkov parses the scanned repository's IaC itself and hands cloudsplaining dicts. No codescan path calls orjson.dumps (only rdflib's JSON-LD and SPARQL serializers do, and checkov's output is JSON, not RDF)."
