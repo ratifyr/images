@@ -19,6 +19,12 @@
 // Always exits 0 with that JSON: a route it could not check is an entry in `errors`, never a crash.
 // routesChecked counts routes scanned at one viewport or more; every miss is in `errors`.
 //
+// Landing mode, input {mode:"land", baseUrl, routes:[{path, storageState}], perRouteTimeoutMs, ignoreHTTPSErrors}:
+// opens each route with its saved session as a scan does (navigation, then network idle, bounded) and adds
+// landed:{path: the page's final URL} to the same JSON. The scan refuses a signed-in route that redirects, so the
+// caller first asks where each lands (a client-side router redirect and a localStorage session included). A
+// route it could not open has no entry in `landed` and one in `errors`.
+//
 // svgPathData is the `d` of every <path> in the logo svg in document order, joined with a space.
 // Both sides are normalized here (whitespace and comma runs become one space), so a host only has
 // to concatenate them.
@@ -499,8 +505,47 @@ const settle = async (page, deadline) => {
   }), left() / 2, 'settle').catch(() => {});
 };
 
+// `appscan mcp` sets APPSCAN_PROXY_*: every host but the allowed ones (loopback included) goes to a proxy that
+// answers nothing. Plain flags, not Playwright's `proxy` option, so the bypass list is exactly the one given.
+const launchBrowser = (chromium) => {
+  const proxyArgs = process.env.APPSCAN_PROXY_SERVER
+    ? [`--proxy-server=${process.env.APPSCAN_PROXY_SERVER}`, `--proxy-bypass-list=${process.env.APPSCAN_PROXY_BYPASS ?? ''}`]
+    : [];
+  return chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: proxyArgs });
+};
+
+// Landing mode: each route's final URL after navigation and network idle, in its own session.
+const land = async (out, chromium, { baseUrl, routes, perRouteTimeoutMs, ignoreHTTPSErrors }) => {
+  out.landed = {};
+  const browser = await launchBrowser(chromium);
+  const open = async (page, route) => {
+    const deadline = Date.now() + perRouteTimeoutMs;
+    await page.goto(new URL(route.path, baseUrl).href, { timeout: perRouteTimeoutMs });
+    const left = Math.max(deadline - Date.now(), 1);
+    await page.waitForLoadState('networkidle', { timeout: Math.min(left, NETWORK_IDLE_TIMEOUT_MS) }).catch(() => {});
+  };
+  try {
+    for (const route of routes) {
+      let context;
+      try {
+        context = await browser.newContext({ ignoreHTTPSErrors: ignoreHTTPSErrors === true, storageState: route.storageState ?? undefined });
+        const page = await context.newPage();
+        await bounded(open(page, route), perRouteTimeoutMs, 'route');
+        out.landed[route.path] = page.url();
+      } catch (error) {
+        out.errors.push(`${route.path}: ${error.message}`);
+      } finally {
+        await bounded(context?.close(), CLOSE_TIMEOUT_MS, 'context close').catch(() => {});
+      }
+    }
+  } finally {
+    await bounded(browser.close(), CLOSE_TIMEOUT_MS, 'browser close').catch(() => {});
+  }
+};
+
 const probe = async (out, chromium) => {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+  if (input.mode === 'land') return land(out, chromium, input);
   const { baseUrl, routes, viewports, perRouteTimeoutMs, design } = input;
   const findingsMax = input.findingsMax ?? DEFAULT_FINDINGS_MAX;
   const ignoreHTTPSErrors = input.ignoreHTTPSErrors === true; // the caller's call: every host is this machine
@@ -667,12 +712,7 @@ const probe = async (out, chromium) => {
     if (checked) out.routesChecked += 1;
   };
 
-  // `appscan mcp` sets APPSCAN_PROXY_*: every host but the allowed ones (loopback included) goes to a proxy that
-  // answers nothing. Plain flags, not Playwright's `proxy` option, so the bypass list is exactly the one given.
-  const proxyArgs = process.env.APPSCAN_PROXY_SERVER
-    ? [`--proxy-server=${process.env.APPSCAN_PROXY_SERVER}`, `--proxy-bypass-list=${process.env.APPSCAN_PROXY_BYPASS ?? ''}`]
-    : [];
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: proxyArgs });
+  const browser = await launchBrowser(chromium);
   try {
     for (const route of routes) await scanRouteEverywhere(browser, route);
   } finally {

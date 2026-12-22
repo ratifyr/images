@@ -283,8 +283,8 @@ def _check_lighthouse(s: Scan) -> tuple[str, Any, str]:
 def _check_ui(s: Scan) -> tuple[str, Any, str]:
     """The responsive and brand probe over the pages, each signed-in one under the path it lands on."""
     routes, states = _browser_routes(s)
-    landed = ui_probe.landed_routes(s.run, base=s.base, routes=routes, storage_states=states, public=s.anonymous,
-                                    ca_bundle=s.ca_bundle)
+    landed = ui_probe.landed_routes(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states, public=s.anonymous,
+                                    ignore_tls_errors=s.local_tls)
     record = ui_probe.measure_ui_probe(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states, landed=landed,
                                        touched=s.touched, design=s.doc["design"], ignore_tls_errors=s.local_tls)
     return ("failed" if record["status"] == "not_measured" else "ok"), record, record["reason"]
@@ -709,9 +709,9 @@ def _demo_excluded() -> None:
 
 
 class _App:
-    """A Runner stand-in for the whole image: curl answers from a tiny app (a signed-in request for a path in
-    `lands` redirected there), zap.sh writes a clean report, Lighthouse and the UI probe print clean reports.
-    Records each program it ran, and what each got on stdin."""
+    """A Runner stand-in for the whole image: curl answers from a tiny app, zap.sh writes a clean report,
+    Lighthouse and the UI probe print clean reports, and the UI probe's land mode reports each page in `lands`
+    landing there. Records each program it ran, and what each last got on stdin."""
 
     def __init__(self, lands: dict[str, str] | None = None) -> None:
         """Nothing run yet."""
@@ -734,8 +734,7 @@ class _App:
             self.cacert.append("--cacert" in argv and os.path.exists(argv[argv.index("--cacert") + 1]))
             path = urlsplit(url).path
             status = 404 if "__aidw" in path else 200 if ("-H" in argv or path in ("/", "/about")) else 401
-            final = url.replace(path, self.lands[path]) if "-H" in argv and path in self.lands else url
-            return Ran(0, f"{status} {final}", "")
+            return Ran(0, f"{status} {url}", "")
         if name == "zap.sh":
             home = argv[argv.index("-dir") + 1]
             for file, text in (("zap.json", '{"site": [{"@name": "x", "alerts": []}]}'), ("zap-sites.yaml", "[]")):
@@ -744,6 +743,10 @@ class _App:
             return Ran(0, "", "")
         if name in ("lighthouse", "lighthouse.mjs"):
             return Ran(0, json.dumps({"categories": {"performance": {"score": 1}, "accessibility": {"score": 1}}, "audits": {}}), "")
+        given = json.loads(stdin or b"{}")
+        if given.get("mode") == "land":
+            landed = {r["path"]: given["baseUrl"] + self.lands.get(r["path"], r["path"]) for r in given["routes"]}
+            return Ran(0, json.dumps({"findings": [], "routesChecked": 0, "errors": [], "landed": landed}), "")
         return Ran(0, json.dumps({"findings": [], "routesChecked": 2, "errors": [],
                                   "viewportsChecked": {"320x640": 2, "768x1024": 2, "1280x800": 2}}), "")
 
@@ -759,6 +762,7 @@ def _demo_real_checks() -> None:
     assert result["auth_check"]["passed"] and result["prod_routes"]["passed"] and result["zap"]["status"] == "complete"
     assert set(app.ran) == {"curl", "zap.sh", "lighthouse.mjs", "ui-probe.mjs"} and all(app.cacert), (set(app.ran), app.cacert)
     assert app.ran.index("lighthouse.mjs") < app.ran.index("ui-probe.mjs") < app.ran.index("zap.sh"), app.ran
+    assert app.ran.count("ui-probe.mjs") == 2, "the land mode, then the scan"
     probed = json.loads(app.stdin["ui-probe.mjs"] or b"{}")["routes"]
     assert [r["path"] for r in probed] == ["/home", "/about"] and probed[0]["storageState"], probed
     assert result["lighthouse"]["boot"] == "production" and result["ui_probe"]["status"] == "passed"

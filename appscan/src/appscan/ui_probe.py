@@ -7,9 +7,9 @@ A finding on a route marked touched blocks; anywhere else it is advisory (the sc
 pages and the static design checks are the caller's.
 
 The probe refuses a signed-in route that redirects (a dead session redirects too), so landed_routes first asks
-where each signed-in route lands: one GET with its session's app cookies, redirects followed, through the same
-runner and curl as the route probes (ratifyr opened the page in a browser: a redirect the page's own script
-makes after it loads is not seen here, and that route is then reported as before).
+where each signed-in route lands: the same script in its land mode opens each in the browser with its saved
+session, as the scan will (a client-side router redirect and a localStorage session included), and reports the
+page's final URL.
 
 The record (ratifyr's `ui_probe`, without run_id and lap): {status passed|failed|not_measured, reason,
 blocking, advisory, viewports[{viewport, status, measured, blocking, advisory}], screenshots, errors,
@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import tempfile
 import urllib.parse
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -32,9 +30,8 @@ from typing import Any
 from ratifyr_report import redaction
 
 from . import settings
-from .probe import (AUTH_GATE_MIN_CURL_TIMEOUT_SECONDS, Ran, Runner, _write_header, cookie_header_for_app, is_local_host,
-                    probe_batch)
-from .routes import is_plumbing, matches_patterns, probe_url
+from .probe import Ran, Runner, is_local_host
+from .routes import is_plumbing, matches_patterns
 from .zap_report import truncate_middle
 
 # (width, height, mobile): ratifyr's design_static_checks.RESPONSIVE_VIEWPORTS.
@@ -63,28 +60,27 @@ def landed_route(route: str, page_url: str | None, base: str, public: list[str])
     return route if path == (route.split("?")[0].rstrip("/") or "/") else path
 
 
-def landed_routes(run: Runner, *, base: str, routes: list[str], storage_states: Mapping[str, dict[str, Any]] | None,
-                  public: list[str], ca_bundle: str | None = None) -> dict[str, str]:
-    """Where each signed-in route among the first E2E_ROUTES_MAX lands (landed_route): one GET with its saved
-    session's app cookies, redirects followed, as the route probes send it. A route whose session holds no app
-    cookie keeps its path, and so does every route when curl cannot start (the probe then reports a redirect
-    itself)."""
-    timeout = max(settings.AUTH_GATE_CURL_TIMEOUT_SECONDS, AUTH_GATE_MIN_CURL_TIMEOUT_SECONDS)
-    home = tempfile.mkdtemp(prefix="appscan-land-")  # 0700: its header files carry the sessions
-    landed: dict[str, str] = {}
-    try:
-        for index, route in enumerate(routes[:settings.E2E_ROUTES_MAX]):
-            cookie = cookie_header_for_app(json.dumps((storage_states or {}).get(route) or {}))
-            if cookie:
-                header = _write_header(home, index, {"kind": "cookie", "header_value": cookie})
-                [(_status, final)] = probe_batch(run, [("GET", probe_url(base, route))], timeout=timeout,
-                                                 header_file=header, ca_bundle=ca_bundle)
-                landed[route] = landed_route(route, final, base, public)
-    except RuntimeError:
+def landed_routes(run: Runner, scan_id: str, *, base: str, routes: list[str],
+                  storage_states: Mapping[str, dict[str, Any]] | None, public: list[str],
+                  ignore_tls_errors: bool = False) -> dict[str, str]:
+    """Where each signed-in route among the first E2E_ROUTES_MAX lands (landed_route): js/ui-probe.mjs in its land
+    mode opens each with its saved session as the scan will (navigation, then network idle, bounded) and reports
+    the page's final URL, masked with `scan_id`'s secrets. A route it could not open, or every route when the
+    probe fails or prints no report, keeps its own path: the scan then reports a redirect itself."""
+    states = storage_states or {}
+    signed_in = [r for r in routes[:settings.E2E_ROUTES_MAX] if states.get(r)]
+    if not signed_in:
         return {}
-    finally:
-        shutil.rmtree(home, ignore_errors=True)
-    return landed
+    payload = {"mode": "land", "baseUrl": base.rstrip("/"), "routes": [{"path": r, "storageState": states[r]} for r in signed_in],
+               "perRouteTimeoutMs": settings.UI_PROBE_TIMEOUT_SECONDS * 1000, "ignoreHTTPSErrors": ignore_tls_errors}
+    try:
+        _ran, output = _run_probe(run, lambda text: redaction.mask_known(text, redaction.secrets_for(scan_id)), payload)
+    except Exception:  # noqa: BLE001 -- a landing fault only loses the landing
+        return {}
+    finals = (output or {}).get("landed")
+    if not isinstance(finals, dict):
+        return {}
+    return {r: landed_route(r, finals[r], base, public) for r in signed_in if isinstance(finals.get(r), str)}
 
 
 def probe_routes(routes: list[str], sessions: Mapping[str, Any], landed: dict[str, str],
@@ -116,8 +112,8 @@ def probe_input(base: str, routes: list[dict[str, Any]], design: dict[str, Any] 
 
 def exec_timeout(payload: dict[str, Any]) -> float:
     """The command's bound, past the probe's own worst case: it prints only at the end, so a kill here loses
-    every finding. Pure."""
-    scans = len(payload["routes"]) * len(payload["viewports"])
+    every finding. The land mode opens each route once. Pure."""
+    scans = len(payload["routes"]) * max(len(payload.get("viewports") or ()), 1)
     return scans * (payload["perRouteTimeoutMs"] / 1000 + CLOSE_SECONDS) + EXEC_MARGIN_SECONDS
 
 
@@ -313,44 +309,40 @@ def _demo_measure() -> None:
     assert plain.payload["design"] is None, "design None: the responsive checks only"
 
 
-class _Curl:
-    """A Runner stand-in for curl: answers `status final_url` from `lands` (path -> final path, else the path
-    itself), keeping each request's URL and credential header file text; `raises` makes curl fail to start."""
-
-    def __init__(self, lands: dict[str, str], raises: bool = False) -> None:
-        """Keeps where each path lands."""
-        self.lands, self.raises = lands, raises
-        self.asked: list[tuple[str, str]] = []
-
-    def __call__(self, argv: Sequence[str], *, stdin: bytes | None = None, timeout: float | None = None,
-                 env: Mapping[str, str] | None = None) -> Ran:
-        """Answers one curl."""
-        if self.raises:
-            raise OSError("curl: not found")
-        url = urllib.parse.urlsplit(argv[list(argv).index("--url") + 1])
-        with open(argv[list(argv).index("-H") + 1][1:], encoding="utf-8") as handle:
-            self.asked.append((url.path, handle.read().strip()))
-        return Ran(0, f"200 http://localhost:{url.port}{self.lands.get(url.path, url.path)}", "")
-
-
 def _demo_landed() -> None:
-    """Each signed-in route is asked for once with its own session's app cookies; a route without one, or
-    past the cap, is not; a fault keeps every route's own path."""
+    """The land mode: one probe run over the signed-in routes within the cap, each with its own session; each
+    final URL read by landed_route, masked; a route the probe reports landing on /dashboard merges with
+    /dashboard in the scan as before; any probe fault lands nothing."""
     from unittest import mock
 
-    def state(value: str, domain: str = "127.0.0.1") -> dict[str, Any]:
-        """A saved session with one cookie."""
-        return {"cookies": [{"name": "s", "value": value, "domain": domain}]}
-
-    states = {"/": state("admin"), "/reports": state("reader"), "/far": state("x", "example.com"), "/late": state("late")}
-    curl = _Curl({"/": "/dashboard", "/reports": "/signin"})
-    with mock.patch.dict(os.environ, {"AIDW_E2E_ROUTES_MAX": "4"}):
-        landed = landed_routes(curl, base="http://127.0.0.1:3100", routes=["/", "/about", "/reports", "/far", "/late"],
-                               storage_states=states, public=[])
-    assert landed == {"/": "/dashboard", "/reports": "/reports"}, landed
-    assert curl.asked == [("/", "Cookie: s=admin"), ("/reports", "Cookie: s=reader")], curl.asked
-    broken = landed_routes(_Curl({}, raises=True), base="http://127.0.0.1:3100", routes=["/"], storage_states=states, public=[])
-    assert broken == {} and landed_routes(curl, base="http://h", routes=["/"], storage_states=None, public=[]) == {}
+    admin: dict[str, Any] = {"origins": [{"origin": "http://127.0.0.1:3100", "localStorage": [{"name": "t", "value": "TOKEN-1"}]}]}
+    reader: dict[str, Any] = {"cookies": []}
+    states = {"/": admin, "/dashboard": admin, "/reports": reader, "/late": reader}
+    stub = _Probe(json.dumps({"findings": [], "routesChecked": 0, "errors": ["/x: net::ERR_ABORTED"], "landed": {
+        "/": "http://localhost:3100/dashboard?code=TOKEN-1", "/dashboard": "http://127.0.0.1:3100/dashboard",
+        "/reports": "http://127.0.0.1:3100/signin"}}))
+    redaction.register_secrets("s-land", "TOKEN-1")
+    try:
+        with mock.patch.dict(os.environ, {"AIDW_E2E_ROUTES_MAX": "4", "AIDW_UI_PROBE_TIMEOUT_SECONDS": "20"}):
+            landed = landed_routes(stub, "s-land", base="http://127.0.0.1:3100/", routes=["/", "/about", "/dashboard", "/reports", "/late"],
+                                   storage_states=states, public=[], ignore_tls_errors=True)
+    finally:
+        redaction.forget_secrets("s-land")
+    assert landed == {"/": "/dashboard", "/dashboard": "/dashboard", "/reports": "/reports"}, landed
+    assert stub.payload == {"mode": "land", "baseUrl": "http://127.0.0.1:3100", "perRouteTimeoutMs": 20_000, "ignoreHTTPSErrors": True,
+                            "routes": [{"path": r, "storageState": states[r]} for r in ("/", "/dashboard", "/reports")]}, stub.payload
+    call = stub.calls[0]
+    assert call["argv"] == ["node", "/opt/ratifyr/appscan/js/ui-probe.mjs"] and call["env"] == {"NODE_PATH": "/opt/ratifyr/appscan/node/lib/node_modules"}
+    assert call["timeout"] == 3 * (20 + CLOSE_SECONDS) + EXEC_MARGIN_SECONDS == exec_timeout(stub.payload), call
+    scan = _Probe(json.dumps({"findings": [], "routesChecked": 1, "errors": []}))
+    measure_ui_probe(scan, "s", base="http://127.0.0.1:3100", routes=["/", "/dashboard", "/about"], storage_states=states,
+                     landed=landed, touched=["/"])
+    assert scan.payload["routes"] == [{"path": "/dashboard", "storageState": admin, "touched": True},
+                                      {"path": "/about", "storageState": None, "touched": False}], scan.payload["routes"]
+    for broken in (_Probe(raises=OSError("node: not found")), _Probe("Killed"), _Probe(json.dumps({"landed": ["/"]}))):
+        assert landed_routes(broken, "s", base="http://h", routes=["/"], storage_states=states, public=[]) == {}
+    unused = _Probe()
+    assert landed_routes(unused, "s", base="http://h", routes=["/about"], storage_states=states, public=[]) == {} and not unused.calls
 
 
 def _demo() -> None:
