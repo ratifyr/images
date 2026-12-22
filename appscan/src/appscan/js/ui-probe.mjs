@@ -667,7 +667,12 @@ const probe = async (out, chromium) => {
     if (checked) out.routesChecked += 1;
   };
 
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
+  // `appscan mcp` sets APPSCAN_PROXY_*: every host but the allowed ones (loopback included) goes to a proxy that
+  // answers nothing. Plain flags, not Playwright's `proxy` option, so the bypass list is exactly the one given.
+  const proxyArgs = process.env.APPSCAN_PROXY_SERVER
+    ? [`--proxy-server=${process.env.APPSCAN_PROXY_SERVER}`, `--proxy-bypass-list=${process.env.APPSCAN_PROXY_BYPASS ?? ''}`]
+    : [];
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: proxyArgs });
   try {
     for (const route of routes) await scanRouteEverywhere(browser, route);
   } finally {

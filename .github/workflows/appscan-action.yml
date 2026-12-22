@@ -1,0 +1,79 @@
+# The appscan Action (appscan/action.yml) for real, on every pull request that touches appscan: it starts
+# appscan/sample from its start file on this runner, scans it with the published image, stops it, and this
+# job checks the exit code and every output. The sample is clean, so anything but exit 0 is a regression in
+# the Action, the CLI or the image. Before ghcr.io/ratifyr/appscan:latest is first published, the job says so
+# and passes.
+name: appscan Action
+
+on:
+  pull_request:
+    paths:
+      - "appscan/**"
+      - ".github/workflows/appscan-action.yml"
+  workflow_dispatch:
+
+permissions: {}
+defaults:
+  run:
+    shell: bash
+
+env:
+  APPSCAN_IMAGE: ghcr.io/ratifyr/appscan:latest
+
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read # pull appscan while the package is private
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: is the image published?
+        id: image
+        run: |
+          if docker manifest inspect "$APPSCAN_IMAGE" > /dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$APPSCAN_IMAGE is not published yet: the appscan Action test is skipped"
+          fi
+      - uses: ./appscan
+        id: scan
+        if: steps.image.outputs.published == 'true'
+        with:
+          app-file: appscan/sample/appscan.json
+          launch: true
+          fail-on-gating: false
+          image: ${{ env.APPSCAN_IMAGE }}
+      - name: the exit code and every output
+        if: steps.image.outputs.published == 'true'
+        env:
+          CODE: ${{ steps.scan.outputs.exit-code }}
+          JSON: ${{ steps.scan.outputs.json }}
+          SARIF: ${{ steps.scan.outputs.sarif }}
+          MD: ${{ steps.scan.outputs.md }}
+          BADGES: ${{ steps.scan.outputs.badges }}
+          SCORE: ${{ steps.scan.outputs.score }}
+        run: |
+          set -euo pipefail
+          fail=0
+          bad() { echo "::error::$1"; fail=1; }
+          [ "$CODE" = "0" ] || bad "exit code $CODE, want 0 (the sample is clean)"
+          jq -e '.schema_version == 1 and .summary.degraded == [] and .summary.gating == 0' "$JSON" > /dev/null \
+            || bad "result: $(jq -c '.summary' "$JSON" 2>&1 | head -c 600)"
+          jq -e '[.checks[].status] | all(. == "ok")' "$JSON" > /dev/null || bad "checks: $(jq -c '.checks' "$JSON" 2>&1 | head -c 600)"
+          jq -e '.runs[0].tool.driver.name == "appscan"' "$SARIF" > /dev/null || bad "SARIF: no appscan run in $SARIF"
+          [ -s "$MD" ] && grep -q '^# appscan: http://127.0.0.1:' "$MD" || bad "Markdown: $(head -c 300 "$MD" 2>&1)"
+          [ "$(find "$BADGES" -name '*.json' | wc -l)" = 6 ] && [ "$(find "$BADGES" -name '*.svg' | wc -l)" = 6 ] \
+            || bad "badges: $(ls "$BADGES" 2>&1 | tr '\n' ' ')"
+          [ "$SCORE" = "$(jq -r '.summary.score' "$JSON")" ] || bad "score output $SCORE"
+          [ "$fail" = 0 ] && echo "appscan Action: exit 0, every output present"
+          exit "$fail"

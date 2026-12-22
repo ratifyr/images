@@ -1,7 +1,8 @@
 """The one place appscan starts a program. `local` is the probe.Runner a scan uses: an argument list, never a
 shell, in a process group of its own, so a timeout kills everything it started (ZAP's JVM, Chromium and its
 helpers), with exit TIMED_OUT as under coreutils' `timeout`. `bounded` caps every run at the scan's deadline,
-so no process outlives the scan.
+so no process outlives the scan. `stop_all` kills every running program and starts no new one until
+`reset_stop` (the MCP server, when its caller cancels a scan or closes the session).
 
 `python -m appscan.runner`.
 """
@@ -11,12 +12,16 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import threading
 import time
 from collections.abc import Mapping, Sequence
 
 from .probe import TIMED_OUT, Ran, Runner
 
 KILL_WAIT_SECONDS = 5  # what a killed process gets to hand back the output it already wrote
+_LIVE: set[subprocess.Popen[bytes]] = set()  # every program `local` is running
+_LIVE_LOCK = threading.Lock()
+_STOP = threading.Event()
 
 
 def _text(data: bytes | None) -> str:
@@ -41,10 +46,14 @@ def local(argv: Sequence[str], *, stdin: bytes | None = None, timeout: float | N
           env: Mapping[str, str] | None = None) -> Ran:
     """Runs `argv` (no shell) with `stdin` and the environment plus `env`, and returns its exit code and output.
     At `timeout` seconds the whole process group is killed and the exit code is TIMED_OUT. Raises OSError when
-    the program cannot start."""
-    proc = subprocess.Popen(list(argv), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env={**os.environ, **env} if env else None, start_new_session=True)
+    the program cannot start. After stop_all, answers TIMED_OUT without starting anything."""
+    with _LIVE_LOCK:  # held across the start: stop_all never misses a program starting as it runs
+        if _STOP.is_set():
+            return Ran(TIMED_OUT, "", "stopped before it started")
+        proc = subprocess.Popen(list(argv), stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env={**os.environ, **env} if env else None, start_new_session=True)
+        _LIVE.add(proc)
     try:
         out, err = proc.communicate(stdin, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -54,7 +63,24 @@ def local(argv: Sequence[str], *, stdin: bytes | None = None, timeout: float | N
         except subprocess.TimeoutExpired:  # a grandchild outside the group still holds the pipes
             out, err = b"", b""
         return Ran(TIMED_OUT, _text(out), f"{_text(err)}\nkilled after {timeout:g}s")
+    finally:
+        with _LIVE_LOCK:
+            _LIVE.discard(proc)
     return Ran(proc.returncode, _text(out), _text(err))
+
+
+def stop_all() -> None:
+    """Kill every program `local` is running (each one's process group) and start none until reset_stop."""
+    with _LIVE_LOCK:
+        _STOP.set()
+        running = list(_LIVE)
+    for proc in running:
+        _kill(proc)
+
+
+def reset_stop() -> None:
+    """Let `local` start programs again (a new scan, once the stopped one has returned)."""
+    _STOP.clear()
 
 
 def bounded(run: Runner, deadline: float) -> Runner:
@@ -119,7 +145,28 @@ def _demo() -> None:
         assert all(t is not None and 25 < t <= 30 for t in seen[:2]) and seen[2] == 5, seen
         late = bounded(spy, time.monotonic() - 1)(["x"])
         assert late.returncode == TIMED_OUT and len(seen) == 3, "past the deadline nothing starts"
+        _demo_stop(child)
     print("runner self-check: ok")
+
+
+def _demo_stop(child: str) -> None:
+    """stop_all kills a running program at once and refuses new ones until reset_stop."""
+    import sys
+
+    got: list[Ran] = []
+    worker = threading.Thread(target=lambda: got.append(local([sys.executable, child], stdin=b"sleep", timeout=60)))
+    started = time.monotonic()
+    worker.start()
+    while not _LIVE and time.monotonic() - started < 30:
+        time.sleep(0.05)
+    try:
+        stop_all()
+        worker.join(30)
+        assert got and got[0].returncode != 3 and time.monotonic() - started < 30, ("killed, not finished", got)
+        assert local([sys.executable, child]) == Ran(TIMED_OUT, "", "stopped before it started")
+    finally:
+        reset_stop()
+    assert local([sys.executable, child], stdin=b"x").returncode == 3 and not _LIVE, "starts again after reset_stop"
 
 
 if __name__ == "__main__":

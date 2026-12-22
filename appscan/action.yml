@@ -1,0 +1,117 @@
+# appscan as a GitHub Action: `docker run`s of the published image, no other dependency. With `launch: true`
+# the app is built and started on the runner from its start file first (the image has none of the app's
+# toolchains), scanned through the host network, and stopped afterwards.
+# TODO(first release): the release job replaces the `image` default with ghcr.io/ratifyr/appscan@sha256:<digest>
+# so a workflow pinned to an action ref also pins ZAP, Lighthouse and Chromium.
+name: appscan
+description: Running-app scan (route probes, OWASP ZAP, Lighthouse, a responsive UI probe) with JSON, SARIF, Markdown and badges.
+author: Bancroftway Systems
+branding:
+  icon: shield
+  color: gray-dark
+inputs:
+  target:
+    description: URL(s) to scan, separated by spaces; the first is the web app, the rest its APIs. Leave empty with `input` or `launch`.
+    default: ""
+  input:
+    description: An input document (relative to the workspace; schema `appscan schema input`), in place of `target`.
+    default: ""
+  app-file:
+    description: The start file, appscan.json (relative to the workspace). Its routes, anonymous and exclude are scanned with any target; with `launch` it also starts the app.
+    default: ""
+  launch:
+    description: Build and start the app from `app-file` on this runner, scan it, then stop it.
+    default: "false"
+  checks:
+    description: Optional comma-separated subset of routes_signed_out, routes, zap, lighthouse, ui.
+    default: ""
+  allow-remote:
+    description: Allow a target that is not this runner (a deployed staging app). ZAP then only watches unless `active` is true.
+    default: "false"
+  active:
+    description: Let ZAP attack a target that is not this runner too (needs allow-remote). A target on this runner is always attacked.
+    default: "false"
+  score-floor:
+    description: Fail when the App Scan score (0-100) is below this; empty = no score gate.
+    default: ""
+  fail-on-gating:
+    description: Fail the step on exit 1 (blocking findings or a score under the floor) or exit 2 (a check failed, result incomplete).
+    default: "true"
+  image:
+    description: The appscan image to run.
+    default: ghcr.io/ratifyr/appscan:latest
+outputs:
+  json:
+    description: Path of the JSON result.
+    value: ${{ steps.scan.outputs.json }}
+  sarif:
+    description: Path of the SARIF file (upload with github/codeql-action/upload-sarif).
+    value: ${{ steps.scan.outputs.sarif }}
+  md:
+    description: Path of the Markdown summary (also added to the step summary).
+    value: ${{ steps.scan.outputs.md }}
+  badges:
+    description: Directory of every badge, as shields.io JSON and as SVG (appscan, app-scan, dast, accessibility, performance, routes).
+    value: ${{ steps.scan.outputs.badges }}
+  score:
+    description: The App Scan score (0-100), empty when unmeasured.
+    value: ${{ steps.scan.outputs.score }}
+  exit-code:
+    description: 0 nothing blocks, 1 blocking findings (or a score under the floor), 2 a check failed or the input was refused.
+    value: ${{ steps.scan.outputs.exit-code }}
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        IN_TARGET: ${{ inputs.target }}
+        IN_INPUT: ${{ inputs.input }}
+        IN_APP_FILE: ${{ inputs.app-file }}
+        IN_LAUNCH: ${{ inputs.launch }}
+        IN_CHECKS: ${{ inputs.checks }}
+        IN_REMOTE: ${{ inputs.allow-remote }}
+        IN_ACTIVE: ${{ inputs.active }}
+        IN_FLOOR: ${{ inputs.score-floor }}
+        IN_FAIL: ${{ inputs.fail-on-gating }}
+        IN_IMAGE: ${{ inputs.image }}
+      run: |
+        set -uo pipefail
+        set -f  # $IN_TARGET is split on spaces below; a ? or * in a URL is not a file pattern
+        cd "$GITHUB_WORKSPACE"
+        out="$RUNNER_TEMP/appscan"; state="$RUNNER_TEMP/appscan-state"
+        mkdir -p "$out" "$state"; chmod 0777 "$out"
+        args=(scan --out /out/appscan.json --sarif /out/appscan.sarif --md /out/appscan.md --badges /out/badges --progress)
+        mounts=(-v "$GITHUB_WORKSPACE:/src:ro" -v "$out:/out")
+        code=0
+        if [ "$IN_LAUNCH" = "true" ]; then
+          if [ -z "$IN_APP_FILE" ]; then echo "::error::appscan: launch: true needs app-file"; code=2
+          elif ! docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" -w /src "$IN_IMAGE" launch "$IN_APP_FILE" > "$state/launch.sh"; then
+            echo "::error::appscan: launch refused $IN_APP_FILE"; code=2
+          # The app's own build and start, on this runner; the script stops what it started when one fails.
+          elif ! APPSCAN_STATE="$state" APPSCAN_OUT="$RUNNER_TEMP/appscan-build" sh "$state/launch.sh"; then
+            echo "::error::appscan: the app did not start (its logs: $state/logs)"; code=2
+          fi
+          mounts+=(-v "$state:/state:ro"); args+=(--targets /state/targets.json)
+        elif [ -n "$IN_INPUT" ]; then args+=(--input "/src/$IN_INPUT")
+        elif [ -n "$IN_TARGET" ]; then for t in $IN_TARGET; do args+=(--target "$t"); done
+        else echo "::error::appscan: give target, input, or app-file with launch: true"; code=2
+        fi
+        if [ -n "$IN_APP_FILE" ]; then args+=(--routes "/src/$IN_APP_FILE"); fi
+        if [ -n "$IN_CHECKS" ]; then args+=(--checks "$IN_CHECKS"); fi
+        if [ "$IN_REMOTE" = "true" ]; then args+=(--allow-remote); fi
+        if [ "$IN_ACTIVE" = "true" ]; then args+=(--active); fi
+        if [ -n "$IN_FLOOR" ]; then args+=(--score-floor "$IN_FLOOR"); fi
+        # --network host: the scanner reaches an app on this runner at 127.0.0.1. `|| code=$?`: Actions runs
+        # this with bash -e, so a bare non-zero exit would end the step before the outputs and the summary.
+        if [ "$code" = "0" ]; then
+          docker run --rm --network host "${mounts[@]}" -w /src "$IN_IMAGE" "${args[@]}" || code=$?
+        fi
+        if [ -f "$state/stop.sh" ]; then sh "$state/stop.sh"; fi
+        {
+          echo "json=$out/appscan.json"; echo "sarif=$out/appscan.sarif"; echo "md=$out/appscan.md"
+          echo "badges=$out/badges"; echo "exit-code=$code"
+          echo "score=$(jq -r '.summary.score // empty' "$out/appscan.json" 2>/dev/null)"
+        } >> "$GITHUB_OUTPUT"
+        if [ -s "$out/appscan.md" ]; then cat "$out/appscan.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ "$IN_FAIL" = "true" ] && [ "$code" != "0" ]; then exit "$code"; fi

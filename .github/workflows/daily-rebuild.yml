@@ -1,5 +1,5 @@
 # Scanner data goes stale daily: scanbase, codescan and imagescan rebuild every day even with no tool bump; toolchain
-# rebuilds daily for Ubuntu security updates
+# and appscan rebuild daily for Ubuntu security updates
 # (design section U). Each build gets a :YYYY.MM.DD tag; manifest.json inside records every DB version.
 name: Daily image rebuild
 on:
@@ -13,6 +13,10 @@ on:
         default: false
       codescan_version:
         description: "a codescan release: vX.Y.Z to tag this run's codescan build with (kept forever; the MCP Registry entry pins it); empty: a dated build only"
+        type: string
+        default: ""
+      appscan_version:
+        description: "an appscan release: vX.Y.Z to tag this run's appscan build with (kept forever; the MCP Registry entry pins it); empty: a dated build only"
         type: string
         default: ""
 permissions: {}
@@ -78,19 +82,46 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+  # appscan: ZAP, Lighthouse and Chromium on Ubuntu, FROM no image of ours (no BASE). Gated by today's
+  # imagescan, like codescan.
+  appscan:
+    needs: imagescan
+    uses: ./.github/workflows/release.yml
+    with:
+      image: appscan
+      version_tag: ${{ inputs.appscan_version }}
+      bootstrap: ${{ inputs.bootstrap == true }}
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
   # A codescan release republishes its MCP Registry entry (server.json pins the new tag).
   mcp-registry:
     needs: [codescan]
     if: ${{ inputs.codescan_version != '' && github.ref == 'refs/heads/main' }}
     uses: ./.github/workflows/mcp-registry.yml
     with:
+      image: codescan
       version: ${{ inputs.codescan_version }}
+    permissions:
+      contents: read
+      id-token: write
+  # The same for an appscan release.
+  mcp-registry-appscan:
+    needs: [appscan]
+    if: ${{ inputs.appscan_version != '' && github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/mcp-registry.yml
+    with:
+      image: appscan
+      version: ${{ inputs.appscan_version }}
     permissions:
       contents: read
       id-token: write
   # Each image's imagescan badge (passed or failed) to the badges branch, where the README shows it.
   publish-badges:
-    needs: [scanbase, imagescan, codescan, toolchain]
+    needs: [scanbase, imagescan, codescan, toolchain, appscan]
     if: ${{ always() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:

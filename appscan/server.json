@@ -1,0 +1,58 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ratifyr/appscan",
+  "title": "ratifyr appscan",
+  "description": "Checks your running web app: open routes, OWASP ZAP, Lighthouse and phone-screen layout.",
+  "version": "1.0.0",
+  "websiteUrl": "https://github.com/ratifyr/images/blob/main/appscan/MCP.md",
+  "repository": {
+    "url": "https://github.com/ratifyr/images",
+    "source": "github",
+    "subfolder": "appscan"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/ratifyr/appscan:v1.0.0",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--network",
+          "value": "{network}",
+          "description": "How appscan reaches your app. host on Linux: the app is at http://localhost:<port>. bridge with Docker Desktop (Windows, macOS): the app is at http://host.docker.internal:<port>.",
+          "variables": {
+            "network": {
+              "description": "host on Linux, bridge with Docker Desktop",
+              "choices": ["bridge", "host"],
+              "default": "bridge",
+              "isRequired": true
+            }
+          }
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "named",
+          "name": "--allow-host",
+          "value": "{host}",
+          "description": "Another host appscan may check besides localhost, 127.0.0.1, ::1 and host.docker.internal, such as your test server; exactly that name, never its subdomains. ZAP only watches it (passive).",
+          "isRepeated": true,
+          "variables": {
+            "host": {
+              "description": "A host name or IP address, such as staging.example.com",
+              "isRequired": false
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

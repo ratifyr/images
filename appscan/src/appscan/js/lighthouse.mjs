@@ -49,6 +49,11 @@ const onlyCategories = lighthouseFlags
 const ignoreCertificateErrors = lighthouseFlags.includes('--ignore-certificate-errors');
 
 const onIdp = (u) => Boolean(idpOrigin) && new URL(u).origin === idpOrigin;
+// `appscan mcp` sets these two: every host but the allowed ones (loopback included) goes to a proxy that answers
+// nothing, so a redirect or a subresource never reaches anything else. A plain CLI scan leaves them unset.
+const proxyFlags = process.env.APPSCAN_PROXY_SERVER
+  ? [`--proxy-server=${process.env.APPSCAN_PROXY_SERVER}`, `--proxy-bypass-list=${process.env.APPSCAN_PROXY_BYPASS ?? ''}`]
+  : [];
 
 const state = JSON.parse(fs.readFileSync(0, 'utf8'));
 const chrome = await launchChrome({
@@ -57,7 +62,8 @@ const chrome = await launchChrome({
   // reuses chrome-launcher's own default context, which Playwright's connectOverCDP cannot pass
   // per-context options into, and the SAME browser-level flag also covers lighthouse's own later
   // navigation. A local IdP's cert is the run's own self-signed CA.
-  chromeFlags: ['--headless', '--no-sandbox', '--disable-gpu', ...(ignoreCertificateErrors ? ['--ignore-certificate-errors'] : [])],
+  chromeFlags: ['--headless', '--no-sandbox', '--disable-gpu', ...(ignoreCertificateErrors ? ['--ignore-certificate-errors'] : []),
+    ...proxyFlags],
 });
 let code = 0;
 try {

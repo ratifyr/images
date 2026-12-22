@@ -139,6 +139,32 @@ jobs:
           uvx --from "ruff==$RUFF_VERSION" ruff check src ../report/src
           .venv/bin/mypy
           (cd ../report && ../codescan/.venv/bin/mypy)
+      # appscan's package the same way, on its image's hash-pinned dependencies (mcp included). The CLI's
+      # self-check and the MCP server's stdio smoke (smoke_mcp: the server in a subprocess, the checks
+      # stubbed, real curl for the redirect containment) run outside the measure; the image's selftest and
+      # smoke (release.yml) test ZAP, Lighthouse and the browser for real.
+      - name: appscan's self-checks under coverage, the MCP smoke, ruff, mypy
+        working-directory: appscan
+        env:
+          COVERAGE_FILE: .coverage-appscan
+          PYTHONPATH: src:../report/src
+          RUFF_VERSION: "0.17.6"
+          MYPY_VERSION: "2.4.1"
+        run: |
+          uv venv -q --python 3.12 .venv
+          uv pip install -q --python .venv --require-hashes --no-deps --only-binary=:all: -r requirements.txt
+          uv pip install -q --python .venv "coverage==$COVERAGE_VERSION" "mypy==$MYPY_VERSION"
+          for m in settings routes probe zap_plan zap_report zap lighthouse ui_probe rows evidence input app launch \
+                   runner scan report mcp_server; do
+            .venv/bin/coverage run --branch -a -m "appscan.$m"
+          done
+          .venv/bin/coverage report -m --include='src/appscan/*' \
+            --omit='src/appscan/__main__.py,src/appscan/smoke.py,src/appscan/smoke_mcp.py' \
+            --fail-under "$COVERAGE_FLOOR"
+          .venv/bin/python -c 'from appscan.__main__ import _demo; _demo()'
+          .venv/bin/python -m appscan.smoke_mcp
+          uvx --from "ruff==$RUFF_VERSION" ruff check src
+          .venv/bin/mypy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

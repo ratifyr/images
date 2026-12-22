@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ratifyr/images/main/appscan/src/appscan/schema/app-1.json",
+  "processes": {
+    "web": {
+      "cwd": "appscan/sample",
+      "tier": "ui",
+      "primary": true,
+      "start": {"prod": "python3 app.py"},
+      "port_env": "PORT",
+      "ready": {"path": "/", "status": 200}
+    }
+  },
+  "routes": [
+    {"path": "/", "access": "anonymous"},
+    {"path": "/about", "access": "anonymous"},
+    {"path": "/api/me", "tier": "api", "access": "signed_in"}
+  ],
+  "anonymous": ["/", "/about"]
+}

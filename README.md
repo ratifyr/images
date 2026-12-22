@@ -15,6 +15,7 @@
 [![imagescan codescan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-codescan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
 [![imagescan imagescan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-imagescan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
 [![imagescan toolchain](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-toolchain.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
+[![imagescan appscan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-appscan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
 [![imagescan base](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
 [![imagescan base-python](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base-python.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
 [![imagescan base-node](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base-node.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
@@ -33,6 +34,7 @@ each step before it merges. If you like these images, take a look.
 | Image | What it is | How ratifyr uses it | How you can use it |
 |---|---|---|---|
 | **ratifyr codescan** | 12 code scanners in one box, with a score and a report | Checks every change ratifyr's AI writes | Scan your own code, from your AI assistant, the command line or GitHub |
+| **ratifyr appscan** | Checks a running web app: OWASP ZAP, Lighthouse, a phone-screen check and open routes, with a score and a report | Checks every app ratifyr's AI builds, while it runs | Check your own app, from your AI assistant, the command line or CI |
 | **ratifyr imagescan** | Checks a finished Docker image before you ship it | Checks every ratifyr release image | Check your own images |
 | **scanbase** | trivy, syft, grype and cosign with their databases | The shared core of codescan and imagescan | Run those tools offline, with fresh data |
 | **toolchain** | A build machine: .NET, Node.js, Python, git and more | Where ratifyr's AI writes and tests code | A ready build image for CI or a dev container |
@@ -106,6 +108,53 @@ docker run --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan scan --for
 | interrogate | Python code without documentation |
 | scc | Lines of code per language (sizes the score) |
 | syft | A list of every package the project uses |
+
+## ratifyr appscan
+
+Checks your web app while it runs: pages and API routes that open without sign-in, security problems,
+accessibility and speed, and pages that break on a phone. It checks only your own computer unless you allow
+another address.
+
+### In your AI assistant
+
+Start your app, then ask your assistant. It gets six tools: **scan** runs every check, **lighthouse**,
+**zap**, **probe_routes** and **ui_probe** run one each, and **report** gives the last result.
+
+| Step | Ask your assistant |
+|---|---|
+| scan | "My app is running on port 3000. Scan it with ratifyr appscan and fix the problems." |
+| scan | "Use ratifyr appscan to check which routes open without sign-in." |
+| scan | "Run Lighthouse from ratifyr appscan on the /pricing page and fix the accessibility problems." |
+| fix | "Fix the blocking findings from the scan, worst first, then scan again." |
+| report | "Give me the ratifyr appscan report." |
+
+With Docker Desktop running (Windows, macOS), in your project folder:
+
+```
+docker pull ghcr.io/ratifyr/appscan
+claude mcp add --scope project ratifyr-appscan -- docker run -i --rm ghcr.io/ratifyr/appscan mcp
+```
+
+Your app is then at `http://host.docker.internal:<port>` for appscan. On Linux, add `--network host` after
+`--rm`, and the app is at `localhost`. Setup for every app: [appscan/MCP.md](appscan/MCP.md).
+
+### On the command line or in CI
+
+```
+docker run --rm --network host ghcr.io/ratifyr/appscan scan --target http://localhost:3000 --format html > appscan-report.html
+```
+
+(Docker Desktop: leave out `--network host` and use `http://host.docker.internal:3000`.) `--format` can also
+be `json`, `sarif` or `md`. In GitHub, `uses: ratifyr/images/appscan@main` can start your app from an
+`appscan.json` file, scan it and stop it. Details: [appscan/README.md](appscan/README.md) and
+[appscan/CI.md](appscan/CI.md).
+
+| Tool | What it looks for |
+|---|---|
+| OWASP ZAP | Security problems: missing security headers, injection, cross-site scripting |
+| Lighthouse | Accessibility and speed |
+| Playwright and Chromium | Pages wider than a phone screen, clipped text, buttons too close together |
+| route probes (curl) | Routes that open without sign-in, and routes that fail |
 
 ## ratifyr imagescan
 

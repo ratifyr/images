@@ -15,6 +15,7 @@
 [![imagescan codescan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-codescan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
 [![imagescan imagescan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-imagescan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
 [![imagescan toolchain](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-toolchain.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
+[![imagescan appscan](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-appscan.json)](https://github.com/ratifyr/images/actions/workflows/daily-rebuild.yml)
 [![imagescan base](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
 [![imagescan base-python](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base-python.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
 [![imagescan base-node](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fratifyr%2Fimages%2Fbadges%2Fbadges%2Fbadge-base-node.json)](https://github.com/ratifyr/images/actions/workflows/bases.yml)
@@ -67,6 +68,17 @@ A codescan release: set the new version in `codescan/server.json` (both places),
 package the image installs beside codescan) also bumps `report/pyproject.toml` and needs a codescan release,
 push, then run `daily-rebuild.yml` with `codescan_version=vX.Y.Z`. After the codescan build passes, its
 `mcp-registry` job publishes `server.json` to the MCP Registry (`mcp-registry.yml`, GitHub OIDC, no secret).
+
+An appscan release: set the new version in `appscan/server.json` (both places: `version` and the image tag
+in `identifier`), `appscan/pyproject.toml` and `VERSION` in `appscan/src/appscan/report.py` (the result, the
+report and the MCP server show it); push, then run `daily-rebuild.yml` with `appscan_version=vX.Y.Z`. After
+the appscan build passes, its `mcp-registry-appscan` job publishes `appscan/server.json` (`mcp-registry.yml`
+with `image: appscan`); run by hand, `mcp-registry.yml` republishes codescan's `server.json` only (a
+dispatch takes no input). appscan rebuilds every day like `toolchain` (Ubuntu's security updates; its
+tools move only through `tools.lock.json`), and its imagescan badge (`badge-appscan.json`) goes to the
+`badges` branch with the others. The Action (`appscan/action.yml`) is tested for real by `appscan-action.yml` on every pull request
+that touches `appscan/`: it starts `appscan/sample` from its start file, scans it with the published
+`:latest` image and checks the exit code and every output (it passes with a notice until the first release).
 
 On every pull request, `pr-build.yml` runs `release.yml` with the push off for each image the change
 touches (`scripts/pr-images.py` picks them: the image's directory, a file its Dockerfile copies, its

@@ -25,7 +25,7 @@ from .app import AppError
 from .app import read as read_app
 from .input import CHECKS, InputError, schema
 
-IMAGE_ONLY = ("selftest", "smoke", "mcp")
+IMAGE_ONLY = ("selftest", "smoke")
 
 
 def _json(path: str) -> Any:
@@ -79,7 +79,9 @@ def _parser() -> argparse.ArgumentParser:
     bd.add_argument("--dir", required=True)
     for name in ("tools", "version", "selftest", "smoke"):
         sub.add_parser(name)
-    sub.add_parser("mcp").add_argument("--allow-host", action="append", default=[])
+    sub.add_parser("mcp", help="the MCP server over stdio").add_argument(
+        "--allow-host", action="append", default=[],
+        help="a host the tools may scan besides localhost, 127.0.0.1, ::1 and host.docker.internal (repeatable)")
     return ap
 
 
@@ -209,6 +211,18 @@ def _cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    """mcp: serve the tools over stdio (mcp_server), every --allow-host checked first."""
+    try:
+        from .mcp_server import allow_hosts, main as serve
+    except ImportError as exc:  # the `mcp` extra is not installed (the image has it)
+        print(f"appscan mcp: {exc}: install ratifyr-appscan[mcp], or run the image (ghcr.io/ratifyr/appscan)",
+              file=sys.stderr)
+        return 2
+    allow_hosts(args.allow_host)  # ValueError for a bad one, before the server starts
+    return serve(args.allow_host)
+
+
 def _cmd_badge(args: argparse.Namespace) -> int:
     """badge: every badge from a saved result into --dir."""
     from ratifyr_report.badges import write_badges
@@ -224,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"appscan {args.cmd}: available in the image (ghcr.io/ratifyr/appscan)", file=sys.stderr)
         return 2
     commands = {"scan": _cmd_scan, "launch": _cmd_launch, "check-app": _cmd_check_app, "badge": _cmd_badge,
-                "tools": _cmd_info, "version": _cmd_info}
+                "tools": _cmd_info, "version": _cmd_info, "mcp": _cmd_mcp}
     try:
         if args.cmd == "schema":
             print(json.dumps(schema(args.name), indent=1))
@@ -316,9 +330,11 @@ def _demo_other(work: Path) -> None:
     in_image = report.MANIFEST.is_file()
     assert report.VERSION in _call(["version"])[1] or in_image
     assert _call(["tools"])[0] == (0 if in_image else 2)
-    for cmd in (["selftest"], ["smoke"], ["mcp", "--allow-host", "x"]):
+    for cmd in (["selftest"], *([] if in_image else [["smoke"]])):  # in the image, smoke scans for real
         code, _, err = _call(cmd)
         assert code == 2 and "available in the image" in err, (cmd, err)
+    code, _, err = _call(["mcp", "--allow-host", "*.example.com"])
+    assert code == 2 and "--allow-host '*.example.com': give one host name" in err, err
 
 
 def _demo() -> None:

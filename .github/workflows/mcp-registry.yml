@@ -1,15 +1,20 @@
-# Publishes codescan/server.json to the official MCP Registry (registry.modelcontextprotocol.io) as
-# io.github.ratifyr/codescan. Login is GitHub Actions OIDC: the registry grants io.github.<repository owner>/*,
-# so no token or secret exists. The registry checks that the image's io.modelcontextprotocol.server.name
-# label equals the name. daily-rebuild.yml calls this after a codescan vX.Y.Z release; run it by hand to
-# republish server.json alone.
+# Publishes <image>/server.json (codescan or appscan) to the official MCP Registry
+# (registry.modelcontextprotocol.io) as io.github.ratifyr/<image>. Login is GitHub Actions OIDC: the registry
+# grants io.github.<repository owner>/*, so no token or secret exists. The registry checks that the image's
+# io.modelcontextprotocol.server.name label equals the name. daily-rebuild.yml calls this after a codescan or
+# appscan vX.Y.Z release. Run by hand, it republishes codescan/server.json alone (a dispatch takes no input:
+# the strict gate's CKV_GHA_7); appscan's is republished by its release run.
 name: MCP Registry
 on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      image:
+        description: "codescan or appscan: the image whose server.json is published"
+        type: string
+        default: codescan
       version:
-        description: "the codescan release just built (vX.Y.Z); server.json must already pin it"
+        description: "the release just built (vX.Y.Z); <image>/server.json must already pin it"
         required: true
         type: string
 permissions: {}
@@ -26,20 +31,27 @@ jobs:
       id-token: write
     env:
       MCP_PUBLISHER_VERSION: v1.8.41
+      IMAGE: ${{ inputs.image || 'codescan' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: an image with an MCP server
+        run: |
+          case "$IMAGE" in
+            codescan|appscan) echo "SERVER_JSON=$IMAGE/server.json" >> "$GITHUB_ENV" ;;
+            *) echo "::error::no MCP server in image '$IMAGE' (codescan or appscan)"; exit 1 ;;
+          esac
       - name: server.json pins this release
         if: inputs.version != ''
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          want="ghcr.io/ratifyr/codescan:${VERSION}"
-          got=$(jq -r '.packages[0].identifier' codescan/server.json)
-          ver=$(jq -r '.version' codescan/server.json)
+          want="ghcr.io/ratifyr/${IMAGE}:${VERSION}"
+          got=$(jq -r '.packages[0].identifier' "$SERVER_JSON")
+          ver=$(jq -r '.version' "$SERVER_JSON")
           if [ "$got" != "$want" ] || [ "v$ver" != "$VERSION" ]; then
-            echo "::error::codescan/server.json pins $got (version $ver); this release is $VERSION. Update server.json and mcp_server.VERSION before the release run."
+            echo "::error::$SERVER_JSON pins $got (version $ver); this release is $VERSION. Update server.json and the server's VERSION before the release run (docs/MAINTAINING.md)."
             exit 1
           fi
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -54,6 +66,6 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com "$archive"
           tar xzf "$archive" mcp-publisher
           rm -f "$archive" "$archive.sigstore.json"
-      - run: ./mcp-publisher validate codescan/server.json
+      - run: ./mcp-publisher validate "$SERVER_JSON"
       - run: ./mcp-publisher login github-oidc
-      - run: ./mcp-publisher publish codescan/server.json
+      - run: ./mcp-publisher publish "$SERVER_JSON"
