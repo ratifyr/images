@@ -49,6 +49,8 @@ _ENV: dict[str, tuple[str, str, Callable[[str], Any]]] = {
     # /opt/aidw/semgrep-rules (a symlink): semgrep prefixes every rule id with the --config path.
     "SEMGREP_RULES_DIR": ("AIDW_SEMGREP_RULES_DIR", "/opt/aidw/semgrep-rules", str),
     "OSV_DB_DIR": ("AIDW_OSV_DB_DIR", "/opt/ratifyr/data/osv", str),
+    # trivy's database (scanbase bakes it here); ratifyr points it at its fresher scan-data volume.
+    "TRIVY_DB_DIR": ("AIDW_TRIVY_DB_DIR", "/opt/ratifyr/data/trivy", str),
     # Days after which the baked vulnerability data counts as old (the MCP scan and the report say so).
     "SCAN_DATA_MAX_AGE_DAYS": ("AIDW_SCAN_DATA_MAX_AGE_DAYS", "7", int),
 }
@@ -63,9 +65,8 @@ _FIXED: dict[str, Any] = {
         "interrogate": f"{_C}/venv/bin/interrogate", "bandit": f"{_C}/bandit/bin/bandit",
         "jscpd": f"{_C}/node/bin/node {_C}/lint/node_modules/jscpd/run-jscpd.js",
     },
-    # trivy's database, baked into the image (scanbase).
-    "TRIVY_DB_DIR": "/opt/ratifyr/data/trivy",
-    "TRIVY_NO_DB": "no trivy vulnerability database at /opt/ratifyr/data/trivy: the image is broken (codescan selftest names it)",
+    "TRIVY_NO_DB": ("no trivy vulnerability database in TRIVY_DB_DIR (AIDW_TRIVY_DB_DIR, default /opt/ratifyr/data/trivy): "
+                    "the image is broken or the setting names the wrong folder (codescan selftest checks the baked one)"),
     # The tool names a scan-policy scope may name (None: codescan's tools plus ratifyr's own, policy.py) and the
     # secret scanners a scope may never name.
     "KNOWN_SCAN_TOOLS": None,
@@ -73,6 +74,20 @@ _FIXED: dict[str, Any] = {
 }
 
 NAMES: frozenset[str] = frozenset(_ENV) | frozenset(_FIXED)
+
+# The settings ratifyr tunes when it runs the CLI in its scan box (box mode), each with the environment
+# variable it passes (`docker exec -e`): its live Org Settings (config._SETTINGS, the same env names) and the
+# scan data and rule folders it binds (config._CODESCAN_FACTS). The rest of NAMES ratifyr never needs to
+# pass: TOOL_BINARIES (the image's own), TRIVY_NO_DB (a message), KNOWN_SCAN_TOOLS and SECRET_SCAN_TOOLS (scan
+# policy only; ratifyr applies its policy itself).
+RATIFYR_TUNED: dict[str, str] = {name: _ENV[name][0] for name in (
+    "LIZARD_MAX_CCN", "LIZARD_HIGH_CCN", "MAX_DUPLICATION_PERCENT", "DOC_COVERAGE_MIN_PERCENT",
+    "AIDW_DEV_DEPENDENCY_GROUPS", "SECURITY_SEVERITY_FLOOR", "SEMGREP_RULE_TIMEOUT_SECONDS",
+    "AIDW_SCAN_POLICY_MAX_SCOPES", "MIN_SECURITY_COVERAGE", "HEALTH_WEIGHT_SECURITY", "HEALTH_WEIGHT_COVERAGE",
+    "HEALTH_WEIGHT_DEPENDENCIES", "HEALTH_WEIGHT_AC_VERIFICATION", "HEALTH_WEIGHT_ACCESSIBILITY",
+    "HEALTH_WEIGHT_COMPLEXITY", "HEALTH_WEIGHT_PERFORMANCE", "HEALTH_WEIGHT_DUPLICATION",
+    "HEALTH_WEIGHT_MAINTAINABILITY", "SCAN_DATA_MAX_AGE_DAYS", "SEMGREP_RULES_DIR", "OSV_DB_DIR", "TRIVY_DB_DIR",
+)}
 
 _bound: Any = None
 
@@ -123,6 +138,13 @@ def _demo() -> None:
     finally:
         bind(None)
     assert __getattr__("LIZARD_MAX_CCN") == 20
+    # Box mode: every setting ratifyr tunes is read from its env var (a value unlike the default reaches the
+    # read), and every other name is one ratifyr never passes (RATIFYR_TUNED's comment says why).
+    for name, env in RATIFYR_TUNED.items():
+        text = _ENV[name][1] + "9"  # parses with the name's parser, unlike the default
+        with mock.patch.dict(os.environ, {env: text}):
+            assert __getattr__(name) == _ENV[name][2](text) != _ENV[name][2](_ENV[name][1]), name
+    assert NAMES - set(RATIFYR_TUNED) == {"TOOL_BINARIES", "TRIVY_NO_DB", "KNOWN_SCAN_TOOLS", "SECRET_SCAN_TOOLS"}
     print("settings self-check: ok")
 
 

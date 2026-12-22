@@ -151,7 +151,8 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "trivy", "Apache-2.0", True,
         _build_trivy_command("--skip-dirs 'agent-work'"),
-        "agent-work/trivy.json", parse_trivy, f"{_bin('trivy')} --version",
+        # --cache-dir: the recorded db_version is the database the scan read (AIDW_TRIVY_DB_DIR), as ratifyr's.
+        "agent-work/trivy.json", parse_trivy, f"{_bin('trivy')} --version --cache-dir {settings.TRIVY_DB_DIR}",
     ),
     ToolSpec(
         "osv-scanner", "Apache-2.0", True,

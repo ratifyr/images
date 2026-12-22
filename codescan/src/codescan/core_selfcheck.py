@@ -1363,6 +1363,128 @@ def _s11_cli() -> None:
         assert _events[-1] == {"event": "done", "gating": 0, "health": 100}, _events[-1]
 
 
+def _box_finding(tool: str, rule: str, file: str, category: str, **kw: Any) -> Finding:
+    """One canned finding of `tool` for the box-mode self-check, high unless `kw` says otherwise."""
+    return Finding(**{"finding_key": f"{tool}:{rule}", "tool": tool, "rule_id": rule, "severity": "high",
+                      "raw_severity": "HIGH", "file": file, "line": 1, "message": "m", "category": category, **kw})
+
+
+_SEAM = "opt.aidw.semgrep-rules.aidw-platform.aidw-test-auth-seam"
+_BOX_FOUND = {
+    "semgrep-platform": [_box_finding("semgrep-platform", _SEAM, "src/a.ts", "sast")],
+    "bandit": [_box_finding("bandit", "B603", "src/a.py", "sast")],  # the box tree's policy scopes it
+    "trivy": [_box_finding("trivy", "LGPL-3.0", "package-lock.json", "license", severity="medium", package={"name": "left-pad"}),
+              _box_finding("trivy", "CVE-1", "package-lock.json", "vulnerability", package={"name": "left-pad"})],  # excepted
+}
+_BOX_TOOLS = "gitleaks,trivy,bandit,syft,semgrep-platform"
+
+
+def _box_cli(argv: list[str], commands: dict[str, str]) -> tuple[int | str | None, str]:
+    """(exit code, stderr) of the CLI with stub scanners: each tool's command goes into `commands`, its findings
+    come from _BOX_FOUND, syft writes a one-line SBOM. A usage error's SystemExit code too."""
+    import contextlib
+    import io
+
+    from . import scan as scan_module
+    from .__main__ import main as cli
+
+    def _run_one(spec: Any, root: Path) -> tuple[dict[str, Any], list[Finding], dict[str, Any]]:
+        """run_one without scanners."""
+        commands[spec.name] = spec.command
+        if spec.name == "syft":
+            (root / "agent-work" / "sbom.json").write_text('{"bomFormat": "CycloneDX"}', encoding="utf-8")
+        found = _BOX_FOUND.get(spec.name, [])
+        return ({"name": spec.name, "license": spec.license, "permissive": spec.permissive, "version": "1", "db_version": None,
+                 "status": "ok", "exit_code": 0, "duration_ms": 1, "findings": len(found), "notes": ""}, found, {})
+
+    err = io.StringIO()
+    with patch.object(scan_module, "run_one", _run_one), contextlib.redirect_stderr(err):
+        try:
+            return cli(argv), err.getvalue()
+        except SystemExit as exc:
+            return exc.code, err.getvalue()
+
+
+def _box_tree(d: Path) -> Path:
+    """The box-mode self-check's tree under `d`: two sources and a lockfile declaring left-pad, beside an empty
+    unfiltered twin (tree.full), a scan policy scoping bandit's B603 and an exception for CVE-1."""
+    tree = d / "tree"
+    for rel, text in (("src/a.ts", "x"), ("src/a.py", "x"),
+                      ("package-lock.json", '{"packages": {"": {"dependencies": {"left-pad": "1.0.0"}}}}')):
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text(text, encoding="utf-8")
+    (d / "tree.full").mkdir()
+    (d / "policy.json").write_text(json.dumps({"version": 1, "scopes": [
+        {"tool": "bandit", "rule_id": "B603", "reason": "execs tools by design"}]}), encoding="utf-8")
+    (d / "osv-scanner.toml").write_text('[[IgnoredVulns]]\nid = "CVE-1"\nignoreUntil = 2999-01-01T00:00:00Z\n', encoding="utf-8")
+    return tree
+
+
+def _s12_box_mode() -> None:
+    """Self-check: box mode (ratifyr runs the CLI in its scan box) through the CLI with stub scanners --
+    raw_findings and direct_dependencies, --sbom, the gitleaks allowlist flags and --platform-tree."""
+    import tempfile
+
+    commands: dict[str, str] = {}
+    with tempfile.TemporaryDirectory() as _d:
+        d = Path(_d)
+        tree, full, out, sbom = _box_tree(d), d / "tree.full", d / "r.json", d / "sbom.json"
+        code, err = _box_cli(["scan", str(tree), "--profile", "ratifyr", "--tools", _BOX_TOOLS, "--out", str(out),
+                              "--policy", str(d / "policy.json"), "--exceptions", str(d / "osv-scanner.toml"),
+                              "--sbom", str(sbom), "--gitleaks-stopword", "e2e-smoke", "--gitleaks-stopword", "demo-key",
+                              "--gitleaks-allow-path", "**/e2e/**", "--platform-tree", str(full)], commands)
+        assert code == 1, (code, err)  # the platform finding gates
+        result, sbom_text, full_dir = json.loads(out.read_text(encoding="utf-8")), sbom.read_text(encoding="utf-8"), str(full.resolve())
+    # (a) raw_findings: after dedupe and the exceptions (CVE-1 is gone), before the Code Health filter (the
+    # licence finding) and the policy (B603); `findings` keeps its meaning; the entries have the same fields.
+    assert {f["rule_id"] for f in result["raw_findings"]} == {_SEAM, "B603", "LGPL-3.0"}, result["raw_findings"]
+    assert [f["rule_id"] for f in result["findings"]] == [_SEAM]
+    assert result["findings"][0] in result["raw_findings"] and set(result["raw_findings"][0]) == set(result["findings"][0])
+    assert result["direct_dependencies"] == ["left-pad"], result["direct_dependencies"]
+    # (b) syft's own bytes, (c) the org allowlist in gitleaks' generated config, (e) the platform pass in the
+    # given folder, writing its SARIF where run_one reads it.
+    assert sbom_text == '{"bomFormat": "CycloneDX"}'
+    _config = tomllib.loads(shlex.split(shlex.split(commands["gitleaks"])[2])[2])  # sh -c 'printf %s <config> > ...'
+    assert {"e2e-smoke", "demo-key"} <= set(_config["allowlist"]["stopwords"]) and "**/e2e/**" in _config["allowlist"]["paths"]
+    assert commands["gitleaks"] == _build_gitleaks_command(("e2e-smoke", "demo-key"), ("**/e2e/**",), names=("agent-work",))
+    _platform = shlex.split(commands["semgrep-platform"])
+    assert _platform[:3] == ["cd", full_dir, "&&"] and _platform[-4:] == ["--sarif", "--output", _platform[-2], "."]
+    assert _platform[-2].endswith("/agent-work/semgrep-platform.sarif")
+    assert " --no-git-ignore --project-root . " in commands["semgrep-platform"]
+
+
+def _s12_box_mode_defaults() -> None:
+    """Self-check: no box-mode flag means today's commands and no SBOM file; the flags' usage errors (exit 2,
+    nothing scanned); AIDW_TRIVY_DB_DIR."""
+    import tempfile
+
+    commands: dict[str, str] = {}
+    table = {t.name: t.command for t in PROFILES["ratifyr"]}
+    with tempfile.TemporaryDirectory() as _d:
+        d = Path(_d)
+        tree, out, sbom = _box_tree(d), d / "r.json", d / "sbom.json"
+        assert _box_cli(["scan", str(tree), "--profile", "ratifyr", "--tools", _BOX_TOOLS, "--out", str(out)], commands)[0] == 1
+        assert commands["gitleaks"] == table["gitleaks"] and commands["semgrep-platform"] == table["semgrep-platform"]
+        assert not sbom.exists() and "raw_findings" in json.loads(out.read_text(encoding="utf-8"))
+        # A tool set without syft writes no SBOM; nor does a tree without lockfiles name direct dependencies.
+        assert _box_cli(["scan", str(tree / "src"), "--tools", "scc", "--out", str(out), "--sbom", str(sbom)], commands)[0] == 0
+        assert not sbom.exists() and json.loads(out.read_text(encoding="utf-8"))["direct_dependencies"] is None
+        # Usage errors: --platform-tree outside the ratifyr profile or naming no folder, and an allowlist entry
+        # that would end its TOML literal string.
+        for argv, says in ((["--platform-tree", str(d / "tree.full")], "--profile ratifyr"),
+                           (["--profile", "ratifyr", "--platform-tree", str(d / "nope")], "is not a folder"),
+                           (["--gitleaks-stopword", "it's"], "single quote"),
+                           (["--gitleaks-allow-path", "a\nb"], "line break")):
+            commands.clear()
+            code, err = _box_cli(["scan", str(tree), "--out", str(out), *argv], commands)
+            assert code == 2 and says in err and not commands, (argv, code, err)
+    # (d) AIDW_TRIVY_DB_DIR moves trivy's database for the scan, its guard and the recorded db_version, as
+    # AIDW_OSV_DB_DIR moves osv-scanner's (settings' own self-check covers every RATIFYR_TUNED name).
+    with patch.dict(os.environ, {"AIDW_TRIVY_DB_DIR": "/srv/trivy"}):
+        assert "--cache-dir /srv/trivy " in _build_trivy_command() and _trivy_db_guard().startswith("[ -s /srv/trivy/db/")
+    assert TOOLS_BY_NAME["trivy"].version_command.endswith(" --version --cache-dir /opt/ratifyr/data/trivy")
+
+
 def main() -> None:
     """Runs every section in ratifyr's order; the sections pass their shared fixtures along in `ctx`."""
     ctx = SimpleNamespace()
@@ -1388,6 +1510,8 @@ def main() -> None:
     _s10_platform_pack()
     _s10_profiles()
     _s11_cli()
+    _s12_box_mode()
+    _s12_box_mode_defaults()
     print("core self-check: ok")
 
 

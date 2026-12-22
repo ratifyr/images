@@ -2,9 +2,9 @@
 mode + build_section's finding sets) without a sandbox. The files git would commit are copied to a work dir
 and prepared as ratifyr prepares a commit, each tool of the profile (tools.PROFILES) runs there through
 core.tool_shell, and core's parsers, dedupe, path rules, scan policy and gating turn the outputs into
-findings. ratifyr-only, not here: the platform pass over the commit's UNFILTERED tree (the ratifyr profile's
-semgrep-platform reads the prepared copy), drop_platform_written (the traceability matrix ratifyr writes),
-the baseline and known gaps."""
+findings. The ratifyr profile's semgrep-platform reads the prepared copy, or the commit's UNFILTERED tree
+when ratifyr passes one (platform_tree). ratifyr-only, not here: drop_platform_written (the traceability
+matrix ratifyr writes), the baseline and known gaps."""
 from __future__ import annotations
 
 import os
@@ -29,9 +29,12 @@ from .scores import code_health_category
 from ratifyr_report.severity import SEVERITY_ORDER
 from .core import (
     _NON_APPLICATION_DIR_NAMES,
+    _ROOT_EXCLUDED,
     Finding,
     ToolSpec,
     _assemble_metrics,
+    _build_gitleaks_command,
+    _build_semgrep_platform_command,
     _extract_db_version,
     _unusable_output,
     apply_scan_policy,
@@ -46,7 +49,7 @@ from .core import (
     tool_shell,
     uninstallable_lock_packages,
 )
-from .tools import TOOLS, profile_tools
+from .tools import TOOLS, TOOLS_BY_NAME, profile_tools
 
 # The repo files a scanner reads on its own that no flag overrides at the pinned versions (never copied
 # into the work tree), and the platform's .semgrepignore that replaces the repo's and semgrep's default.
@@ -424,17 +427,48 @@ def _without(root: Path, dest: Path, drop: Sequence[str]) -> Path:
 ToolDone = Callable[[dict[str, Any], int, int, list[Finding]], None]
 
 
+@dataclass(frozen=True)
+class BoxMode:
+    """ratifyr's box-mode options (scan()): the org's extra gitleaks stopwords and allow-path regexes, the
+    folder semgrep-platform scans instead of the copy (its unfiltered tree), and where syft's SBOM goes."""
+
+    gitleaks_stopwords: Sequence[str] = ()
+    gitleaks_allow_paths: Sequence[str] = ()
+    platform_tree: Path | None = None
+    sbom: Path | None = None
+
+
+def _box_mode_specs(selected: Sequence[ToolSpec], root: Path, box: BoxMode) -> list[ToolSpec]:
+    """`selected` with box mode's commands: gitleaks with the org allowlist when one is given (as ratifyr's root
+    mode builds it), semgrep-platform over box.platform_tree when given, writing its SARIF under `root`."""
+    rebuilt: dict[str, str] = {}
+    if box.gitleaks_stopwords or box.gitleaks_allow_paths:
+        rebuilt["gitleaks"] = _build_gitleaks_command(box.gitleaks_stopwords, box.gitleaks_allow_paths, names=_ROOT_EXCLUDED)
+    if box.platform_tree is not None:
+        rebuilt["semgrep-platform"] = _build_semgrep_platform_command(str(root), str(box.platform_tree))
+    return [replace(s, command=rebuilt[s.name]) if s.name in rebuilt else s for s in selected]
+
+
+def _copy_sbom(root: Path, results: Sequence[tuple[dict[str, Any], Any, Any]], sbom: Path | None) -> None:
+    """Copy syft's SBOM (its own bytes, as ratifyr reads them) to `sbom` when one is asked for and syft ran clean
+    (`results`: run_one's, each led by its run record)."""
+    if sbom is not None and any(r["name"] == "syft" and r["status"] == "ok" for r, *_ in results):
+        shutil.copyfile(root / TOOLS_BY_NAME["syft"].output_path, sbom)
+
+
 def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
-               on_tool_done: ToolDone | None = None, top: Path | None = None,
+               on_tool_done: ToolDone | None = None, top: Path | None = None, box: BoxMode = BoxMode(),
                ) -> tuple[list[dict[str, Any]], list[Finding], list[dict[str, Any]], frozenset[str], Prepared]:
     """Prepare a copy of `src` and run every selected tool on it: (runs, findings, metric fragments, the
     direct dependency names the licence rule reads, what prepare copied). `on_tool_done(run, done, total,
     findings)` is called in this thread as each tool finishes, with its run record (name, status, findings,
-    duration_ms, ...) and its findings. Raises ScanStopped when kill_running() stopped the scan."""
+    duration_ms, ...) and its findings. `box`: _box_mode_specs and _copy_sbom. Raises ScanStopped when
+    kill_running() stopped the scan."""
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
         root = Path(tmp) / "tree"
         root.mkdir()
         prepared = prepare(src, root, top)
+        selected = _box_mode_specs(selected, root, box)
         code_root = _without(root, Path(tmp) / "code", prepared.generated)
         results = []
         with ThreadPoolExecutor(max_workers=concurrency or len(selected)) as pool:
@@ -447,6 +481,7 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
             raise ScanStopped
         order = {s.name: i for i, s in enumerate(selected)}
         results.sort(key=lambda r: order[r[0]["name"]])  # the tool table's order, as before progress existed
+        _copy_sbom(root, results, box.sbom)
         findings = [f for _r, fs, _m in results for f in fs]
         findings = [replace(f, file=f.file.lstrip("/")) if f.file.startswith("/") else f for f in findings]
         findings, direct = _licence_adjustments(findings, root)
@@ -456,14 +491,15 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
 
 def _finding_sets(findings: list[Finding], policy: Sequence[Mapping[str, Any]], floor: str, direct: frozenset[str],
                   active: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Dedupe, drop the documented exceptions, then the Code Health set and the gate, both after the scan
-    policy: a scope removes its findings from the gate as well as the score (a secret or a critical finding
-    is never in scope)."""
+    """Dedupe, drop the documented exceptions (what is left: `raw`), then the Code Health set and the gate,
+    both after the scan policy: a scope removes its findings from the gate as well as the score (a secret or
+    a critical finding is never in scope)."""
     deduped, collapsed = dedupe(findings)
     deduped, excepted = split_findings(deduped, active)
     ignored: frozenset[str] = frozenset()  # root rule: a clean, prepared tree
     gate_pool, _rows = apply_scan_policy(deduped, policy)
     return {
+        "raw": sort_findings(deduped),
         "health": sort_findings(code_health_findings(deduped, ignored_prefixes=ignored, scan_policy=policy)),
         "gating": [f for f in sort_findings(gate_pool) if is_gating(
             f, severity_floor=floor, introduced_ids=None, direct_dependencies=direct or None, ignored_prefixes=ignored)],
@@ -484,18 +520,20 @@ def code_health(findings: list[Finding], runs: Sequence[Mapping[str, Any]], metr
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
          severity_floor: str | None = None, concurrency: int | None = None,
          exceptions: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] = ((), ()),
-         on_tool_done: ToolDone | None = None, top: Path | None = None, profile: str = "default") -> dict[str, Any]:
+         on_tool_done: ToolDone | None = None, top: Path | None = None, profile: str = "default",
+         box: BoxMode = BoxMode()) -> dict[str, Any]:
     """Scan one tree with the profile's tools, or the named ones from it: the result document (tools, Code
     Health findings, gating findings, scope rows, metrics, the Code Health score, the documented exceptions,
-    the files scanned and a summary). `top`: the project folder `src` is in (file_list). Raises ValueError
-    for a tool outside the profile, NoFilesError when the tree holds no readable file, ScanStopped when
-    kill_running() stopped it."""
+    the files scanned, a summary, and for ratifyr's box mode every finding before the Code Health filter and
+    the scan policy and the direct dependencies). `top`: the project folder `src` is in (file_list). `box`:
+    ratifyr's box-mode options (BoxMode). Raises ValueError for a tool outside the profile, NoFilesError when
+    the tree holds no readable file, ScanStopped when kill_running() stopped it."""
     floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
     if floor not in SEVERITY_ORDER[1:]:  # meets_or_exceeds is False for an unknown name: nothing would gate
         raise ValueError(f"severity floor {floor!r} is not one of {', '.join(SEVERITY_ORDER[1:])}")
     selected = profile_tools(profile, list(tools) if tools else None)
     workers = CONCURRENCY if concurrency is None else concurrency
-    runs, findings, fragments, direct, prepared = _run_tools(src, selected, workers, on_tool_done, top)
+    runs, findings, fragments, direct, prepared = _run_tools(src, selected, workers, on_tool_done, top, box)
     sets = _finding_sets(findings, policy, floor, direct, exceptions[0])
     health, gating = sets["health"], sets["gating"]
     metrics = _assemble_metrics(fragments)
@@ -521,6 +559,11 @@ def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapp
         },
         "summary": {"findings": len(health), "gating": len(gating), "by_severity": dict(Counter(f.severity for f in health)),
                     "degraded": degraded, "deduped": sets["collapsed"], "all_findings": sets["total"]},
+        # Box mode (ratifyr keeps its own baseline, gate and policy): every finding after dedupe and the
+        # documented exceptions, before the Code Health filter and any scan policy; and the packages the
+        # tree's package-lock.json files declare (read only when a licence finding needs them, else null).
+        "raw_findings": [asdict(f) for f in sets["raw"]],
+        "direct_dependencies": sorted(direct) or None,
     }
 
 

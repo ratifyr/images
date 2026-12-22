@@ -2150,7 +2150,7 @@ def unfiltered_root(root: str) -> str:
     return f"{root}.full"
 
 
-def _build_semgrep_platform_command(root: str | None = None) -> str:
+def _build_semgrep_platform_command(root: str | None = None, tree: str | None = None) -> str:
     """The platform rule pack's own pass (Task 0c, R119): the pack alone, read from the fixed
     PLATFORM_RULES_DIR that no setting moves (R148), over every path. No ignore
     file (`--x-ignore-semgrepignore-files`: neither the repo's .semgrepignore nor semgrep's built-in
@@ -2160,13 +2160,14 @@ def _build_semgrep_platform_command(root: str | None = None) -> str:
     copy, which holds no .git): semgrep's git-aware file list (tracked files, a .gitignored one included, plus
     untracked unignored ones) minus the scanners' own output dir. `root`: scan unfiltered_root(root) instead
     -- the commit's tracked files before any drop -- writing into root's agent-work/, never git-aware
-    (_SEMGREP_ROOT_MODE_FLAGS). ratifyr drops its platform-written paths after parsing, as for every tool."""
+    (_SEMGREP_ROOT_MODE_FLAGS). `tree`: with `root`, scan this folder instead of unfiltered_root(root) (codescan's
+    --platform-tree). ratifyr drops its platform-written paths after parsing, as for every tool."""
     rules = f"--config {PLATFORM_RULES_DIR} --metrics=off --disable-nosem --x-ignore-semgrepignore-files"
     limits = "--max-target-bytes 0 --timeout 0"
     if root is None:
         return f"{_bin('semgrep')} scan {rules} {limits} --exclude /agent-work --sarif --output agent-work/semgrep-platform.sarif ."
     output = shlex.quote(f"{root}/agent-work/semgrep-platform.sarif")
-    return (f"cd {shlex.quote(unfiltered_root(root))} && {_bin('semgrep')} scan {rules} {limits} {_SEMGREP_ROOT_MODE_FLAGS} "
+    return (f"cd {shlex.quote(tree or unfiltered_root(root))} && {_bin('semgrep')} scan {rules} {limits} {_SEMGREP_ROOT_MODE_FLAGS} "
             f"--sarif --output {output} .")
 
 

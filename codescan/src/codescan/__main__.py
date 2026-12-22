@@ -2,13 +2,14 @@
   codescan scan [path] [--format json|sarif|md|html] [--out FILE] [--profile default|ratifyr] [--tools a,b]
                        [--policy scan-policy.json] [--severity-floor medium] [--health-floor N]
                        [--exceptions osv-scanner.toml ...] [--semgrep-rule-timeout 30] [--progress]
-                       [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE]
+                       [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE] [--sbom FILE]
+                       [--gitleaks-stopword X ...] [--gitleaks-allow-path REGEX ...] [--platform-tree DIR]
   codescan mcp           the MCP server over stdio (the folder to scan is mounted at /src)
   codescan tools [--profile P] | version | selftest | smoke [dir] [--record]
   codescan badge <result.json> [--out FILE] [--dir DIR]
 Exit: 0 no gating finding (and the Code Health score at or above --health-floor when given), 1 gating
 findings or a score below the floor, 2 a tool failed or was missing (the result is incomplete), or a usage
-error (a --tools name outside the profile).
+error (a --tools name outside the profile, --platform-tree outside --profile ratifyr).
 --profile ratifyr adds the checks ratifyr runs on the apps it builds (tools.RATIFYR_TOOLS); --tools picks
 from the profile's tools. `tools --profile P` lists them (without --profile: every binary and its version).
 --progress: one JSON line per finished tool on stderr, {"event": "tool", "tool", "status", "findings",
@@ -18,6 +19,12 @@ from the profile's tools. `tools --profile P` lists them (without --profile: eve
 --format html: the Code Health report page (pure ASCII, so a shell redirect writes it intact).
 --exceptions FILE (repeatable, osv-scanner.toml format): vulnerability findings an unexpired [[IgnoredVulns]]
 entry names leave the gate and the score and are listed under `exceptions` with their reasons.
+Box mode (ratifyr runs the CLI in its scan box and keeps its own baseline, gate and policy): the JSON also
+holds `raw_findings` (every finding after dedupe and --exceptions, before the Code Health filter and
+--policy; the `findings` entries' fields) and `direct_dependencies` (sorted package names, or null);
+--sbom writes syft's SBOM, --gitleaks-stopword/--gitleaks-allow-path extend gitleaks' allowlist (no quote
+or line break), --platform-tree DIR has semgrep-platform scan DIR (--profile ratifyr only), and
+AIDW_TRIVY_DB_DIR moves trivy's database as AIDW_OSV_DB_DIR moves osv-scanner's (settings.RATIFYR_TUNED).
 """
 from __future__ import annotations
 
@@ -26,10 +33,14 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ratifyr_report.badges import score_badge, status_badge, write_badges
 
 from .report import MANIFEST
+
+if TYPE_CHECKING:  # scan imports the tool table; the CLI imports it only for a scan
+    from .scan import BoxMode
 
 
 def _badge(result: dict) -> dict:
@@ -149,6 +160,13 @@ def _parser() -> argparse.ArgumentParser:
     sc.add_argument("--badges", help="also write every badge (codescan, Code Health, its legs) into this directory")
     sc.add_argument("--sarif", help="also write SARIF here")
     sc.add_argument("--md", help="also write the Markdown summary here")
+    sc.add_argument("--sbom", help="also write syft's SBOM (CycloneDX JSON) here, when syft ran clean")
+    sc.add_argument("--gitleaks-stopword", action="append", default=[],
+                    help="a literal text gitleaks never reports a secret containing (repeatable)")
+    sc.add_argument("--gitleaks-allow-path", action="append", default=[],
+                    help="a path regex gitleaks skips (repeatable)")
+    sc.add_argument("--platform-tree", help="--profile ratifyr: semgrep-platform scans this folder instead of the "
+                                            "scanned one (ratifyr's unfiltered copy of the commit)")
     bd = sub.add_parser("badge")
     bd.add_argument("result")
     bd.add_argument("--out")
@@ -192,8 +210,32 @@ def _cmd_badge(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_box_mode(args: argparse.Namespace, ap: argparse.ArgumentParser) -> None:
+    """Usage errors: --platform-tree with a profile that has no semgrep-platform or naming no folder, and a
+    gitleaks allowlist entry holding a quote or a line break (each becomes a TOML literal string in gitleaks'
+    config, which either would end early)."""
+    from .tools import PROFILES
+
+    if args.platform_tree and not any(t.name == "semgrep-platform" for t in PROFILES[args.profile]):
+        ap.error(f"--platform-tree needs a profile with semgrep-platform (--profile ratifyr), not {args.profile}")
+    if args.platform_tree and not Path(args.platform_tree).is_dir():
+        ap.error(f"--platform-tree {args.platform_tree} is not a folder")
+    if bad := [x for x in args.gitleaks_stopword + args.gitleaks_allow_path if "'" in x or "\n" in x or "\r" in x]:
+        ap.error(f"a gitleaks allowlist entry may not hold a single quote or a line break: {bad[0]!r}")
+
+
+def _box_mode(args: argparse.Namespace) -> BoxMode:
+    """The scan's BoxMode from the box-mode flags."""
+    from .scan import BoxMode
+
+    return BoxMode(gitleaks_stopwords=args.gitleaks_stopword, gitleaks_allow_paths=args.gitleaks_allow_path,
+                   platform_tree=Path(args.platform_tree).resolve() if args.platform_tree else None,
+                   sbom=Path(args.sbom) if args.sbom else None)
+
+
 def _scan_inputs(args: argparse.Namespace, ap: argparse.ArgumentParser) -> tuple[list[str] | None, list, tuple]:
-    """(tools, policy, exceptions) from the scan arguments; a tool outside the profile is a usage error."""
+    """(tools, policy, exceptions) from the scan arguments; a tool outside the profile is a usage error, as are
+    the box-mode flags _check_box_mode refuses."""
     from .exceptions import load_all
     from .tools import profile_tools
 
@@ -202,6 +244,7 @@ def _scan_inputs(args: argparse.Namespace, ap: argparse.ArgumentParser) -> tuple
         profile_tools(args.profile, tools)
     except ValueError as exc:
         ap.error(str(exc))
+    _check_box_mode(args, ap)
     policy = []
     if args.policy:
         from .policy import load_policy
@@ -255,7 +298,7 @@ def _cmd_scan(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
     tools, policy, exceptions = _scan_inputs(args, ap)
     try:
         result = scan(Path(args.path), tools=tools, policy=policy, severity_floor=args.severity_floor, exceptions=exceptions,
-                      profile=args.profile, on_tool_done=_progress if args.progress else None)
+                      profile=args.profile, on_tool_done=_progress if args.progress else None, box=_box_mode(args))
     except NoFilesError as exc:
         print(f"codescan: {exc}", file=sys.stderr)
         return 2

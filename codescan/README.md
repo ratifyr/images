@@ -21,7 +21,8 @@ it runs while code is being written. That is why bandit has a venv of its own.
 codescan scan <path> [--format json|sarif|md|html] [--out FILE] [--profile default|ratifyr] [--tools a,b]
                      [--policy scan-policy.json] [--severity-floor medium] [--health-floor N]
                      [--exceptions osv-scanner.toml ...] [--semgrep-rule-timeout 30] [--progress]
-                     [--sarif FILE] [--md FILE] [--badge FILE] [--badges DIR]
+                     [--sarif FILE] [--md FILE] [--badge FILE] [--badges DIR] [--sbom FILE]
+                     [--gitleaks-stopword X ...] [--gitleaks-allow-path REGEX ...] [--platform-tree DIR]
 codescan tools [--profile P] | version | selftest | smoke [dir] [--record] | badge <result.json> [--dir DIR]
 codescan mcp [--root /src]
 ```
@@ -84,6 +85,30 @@ docker run --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan scan --for
 GitHub Action: `uses: ratifyr/images/codescan@<ref>` (see `action.yml`; one `docker run`, writes JSON,
 SARIF, Markdown into the step summary, and the badge JSON files; `health-floor` gates on the score).
 
+**Box mode.** ratifyr runs `codescan scan --profile ratifyr --format json` in its scan box and keeps its own
+baseline, gate and scan policy, so the JSON result also carries:
+
+- `raw_findings`: every finding after deduplication and the `--exceptions`, before the Code Health filter
+  (non-application paths, advisory and licence findings, risk-accepted ones) and before any `--policy`;
+  entries have the fields of `findings` entries, in the same order (worst first). `findings` is unchanged:
+  the Code Health set.
+- `direct_dependencies`: the sorted package names the tree's `package-lock.json` files declare in their root
+  entry (`dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`), or `null`. As in
+  ratifyr, the lockfiles are read only when a licence finding needs them, so no licence finding means `null`.
+
+and takes these flags:
+
+| flag | what it does |
+|---|---|
+| `--sbom FILE` | writes syft's SBOM (CycloneDX JSON, syft's own bytes) to FILE when syft ran clean; otherwise no file |
+| `--gitleaks-stopword X` | gitleaks never reports a secret containing the literal text X (repeatable) |
+| `--gitleaks-allow-path REGEX` | gitleaks skips paths matching REGEX (repeatable); both join the generated config that extends gitleaks' default one; an entry with a single quote or a line break is a usage error |
+| `--platform-tree DIR` | semgrep-platform scans DIR instead of the scanned folder (ratifyr's unfiltered copy of the commit); only with `--profile ratifyr`, else a usage error (exit 2) |
+
+`AIDW_TRIVY_DB_DIR` moves trivy's database (default `/opt/ratifyr/data/trivy`) as `AIDW_OSV_DB_DIR` moves
+osv-scanner's; the recorded `db_version` follows it. `codescan.settings.RATIFYR_TUNED` maps every setting
+ratifyr tunes to the environment variable it passes (`docker exec -e`).
+
 ## This is the source of the scan and the report
 
 codescan holds the generic part of ratifyr's Code Health scan and its Code Health report, and ratifyr
@@ -123,7 +148,8 @@ measured at semgrep 1.189.0 on the smoke fixture, its rules, ids and finding key
 Settings the agent reads from Org Settings are environment variables here, with the agent's defaults:
 `LIZARD_MAX_CCN` (20), `LIZARD_HIGH_CCN` (25), `QUALITY_MAX_DUPLICATION_PERCENT` (3.0),
 `DOC_COVERAGE_MIN_PERCENT` (50), `AIDW_DEV_DEPENDENCY_GROUPS`, `SECURITY_SEVERITY_FLOOR` (medium),
-`AIDW_SCAN_POLICY_MAX_SCOPES` (50), `CODESCAN_TOOL_TIMEOUT_SECONDS` (1800).
+`AIDW_SCAN_POLICY_MAX_SCOPES` (50), `CODESCAN_TOOL_TIMEOUT_SECONDS` (1800), and the data folders
+`AIDW_OSV_DB_DIR`, `AIDW_TRIVY_DB_DIR`, `AIDW_SEMGREP_RULES_DIR` (`settings.py` lists every one).
 
 ## Pins
 
