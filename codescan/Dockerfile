@@ -49,6 +49,8 @@ COPY tools.lock.json /lock.json
 # it; the default profile's general pass names each vendored pack instead of this directory
 # (tools.vendored_rule_packs).
 COPY codescan/semgrep-platform/aidw-platform/*.yaml codescan/semgrep-platform/NOTICE /out/opt/ratifyr/codescan/semgrep-rules/aidw-platform/
+# Its `semgrep --test` fixtures, outside semgrep-rules so no scan loads them: the selftest runs them.
+COPY codescan/semgrep-platform/tests/ /out/opt/ratifyr/codescan/semgrep-platform-tests/
 RUN set -eux; R=/out/opt/ratifyr/codescan/semgrep-rules; mkdir -p "$R" /out/licenses; : > "$R/MANIFEST"; \
     for key in $(jq -r '.rule_packs | keys[]' /lock.json); do \
       url="$(jq -r ".rule_packs[\"$key\"].package" /lock.json)"; sha="$(jq -r ".rule_packs[\"$key\"].currentDigest" /lock.json)"; \
@@ -182,6 +184,7 @@ COPY --from=scanbase /opt/ratifyr/data/trivy /opt/ratifyr/data/trivy
 COPY --from=fetch /out/opt/ratifyr/tools /opt/ratifyr/tools
 COPY --from=osvdb /out/opt/ratifyr/data/osv /opt/ratifyr/data/osv
 COPY --from=rules /out/opt/ratifyr/codescan/semgrep-rules /opt/ratifyr/codescan/semgrep-rules
+COPY --from=rules /out/opt/ratifyr/codescan/semgrep-platform-tests /opt/ratifyr/codescan/semgrep-platform-tests
 COPY --from=pytools /opt/ratifyr/codescan/venv /opt/ratifyr/codescan/venv
 COPY --from=pytools /opt/ratifyr/codescan/bandit /opt/ratifyr/codescan/bandit
 COPY --from=nodetools /opt/ratifyr/codescan/lint /opt/ratifyr/codescan/lint

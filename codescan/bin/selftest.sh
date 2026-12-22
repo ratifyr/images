@@ -47,6 +47,13 @@ t="$(mktemp -d)"; echo "x = 1" > "$t/a.py"
 "$C/bin/codescan" scan "$t" --profile ratifyr --tools semgrep-platform --out "$t/r.json" >/dev/null 2>&1; rc=$?
 [ -s "$P/NOTICE" ] && [ "$rc" = "0" ] && ok "platform rule pack at $P" || bad "platform rule pack at $P: scan exit $rc, $(grep -o '"notes": "[^"]*' "$t/r.json" 2>/dev/null | head -1)"
 rm -rf "$t"
+# The pack's own rule tests: every ruleid/ok annotation in its fixtures, against the semgrep this image ships.
+# semgrep --test exits 0 when it finds no tests at all, so the pass line itself is required.
+t="$(mktemp -d)"
+HOME="$t" "$C/venv/bin/semgrep" --test --metrics off --config "$P" "$C/semgrep-platform-tests" > "$t/out" 2>&1 \
+  && grep -q "All tests passed" "$t/out" && ok "platform rule tests: $(grep -m1 -o '[0-9]*/[0-9]*' "$t/out")" \
+  || bad "platform rule tests: $(grep -m1 -i -E 'fail|no unit tests' "$t/out")"
+rm -rf "$t"
 [ "$(readlink -f /usr/local/bin/node)" = "$C/node/bin/node" ] && ok "node at /usr/local/bin/node" || bad "/usr/local/bin/node is not codescan's node"
 [ "$(readlink -f /usr/local/bin/bandit)" = "$C/bandit/bin/bandit" ] && ok "bandit at /usr/local/bin/bandit" || bad "/usr/local/bin/bandit is not codescan's bandit"
 [ -x "$C/bandit/bin/bandit" ] && [ ! -e "$C/venv/bin/bandit" ] && ok "bandit in its own venv only" || bad "bandit is not (only) in $C/bandit"

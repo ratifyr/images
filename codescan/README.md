@@ -127,7 +127,7 @@ codescan 1.2.0, as `--profile ratifyr`.
 | `scores.py`, `report.py` | the Code Health report: rows, top issues, scan-policy and scan-data blocks |
 | `rules.py`, `sast_parsers.py` | stdlib-only leaves (bypass and platform-artifact rules, SAST parsers) that ratifyr's workspace copies |
 | `design_static_checks.py`, `wcag_contrast.py`, `unhandled_subscribe.py` | stdlib-only first-party checks, run by file (`python -I`); `design_static_checks.py` is ratifyr's Stop hook module, byte for byte |
-| `../semgrep-platform/` | ratifyr's platform rule pack (MIT, see its NOTICE; its `semgrep --test` fixtures stay in ratifyr); the image bakes it at `/opt/ratifyr/codescan/semgrep-rules/aidw-platform` |
+| `../semgrep-platform/` | ratifyr's platform rule pack (MIT, see its NOTICE; its `semgrep --test` fixtures in `tests/`, which `codescan selftest` runs); the image bakes it at `/opt/ratifyr/codescan/semgrep-rules/aidw-platform` and the fixtures at `/opt/ratifyr/codescan/semgrep-platform-tests` |
 | `policy.py`, `exceptions.py` | scan policy, documented exceptions |
 | `settings.py` | every tunable and install path; ratifyr binds its live config (`settings.bind`) |
 | `scan.py`, `tools.py`, `mcp_server.py`, `__main__.py` | running the scanners in a container, the MCP server, the CLI |

@@ -48,7 +48,7 @@ jobs:
         run: |
           mkdir scan-src
           git archive HEAD | tar -x -C scan-src
-          excluded="codescan/smoke/vuln scanbase/smoke/vuln"
+          excluded="codescan/smoke/vuln scanbase/smoke/vuln codescan/semgrep-platform/tests"
           for d in $excluded; do rm -rf "scan-src/$d"; done
           { echo "### Scan scope"; echo "Left out (known findings on purpose, the L1 smoke contract):"
             for d in $excluded; do echo "- $d"; done; } >> "$GITHUB_STEP_SUMMARY"
