@@ -287,7 +287,7 @@ def _hash_seed_checks() -> list[str]:
     from . import report
 
     # Both packages' parent directories: one in the image's venv, two in a checkout (src, ../report/src).
-    root = os.pathsep.join(dict.fromkeys(str(Path(m.__file__).resolve().parent.parent) for m in (report, ratifyr_report)))
+    root = os.pathsep.join(dict.fromkeys(str(Path(str(m.__file__)).resolve().parent.parent) for m in (report, ratifyr_report)))
     digests = {
         subprocess.run([sys.executable, "-c", "from codescan.report import _demo_digest; print(_demo_digest())"],
                        env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": root}, capture_output=True, text=True,
