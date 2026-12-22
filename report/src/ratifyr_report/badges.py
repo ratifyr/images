@@ -1,6 +1,8 @@
-"""Badges for scan results, as shields.io endpoint JSON (https://shields.io/badges/endpoint-badge): one
-status badge per scanner (passed, N gating, or incomplete) and one score badge per score, every one
-labelled self-reported. codescan and appscan write them; ratifyr writes them for generated repos.
+"""Badges for scan results, as shields.io endpoint JSON (https://shields.io/badges/endpoint-badge) and as
+the same badge drawn in SVG: one status badge per scanner (passed, N gating, or incomplete) and one score
+badge per score, every one labelled self-reported. codescan and appscan write them; ratifyr writes them for
+generated repos. The SVG is for private repositories: shields.io cannot read their files, while GitHub shows
+an image committed to the repository to everyone who may read it.
 
 Self-check: `PYTHONPATH=src python -m ratifyr_report.badges`.
 """
@@ -15,6 +17,14 @@ from typing import Any
 from .report_text import round_half_up
 
 SELF_REPORTED = "self-reported"
+# shields.io's named colours (the ones score_color and status_badge use), as hex.
+COLORS = {"brightgreen": "#4c1", "green": "#97ca00", "yellowgreen": "#a4a61d", "yellow": "#dfb317",
+          "orange": "#fe7d37", "red": "#e05d44", "lightgrey": "#9f9f9f"}
+# Verdana 11px advance widths, as shields.io measures badge text: the narrow and wide characters by name,
+# every other one by kind. ponytail: a coarse table; shields' full width table if a badge's text ever clips.
+_WIDTHS = {" ": 3.9, "f": 3.9, "i": 3.1, "j": 3.4, "l": 3.1, "r": 4.7, "t": 4.3, ".": 4.0, ",": 4.0, ":": 4.0,
+           ";": 4.0, "'": 4.0, "!": 4.0, "|": 4.0, "(": 4.0, ")": 4.0, "[": 4.0, "]": 4.0, "/": 4.9,
+           "m": 10.7, "w": 8.9, "M": 9.9, "W": 11.0, "@": 11.0, "%": 12.0}
 
 
 def score_color(score: float) -> str:
@@ -47,17 +57,47 @@ def score_badge(label: str, score: float | None) -> dict[str, Any]:
     return endpoint(label, f"{value}/100 · {SELF_REPORTED}", score_color(value))
 
 
+def _text_width(text: str) -> float:
+    """The text's width in Verdana 11px."""
+    return sum(_WIDTHS.get(c) or (7.0 if c.isdigit() else 7.5 if c.isupper() else 6.6) for c in text)
+
+
+def _xml(text: str) -> str:
+    """XML text in pure ASCII: markup escaped, anything else as a character reference."""
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return "".join(c if c.isascii() else f"&#{ord(c)};" for c in text)
+
+
+def svg_badge(badge: Mapping[str, Any]) -> str:
+    """An endpoint badge drawn as shields.io draws it (flat: the label on grey, the message on its colour)."""
+    label, message = str(badge["label"]), str(badge["message"])
+    color = COLORS.get(str(badge.get("color")), COLORS["lightgrey"])
+    lw, mw = round(_text_width(label)) + 10, round(_text_width(message)) + 10
+    w, title, lab, msg = lw + mw, _xml(f"{label}: {message}"), _xml(label), _xml(message)
+    texts = "".join(f'<text x="{x:g}" y="15" fill="#010101" fill-opacity=".3">{s}</text><text x="{x:g}" y="14">{s}</text>'
+                    for x, s in ((lw / 2, lab), (lw + mw / 2, msg)))
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="20" role="img" aria-label="{title}">'
+            f'<title>{title}</title><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" '
+            f'stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient><clipPath id="r"><rect width="{w}" '
+            f'height="20" rx="3" fill="#fff"/></clipPath><g clip-path="url(#r)"><rect width="{lw}" height="20" fill="#555"/>'
+            f'<rect x="{lw}" width="{mw}" height="20" fill="{color}"/><rect width="{w}" height="20" fill="url(#s)"/></g>'
+            f'<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">'
+            f"{texts}</g></svg>\n")
+
+
 def write_badges(directory: str | Path, badges: Mapping[str, Mapping[str, Any]]) -> None:
-    """Write each badge as `<name>.json` into `directory` (created when missing)."""
+    """Write each badge as `<name>.json` and `<name>.svg` into `directory` (created when missing)."""
     d = Path(directory)
     d.mkdir(parents=True, exist_ok=True)
     for name, badge in badges.items():
         (d / f"{name}.json").write_text(json.dumps(badge) + "\n", encoding="utf-8")
+        (d / f"{name}.svg").write_text(svg_badge(badge), encoding="ascii")
 
 
 def _demo() -> None:
-    """Self-check: the colour floors, the three status cases, rounding, unmeasured, and the files."""
+    """Self-check: the colour floors, the three status cases, rounding, unmeasured, the SVG, and the files."""
     import tempfile
+    from xml.etree import ElementTree  # parses this module's own output only
 
     assert [score_color(s) for s in (100, 90, 89.9, 80, 70, 60, 40, 39)] == [
         "brightgreen", "brightgreen", "green", "green", "yellowgreen", "yellow", "orange", "red"]
@@ -70,6 +110,13 @@ def _demo() -> None:
         write_badges(Path(d) / "b", {"x": endpoint("x", "y", "red")})
         assert (Path(d) / "b" / "x.json").read_text(encoding="utf-8") == (
             '{"schemaVersion": 1, "label": "x", "message": "y", "color": "red"}\n')
+        assert (Path(d) / "b" / "x.svg").read_text(encoding="ascii") == svg_badge(endpoint("x", "y", "red"))
+    svg = svg_badge(score_badge("code health", 87))
+    assert svg.isascii() and "87/100 &#183; self-reported" in svg and 'fill="#97ca00"' in svg
+    assert ElementTree.fromstring(svg).get("width") == "212"  # 64.1 + 127.8 px of text, 5 px padding each side
+    evil = svg_badge(endpoint("<script>", 'a"&b', "chartreuse"))  # repo text never becomes markup; unknown colour grey
+    assert "<script>" not in evil and "&lt;script&gt;" in evil and "a&quot;&amp;b" in evil and COLORS["lightgrey"] in evil
+    ElementTree.fromstring(evil)
     print("badges self-check: ok")
 
 

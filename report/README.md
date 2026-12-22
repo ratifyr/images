@@ -9,7 +9,7 @@ them keeps a copy.
 |---|---|
 | `page.py`, `templates/` | the page shell, CSS and CSP, header and footer, gauges and score bar, category views and evidence blocks, the Jinja environment (`environment(*loaders)` adds a scanner's own templates) |
 | `scores.py` | the generic scoring parts: `Row`, `Category`, `row`, `blend`, `score_category`, `category` |
-| `badges.py` | shields.io endpoint JSON badges: `status_badge`, `score_badge`, `write_badges` |
+| `badges.py` | badges as shields.io endpoint JSON and as SVG (for private repositories): `status_badge`, `score_badge`, `svg_badge`, `write_badges` |
 | `report_text.py`, `redaction.py` | cleaning, clipping and secret redaction of untrusted text |
 | `sarif.py`, `severity.py` | SARIF 2.1.0 output, severity names and ranks |
 

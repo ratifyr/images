@@ -43,7 +43,7 @@ outputs:
     description: Path of the shields.io endpoint JSON (self-reported).
     value: ${{ steps.scan.outputs.badge }}
   badges:
-    description: Directory of every badge JSON (codescan, health, security, maintainability, complexity, duplication).
+    description: Directory of every badge, as shields.io JSON and as SVG (codescan, health, security, maintainability, complexity, duplication).
     value: ${{ steps.scan.outputs.badges }}
   health-score:
     description: The Code Health score (0-100), empty when unmeasured.

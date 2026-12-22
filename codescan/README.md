@@ -54,7 +54,8 @@ per size, by severity), maintainability (findings, blended with Python docstring
 redistributed. `--badges DIR` writes `codescan.json`, `health.json` and one badge per leg
 (`security.json`, `maintainability.json`, `complexity.json`, `duplication.json`); publish them where
 shields.io can read them (a `badges` branch, Pages) and show them with
-`https://img.shields.io/endpoint?url=<raw URL of the JSON>`.
+`https://img.shields.io/endpoint?url=<raw URL of the JSON>`. Each also comes as an `.svg` of the same badge,
+for a private repository: shields.io cannot read its files, but GitHub shows an image committed to it.
 
 ```
 docker run --rm --network none -v .://src:ro ghcr.io/ratifyr/codescan scan --format md
