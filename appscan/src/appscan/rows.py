@@ -376,6 +376,12 @@ def _demo_app_scan() -> None:
     many = {**_SCAN, "alerts": [_alert(str(n), "x", "High", f"/{n}") for n in range(6)]}
     assert app_scan_category({**result, "zap": many})["rows"][2]["score"] == 0, "floored at 0"
     assert app_scan_category({**result, "zap": {**_SCAN, "boot": "development"}})["rows"][2]["score"] == 100, "dev boot: never blocking"
+    _demo_app_scan_gaps(ran, result)
+
+
+def _demo_app_scan_gaps(ran: dict[str, Any], result: dict[str, Any]) -> None:
+    """An incomplete DAST is not measured; a check not run is n/a and its weight goes to the rest; a check that
+    ran without a record is not measured; no check at all is n/a."""
     cut = app_scan_category({**result, "zap": {**_SCAN, "status": "incomplete"}})
     assert cut["rows"][2]["status"] == NOT_MEASURED and cut["score"] is None and cut["status"] == NOT_MEASURED, cut
     skipped = {**ran, "zap": {"status": "skipped"}, "routes_signed_out": {"status": "not_applicable"}}

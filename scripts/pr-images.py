@@ -99,6 +99,7 @@ def selftest() -> None:
                 "rule_packs": {"a": "1"}}
 
         def bump(**kw: str) -> dict:
+            """The lock with these tools at these versions."""
             return {**lock, "tools": {**lock["tools"], **{k: {"version": v} for k, v in kw.items()}}}
 
         assert plan(root, ["codescan/requirements.txt"], {}, {}) == ["codescan"]

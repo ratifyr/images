@@ -210,6 +210,7 @@ def _contained(src: Path, paths: Sequence[str]) -> list[str]:
     base = os.path.realpath(src)
 
     def inside(p: str) -> bool:
+        """`p` resolves to itself under `base`: no symlink on its way."""
         return os.path.realpath(os.path.join(base, p)) == os.path.join(base, *p.split("/"))
 
     with ThreadPoolExecutor(IO_WORKERS) as pool:
@@ -413,6 +414,7 @@ def _without(root: Path, dest: Path, drop: Sequence[str]) -> Path:
         return root
 
     def link(a: str, b: str) -> None:
+        """Hard-link `a` as `b`, copying it where a link is refused."""
         try:
             os.link(a, b)
         except OSError:

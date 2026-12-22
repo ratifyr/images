@@ -272,6 +272,7 @@ def main(directory: str, record: bool = False) -> int:
 def _demo() -> None:
     """Self-check of record and check (no scan): exact counts hold exactly, ZAP's only as floors."""
     def obs(zap_count: int, zap_gating: int, ui: int) -> dict[str, Any]:
+        """An observed run: ZAP's count and gating, and `ui` blocking UI findings."""
         zap = {"status": "ok", "count": zap_count, "gating": zap_gating, "rule_ids": ["10020", "10036"],
                "gating_rule_ids": ["10020"]}
         return {"exit": 1, "gating": zap_gating + ui, "checks": {

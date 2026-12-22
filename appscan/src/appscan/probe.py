@@ -564,8 +564,6 @@ class _Batch:
 def _demo_probe_batch() -> None:
     """probe_batch: one curl per probe (an argv, no shell), one `status final` back each, in order; a probe
     with no answer reads 0; unanswered probes are re-probed once with `retry`; one budget for the batch."""
-    from unittest import mock
-
     queues = {
         "GET http://127.0.0.1:3000/": ["200 http://127.0.0.1:3000/"],
         "POST http://127.0.0.1:5000/api/notes": ["401 http://127.0.0.1:5000/api/notes"],
@@ -587,6 +585,14 @@ def _demo_probe_batch() -> None:
     assert _arg(first, "-w") == "%{http_code} %{url_effective}" and "-X" not in first and _arg(first, "--max-redirs") == "5"
     assert _arg(batch.calls[1]["argv"], "-X") == "POST"
     assert all(0 < (c["timeout"] or 0) <= settings.AIDW_ROUTE_PROBE_BATCH_SECONDS for c in batch.calls), "the budget bounds each"
+    _demo_probe_budget()
+
+
+def _demo_probe_budget() -> None:
+    """One budget for the batch (a probe past it reads 0, never run); no retry without `retry`; a curl that
+    cannot start raises; an empty batch runs nothing; an unreadable answer reads 0; which hosts are local."""
+    from unittest import mock
+
     clock = [0.0]
 
     def slow(argv: Sequence[str], **_kw: Any) -> Ran:
@@ -609,6 +615,11 @@ def _demo_probe_batch() -> None:
     except RuntimeError:
         pass
     assert probe_batch(_Batch(None), [], timeout=15) == [], "empty batch: no curl"
+    _demo_local_hosts()
+
+
+def _demo_local_hosts() -> None:
+    """An unreadable answer reads 0; loopback names are local, host.docker.internal and look-alikes are not."""
     assert _answer("garbage", "http://u") == (0, "http://u") and _answer("", "http://u") == (0, "http://u")
     assert is_local_host("127.0.0.2") and is_local_host("::1") and is_local_host("localhost")
     assert not is_local_host("host.docker.internal") and not is_local_host("10.0.0.1") and not is_local_host("localhost.evil.com")
@@ -692,32 +703,38 @@ def _demo_check_auth_plumbing() -> None:
     assert plumbed["anonymous_routes"] == ["/public"]
 
 
+def _demo_check(answer: str, run: Any = None) -> dict[str, Any]:
+    """check_auth over two protected routes with every probe answered the same way."""
+    return check_auth(run or _Batch(lambda _m, _u: answer), "t", base="http://localhost:3000",
+                      routes=["/orders", "/admin"], api_routes=[], service_urls=[], anonymous_routes=[])
+
+
 def _demo_check_auth_evidence() -> None:
-    """A pass needs a route proven protected; an error fails; the development boot retries once; the cap and
-    timeout have code floors; the default cap probes a large app whole; a dead probe is recorded, masked."""
-    from unittest import mock
-
-    def check(answer: str, run: Any = None) -> dict[str, Any]:
-        """check_auth over two protected routes with every probe answered the same way."""
-        return check_auth(run or _Batch(lambda _m, _u: answer), "t", base="http://localhost:3000",
-                          routes=["/orders", "/admin"], api_routes=[], service_urls=[], anonymous_routes=[])
-
-    lost = check("404 http://127.0.0.1:3000/x")
+    """A pass needs a route proven protected; an error fails; the development boot retries once."""
+    lost = _demo_check("404 http://127.0.0.1:3000/x")
     assert not lost["passed"] and "no route was proven protected" in lost["feedback"]
-    shell = check("200 http://127.0.0.1:3000/")
+    shell = _demo_check("200 http://127.0.0.1:3000/")
     assert shell["spa_shell"] and not shell["passed"] and "no route was proven protected" in shell["feedback"]
-    guarded = check("401 http://127.0.0.1:3000/x")
+    guarded = _demo_check("401 http://127.0.0.1:3000/x")
     assert guarded["passed"] and guarded["feedback"] == "auth enforcement verified on 2 probe(s)", guarded["feedback"]
-    crashed = check("500 http://127.0.0.1:3000/x")
+    crashed = _demo_check("500 http://127.0.0.1:3000/x")
     assert not crashed["passed"] and "/orders answered 500 signed out" in crashed["feedback"]
     assert "before its handler runs" in crashed["feedback"]
-    assert "/orders ended in a redirect loop signed out" in check("302 http://127.0.0.1:3000/x")["feedback"]
+    assert "/orders ended in a redirect loop signed out" in _demo_check("302 http://127.0.0.1:3000/x")["feedback"]
     twice = _Batch(lambda _m, _u: "000 http://127.0.0.1:3000/x")
-    check("", twice)
+    _demo_check("", twice)
     assert len(twice.calls) == 6, "every probe (the catch-all and two routes), then one retry of each unanswered"
+    _demo_check_auth_caps()
+    _demo_check_auth_dead()
+
+
+def _demo_check_auth_caps() -> None:
+    """The cap and timeout have code floors; the default cap probes a large app whole; a lower cap is reported."""
+    from unittest import mock
+
     floored_run = _Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x")
     with mock.patch.dict(os.environ, {"AIDW_AUTH_GATE_MAX_PROBES": "1", "AIDW_AUTH_GATE_CURL_TIMEOUT_SECONDS": "1"}):
-        floored = check("", floored_run)
+        floored = _demo_check("", floored_run)
     assert floored["passed"] and floored["dropped_over_cap"] == 0 and floored["probed"] == 2, floored
     assert _arg(floored_run.calls[-1]["argv"], "--max-time") == "15"
     many = check_auth(_Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x"), "t", base="http://localhost:3000",
@@ -727,6 +744,10 @@ def _demo_check_auth_evidence() -> None:
         capped = check_auth(_Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x"), "t", base="http://localhost:3000",
                             routes=[f"/p{i}" for i in range(50)], api_routes=[], service_urls=[], anonymous_routes=[])
     assert (capped["probed"], capped["dropped_over_cap"]) == (41, 9) and "9 probe(s) dropped over the 41 cap" in capped["feedback"]
+
+
+def _demo_check_auth_dead() -> None:
+    """A probe that could not run is recorded as such, its error masked."""
     redaction.register_secrets("t-dead", "SECRET-VALUE-1")
 
     def dead(argv: Sequence[str], **_kw: Any) -> Ran:
@@ -769,6 +790,11 @@ def _demo_verdicts() -> None:
     partial = {(r["origin"], r["path"]): r["verdict"] for r in verdicts(
         [row(api, "api", "/rules", "rule", 404), row(api, "api", "/boom", "spec", 503)], judge_missing=False)}
     assert partial == {(api, "/rules"): "absent", (api, "/boom"): "error"}, partial
+    _demo_feedback(judged)
+
+
+def _demo_feedback(judged: list[dict[str, Any]]) -> None:
+    """The feedback text: one line per blocking route, the cap's "more", the logs at the end."""
     text = feedback([r for r in judged if r["verdict"] in BLOCKING], 5, ["log of x:\nboom"])
     assert "/rules answered 404 on every tier" in text and text.count("/rules") == 1, text
     assert "/boom on the ui tier (http://127.0.0.1:3000) answered 500" in text, text

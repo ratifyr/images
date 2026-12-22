@@ -143,6 +143,7 @@ def _s01_dedup(ctx: SimpleNamespace) -> None:
 
     # trivy names the package by purl, osv-scanner by ecosystem and name: still one issue.
     def _py(tool: str, package: dict[str, str]) -> Finding:
+        """The PyYAML advisory as `tool` reports it, naming the package its own way."""
         return replace(_vuln(tool, "CVE-2020-14343", "pyyaml", "critical"), file="requirements.txt", package=package)
     trivy_py = _py("trivy", {"ecosystem": "pip", "name": "PyYAML", "version": "5.3", "purl": "pkg:pypi/pyyaml@5.3"})
     osv_py = _py("osv-scanner", {"ecosystem": "PyPI", "name": "pyyaml", "version": "5.3"})

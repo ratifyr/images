@@ -321,14 +321,19 @@ def _demo_canonical() -> None:
 
 def _demo_route_matches() -> None:
     """route_matches: concrete paths, then pattern coverage (covered only when every path the pattern names is)."""
-    import time
-
     assert route_matches("/orders/{}", "/orders/123") and not route_matches("/orders/{}", "/orders")
     assert not route_matches("/orders/{}", "/orders/1/2") and route_matches("/orders/[id]", "/Orders/7?x=1")
     assert route_matches("/docs/{**}", "/docs") and route_matches("/docs/{**}", "/docs/a/b")
     assert route_matches("/shop/{?}", "/shop") and route_matches("/shop/{?}", "/shop/a") and not route_matches("/shop/{?}", "/shop/a/b")
     assert route_matches("/Orders", "/orders") and route_matches("/", "/") and not route_matches("/", "/x")
     assert route_matches("/a/{**}/edit", "/a/x/y/edit") and not route_matches("/a/{**}/edit", "/a/x/y")
+    _demo_pattern_coverage()
+
+
+def _demo_pattern_coverage() -> None:
+    """A pattern covers another only when every path the other names matches it; memoized."""
+    import time
+
     for wide, narrow in (("/orders/{**}", "/orders/{}"), ("/orders/{**}", "/orders/{?}"), ("/orders/{?}", "/orders/{}")):
         assert route_matches(wide, narrow) and not route_matches(narrow, wide), (wide, narrow)
     assert route_matches("/x/{?}", "/x/{?}") and route_matches("/a/{**}", "/a/b/{?}") and not route_matches("/a/b", "/a/{}")

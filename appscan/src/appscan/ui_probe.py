@@ -156,6 +156,18 @@ def _run_probe(run: Runner, masked: Any, payload: dict[str, Any]) -> tuple[Ran, 
     return ran, probe_output(masked(ran.stdout or ""))
 
 
+def _measured(output: dict[str, Any], viewports: list[dict[str, Any]]) -> dict[str, Any]:
+    """The record's status, reason and measured fields from the probe's report over `viewports`. Pure."""
+    findings = [f for f in output.get("findings") or [] if isinstance(f, dict)]
+    blocking = [f for f in findings if f.get("severity") == "blocking"]
+    advisory = [f for f in findings if f.get("severity") != "blocking"]
+    status, reason = probe_status(output, blocking)
+    return {"status": status, "reason": reason, "blocking": blocking, "advisory": advisory,
+            "errors": [str(e) for e in output.get("errors") or []],
+            "viewports": probe_viewports(viewports, output.get("viewportsChecked") or {}, blocking, advisory),
+            "routes_checked": int(output.get("routesChecked") or 0)}
+
+
 def measure_ui_probe(run: Runner, scan_id: str, *, base: str, routes: list[str],
                      storage_states: Mapping[str, dict[str, Any]] | None = None, landed: dict[str, str] | None = None,
                      touched: Iterable[str] = (), design: dict[str, Any] | None = None,
@@ -190,13 +202,7 @@ def measure_ui_probe(run: Runner, scan_id: str, *, base: str, routes: list[str],
         detail = truncate_middle(masked(f"{ran.stdout or ''}{ran.stderr or ''}"), settings.E2E_BOOT_FAILURE_LOG_HEAD_CHARS,
                                  settings.E2E_BOOT_FAILURE_LOG_TAIL_CHARS)
         return record("not_measured", f"the UI probe printed no report (exit {ran.returncode}): {detail}")
-    findings = [f for f in output.get("findings") or [] if isinstance(f, dict)]
-    blocking = [f for f in findings if f.get("severity") == "blocking"]
-    advisory = [f for f in findings if f.get("severity") != "blocking"]
-    status, reason = probe_status(output, blocking)
-    return record(status, reason, blocking=blocking, advisory=advisory, errors=[str(e) for e in output.get("errors") or []],
-                  viewports=probe_viewports(payload["viewports"], output.get("viewportsChecked") or {}, blocking, advisory),
-                  routes_checked=int(output.get("routesChecked") or 0))
+    return record(**_measured(output, payload["viewports"]))
 
 
 # ---- self-check ----

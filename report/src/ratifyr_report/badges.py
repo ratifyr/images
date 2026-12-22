@@ -124,13 +124,17 @@ def _balanced(markup: str) -> bool:
     ok = [True]
 
     class _Tags(HTMLParser):
+        """Matches each end tag against the open ones."""
+
         def handle_starttag(self, tag: str, attrs: Any) -> None:
+            """An open tag."""
             stack.append(tag)
 
         def handle_startendtag(self, tag: str, attrs: Any) -> None:
-            pass
+            """A self-closing tag: nothing to match."""
 
         def handle_endtag(self, tag: str) -> None:
+            """An end tag must close the innermost open one."""
             ok[0] = ok[0] and bool(stack) and stack.pop() == tag
 
     _Tags().feed(markup)
