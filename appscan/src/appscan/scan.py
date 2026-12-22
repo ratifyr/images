@@ -106,24 +106,43 @@ def zap_mode(urls: list[str], *, active: bool, allow_remote: bool) -> str:
 
 # ---- the document, worked out ----
 
+SECRET_MIN_CHARS = 8  # a shorter cookie or storage value (en-US, true, dark) is masked nowhere
+
+
+def _secret_like(value: str) -> bool:
+    """Whether one cookie or storage value is worth masking: SECRET_MIN_CHARS or more, and not a URL or a
+    number (an `apiBase` of http://127.0.0.1:3101 or a timestamp would otherwise blank real result data)."""
+    text = value.strip()
+    return len(text) >= SECRET_MIN_CHARS and "://" not in text and not text.lstrip("-").replace(".", "", 1).isdigit()
+
+
 def _state_values(state: Mapping[str, Any]) -> list[str]:
-    """A storage state's cookie and localStorage values."""
+    """A storage state's cookie and localStorage values that look like credentials (_secret_like)."""
     out = [str(c.get("value")) for c in state.get("cookies") or [] if isinstance(c, dict)]
-    return out + [str(i.get("value")) for o in state.get("origins") or [] if isinstance(o, dict)
-                  for i in o.get("localStorage") or [] if isinstance(i, dict)]
+    out += [str(i.get("value")) for o in state.get("origins") or [] if isinstance(o, dict)
+            for i in o.get("localStorage") or [] if isinstance(i, dict)]
+    return [v for v in out if _secret_like(v)]
+
+
+def _bearer_values(given: str) -> list[str]:
+    """A bearer credential's values: the token alone (a 'Bearer ' written in front of it removed), the header
+    value, and the text as given."""
+    token = re.sub(r"(?i)^bearer\s+", "", given.strip())
+    return [token, f"Bearer {token}", given]
 
 
 def secret_values(doc: Mapping[str, Any]) -> list[str]:
     """Every credential value in the document: bearer tokens (bare and as the header), cookie headers and each
-    cookie's value, and the storage states' cookie and localStorage values."""
+    cookie's credential-like value, and the storage states' credential-like cookie and localStorage values."""
     out: list[str] = []
     for credential in doc["credentials"]:
         if "bearer" in credential:
-            out += [credential["bearer"], f"Bearer {credential['bearer']}"]
+            out += _bearer_values(credential["bearer"])
         if "cookie" in credential:
-            out += [credential["cookie"], *(p.split("=", 1)[1] for p in credential["cookie"].split(";") if "=" in p)]
+            out += [credential["cookie"], *(p.split("=", 1)[1] for p in credential["cookie"].split(";")
+                                            if "=" in p and _secret_like(p.split("=", 1)[1]))]
         out += _state_values(credential.get("storage_state") or {})
-    return [v.strip() for v in out if v and v.strip()]
+    return list(dict.fromkeys(v.strip() for v in out if v and v.strip()))
 
 
 def _credential(doc: Mapping[str, Any], tier: str) -> dict[str, str] | None:
@@ -294,10 +313,12 @@ def _check_lighthouse(s: Scan) -> tuple[str, Any, str]:
 
 
 def _check_ui(s: Scan) -> tuple[str, Any, str]:
-    """The responsive and brand probe over the pages, each signed-in one under the path it lands on."""
+    """The responsive and brand probe over the pages, each signed-in one under the path it lands on (its own path
+    when it lands on an excluded one, which the probe then never opens)."""
     routes, states = _browser_routes(s)
     landed = ui_probe.landed_routes(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states, public=s.anonymous,
                                     ignore_tls_errors=s.local_tls)
+    landed = {route: path for route, path in landed.items() if not _excluded(path, s.doc["exclude"])}
     record = ui_probe.measure_ui_probe(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states, landed=landed,
                                        touched=s.touched, design=s.doc["design"], ignore_tls_errors=s.local_tls)
     return ("failed" if record["status"] == "not_measured" else "ok"), record, record["reason"]
@@ -311,6 +332,8 @@ def _not_applicable(check: str, s: Scan) -> str:
     """Why `check` has nothing to check here, or ""."""
     if check in ("lighthouse", "ui") and not any(t["tier"] == "ui" for t in s.targets):
         return "no ui target"
+    if check in ("lighthouse", "ui") and not _browser_routes(s)[0]:
+        return "no page to open: the sign-in pages have no saved session and no page is anonymous"
     guarded = [p for p in [*s.pages, *(split_method(a)[1] for a in s.apis)] if not matches_patterns(p, s.anonymous)]
     if check == "routes_signed_out" and (not s.doc["routes"] or not guarded):
         return "no route that needs sign-in was given (routes, anonymous)"
@@ -691,10 +714,22 @@ def _demo_routes() -> None:
     assert bare.pages == ["/"] and bare.seeds == [{"path": "/", "source": "launch"}] and bare.touched == {"/"}, bare
     assert bare.targets[0]["credential"] == {"kind": "cookie", "header_value": "a=bbbb"} and bare.idp_port == 9400
     assert _not_applicable("routes_signed_out", bare) and not _not_applicable("routes_signed_out", s)
+    assert not _not_applicable("lighthouse", bare), "a saved session: its pages open"
+    assert s.local_tls and bare.local_tls, "loopback targets and IdP: the browsers may skip certificate checks"
+
+
+def _demo_gaps() -> None:
+    """Nothing to check: no ui target, or an IdP with no saved session and no anonymous page."""
+    locked = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}],
+                                    "identity": {"idp_origin": "https://localhost:9400"}}), runners.local, "s", None, True)
+    assert _not_applicable("ui", locked).startswith("no page to open"), "never a failed check"
     api_only = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000", "tier": "api"}]}),
                      runners.local, "s", None, True)
     assert _not_applicable("lighthouse", api_only) == "no ui target" and api_only.pages == []
-    assert s.local_tls and bare.local_tls, "loopback targets and IdP: the browsers may skip certificate checks"
+
+
+def _demo_tls() -> None:
+    """The browsers keep certificate checks on unless every host (targets, IdP, a session's cookies) is here."""
     for targets, identity in (([{"url": "https://staging.example.com"}], {}),
                               ([{"url": "http://127.0.0.1:3000"}], {"idp_origin": "https://login.example.com"})):
         far = _scan(scan_input.load({"schema_version": 1, "targets": targets, "identity": identity}),
@@ -720,6 +755,13 @@ def _demo_personas() -> None:
     routes, states = _browser_routes(s)
     assert routes == ["/", "/admin", "/about"] and states == {"/": reader, "/admin": admin}, states
     assert {"admin-aaaa", "reader-aaaa", _BEARER_VALUE} <= set(secret_values(doc))
+    pairs = [{"name": "apiBase", "value": "http://127.0.0.1:3101"}, {"name": "lang", "value": "en-US"},
+             {"name": "at", "value": "1734567890123"}, {"name": "t", "value": "token-value-aaaa"}]
+    noisy = scan_input.load(_demo_doc(routes=[], credentials=[
+        {"cookie": "theme=dark; sid=session-value-aaaa", "storage_state": {"origins": [{"origin": "x", "localStorage": pairs}]}},
+        {"tier": "api", "bearer": "Bearer eyJtoken-aaaa"}]))
+    assert secret_values(noisy) == ["theme=dark; sid=session-value-aaaa", "session-value-aaaa", "token-value-aaaa",
+                                    "eyJtoken-aaaa", "Bearer eyJtoken-aaaa"], "credentials, not every stored value"
 
 
 def _demo_excluded() -> None:
@@ -802,6 +844,15 @@ def _demo_real_checks() -> None:
     assert "passive scan" in remote["checks"]["zap"]["reason"], remote["checks"]
 
 
+def _demo_fenced_landing() -> None:
+    """A signed-in page that lands on an excluded path goes into the UI probe as itself: the excluded one is
+    never opened."""
+    fenced = _App(lands={"/notes/1": "/admin/home"})
+    run(_demo_doc(exclude=["/admin/**"], checks=["ui"]), runner=fenced, now=_DEMO_NOW)
+    fenced_paths = [r["path"] for r in json.loads(fenced.stdin["ui-probe.mjs"] or b"{}")["routes"]]
+    assert fenced_paths == ["/notes/1", "/about"], ("an excluded landing is never opened", fenced_paths)
+
+
 def _demo() -> None:
     """Self-check: the runs, the deadline, safety, the document worked out, and the real checks."""
     _demo_runs()
@@ -810,9 +861,12 @@ def _demo() -> None:
     _demo_overrides()
     _demo_safety()
     _demo_routes()
+    _demo_gaps()
+    _demo_tls()
     _demo_personas()
     _demo_excluded()
     _demo_real_checks()
+    _demo_fenced_landing()
     print("scan self-check: ok")
 
 

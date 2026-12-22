@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +118,27 @@ def _credentials(args: argparse.Namespace, targets: list[Any]) -> list[dict[str,
     return found
 
 
+def _route_key(route: Any) -> Any:
+    """What makes two routes the same route: path and method."""
+    return (route.get("path"), str(route.get("method") or "GET").upper()) if isinstance(route, dict) else route
+
+
+def _add_routes(doc: dict[str, Any], extra: Any) -> None:
+    """--routes on top of the document: its anonymous and exclude paths added to the document's, its routes
+    after the document's; each once, the document's own entry (with its credential and touched) kept."""
+    extra = {"routes": extra} if isinstance(extra, list) else extra
+    if not isinstance(extra, dict):
+        raise InputError("--routes: must be a JSON list of routes, or an object with routes, anonymous and exclude")
+    for key in ("routes", "anonymous", "exclude"):
+        if key not in extra:
+            continue
+        if not isinstance(extra[key], list):
+            raise InputError(f"--routes: {key} must be a list")
+        given = list(doc.get(key) or [])
+        seen = {json.dumps(_route_key(x), sort_keys=True) for x in given}
+        doc[key] = given + [x for x in extra[key] if json.dumps(_route_key(x), sort_keys=True) not in seen]
+
+
 def _doc(args: argparse.Namespace) -> dict[str, Any]:
     """The input document from the scan arguments: --input as given, or one built from the targets; --routes,
     --checks and the credential flags go on top."""
@@ -127,9 +149,7 @@ def _doc(args: argparse.Namespace) -> dict[str, Any]:
     else:
         doc = {"schema_version": 1, "targets": _targets(args)}
     if args.routes:
-        extra = _json(args.routes)
-        keys = ("routes", "anonymous", "exclude")
-        doc.update({"routes": extra} if isinstance(extra, list) else {k: extra[k] for k in keys if k in extra})
+        _add_routes(doc, _json(args.routes))
     if args.checks:
         doc["checks"] = [c.strip() for c in args.checks.split(",") if c.strip()]
     if args.header or args.storage_state:
@@ -241,6 +261,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"appscan: {exc}", file=sys.stderr)
     except OSError as exc:
         print(f"appscan: {exc.filename or ''}: {exc.strerror or exc}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 -- a fault is an incomplete scan (2), never "blocking findings" (1)
+        where = traceback.extract_tb(exc.__traceback__)[-1]  # its text could hold a value: only where it broke
+        print(f"appscan: internal error {type(exc).__name__} at {Path(where.filename).name}:{where.lineno}",
+              file=sys.stderr)
     return 2
 
 
@@ -299,6 +323,23 @@ def _demo_flags(work: Path) -> None:
     for args, want in refusals:
         code, out, err = _call(["scan", *args])
         assert code == 2 and want in err and "planted-header" not in err, (args, code, err)
+    _demo_routes(work)
+
+
+def _demo_routes(work: Path) -> None:
+    """--routes adds to the input document: its own excludes, anonymous paths and route options kept."""
+    given, extra = work / "given.json", work / "extra.json"
+    given.write_text(json.dumps({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3100"}],
+                                 "routes": [{"path": "/admin/reset", "credential": None}], "anonymous": ["/"],
+                                 "exclude": ["/admin/**", "/signout"]}), encoding="utf-8")
+    extra.write_text(json.dumps({"routes": [{"path": "/admin/reset", "method": "get"}, {"path": "/x"}],
+                                 "anonymous": ["/about", "/"], "exclude": ["/signout"]}), encoding="utf-8")
+    doc = _doc(_parser().parse_args(["scan", "--input", str(given), "--routes", str(extra)]))
+    assert doc["exclude"] == ["/admin/**", "/signout"] and doc["anonymous"] == ["/", "/about"], doc
+    assert doc["routes"] == [{"path": "/admin/reset", "credential": None}, {"path": "/x"}], doc["routes"]
+    extra.write_text(json.dumps({"exclude": "/admin"}), encoding="utf-8")
+    code, _, err = _call(["scan", "--input", str(given), "--routes", str(extra)])
+    assert code == 2 and "--routes: exclude must be a list" in err, err
 
 
 def _demo_other(work: Path) -> None:
@@ -320,6 +361,9 @@ def _demo_other(work: Path) -> None:
     result.write_text(json.dumps(report._demo_result()), encoding="utf-8")
     assert _call(["badge", str(result), "--dir", str(work / "badges")])[0] == 0
     assert len(list((work / "badges").iterdir())) == 12, "six badges, JSON and SVG"
+    result.write_text("[1]", encoding="utf-8")
+    code, _, err = _call(["badge", str(result), "--dir", str(work / "badges")])
+    assert code == 2 and "appscan: internal error" in err, ("a fault exits 2, never 1", code, err)
     in_image = report.MANIFEST.is_file()
     assert report.VERSION in _call(["version"])[1] or in_image
     assert _call(["tools"])[0] == (0 if in_image else 2)
