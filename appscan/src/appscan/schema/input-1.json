@@ -63,7 +63,15 @@
         "tier": {"enum": ["ui", "api"]},
         "cookie": {"type": "string", "minLength": 1, "description": "The whole Cookie header value: name=value; name2=value2."},
         "bearer": {"type": "string", "minLength": 1, "description": "The token sent as Authorization: Bearer."},
-        "storage_state": {"type": "object", "description": "A Playwright storage state, for the browser checks."}
+        "storage_state": {"$ref": "#/$defs/storage_state"}
+      }
+    },
+    "storage_state": {
+      "type": "object",
+      "description": "A Playwright storage state (browserContext.storageState()), for the browser checks.",
+      "properties": {
+        "cookies": {"type": "array", "items": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "value": {"type": "string"}, "domain": {"type": "string"}, "path": {"type": "string"}}}},
+        "origins": {"type": "array", "items": {"type": "object", "properties": {"origin": {"type": "string"}, "localStorage": {"type": "array", "items": {"type": "object", "required": ["name", "value"], "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}}}}}
       }
     },
     "minutes": {"type": "integer", "minimum": 1, "maximum": 120},

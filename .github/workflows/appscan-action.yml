@@ -71,7 +71,7 @@ jobs:
             || bad "result: $(jq -c '.summary' "$JSON" 2>&1 | head -c 600)"
           jq -e '[.checks[].status] | all(. == "ok")' "$JSON" > /dev/null || bad "checks: $(jq -c '.checks' "$JSON" 2>&1 | head -c 600)"
           jq -e '.runs[0].tool.driver.name == "appscan"' "$SARIF" > /dev/null || bad "SARIF: no appscan run in $SARIF"
-          [ -s "$MD" ] && grep -q '^# appscan: http://127.0.0.1:' "$MD" || bad "Markdown: $(head -c 300 "$MD" 2>&1)"
+          [ -s "$MD" ] && grep -q '^# appscan: http://localhost:' "$MD" || bad "Markdown: $(head -c 300 "$MD" 2>&1)"
           [ "$(find "$BADGES" -name '*.json' | wc -l)" = 6 ] && [ "$(find "$BADGES" -name '*.svg' | wc -l)" = 6 ] \
             || bad "badges: $(ls "$BADGES" 2>&1 | tr '\n' ' ')"
           [ "$SCORE" = "$(jq -r '.summary.score' "$JSON")" ] || bad "score output $SCORE"

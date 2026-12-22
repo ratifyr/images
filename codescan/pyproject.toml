@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = ["jinja2>=3.1", "ratifyr-report"]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.30"]
+mcp = ["mcp>=1.30,<2"]  # mcp 2 renamed FastMCP (MCPServer); move with the code
 
 [build-system]
 # No upper bound: a uv whose own version satisfies this builds the package itself, with nothing to download;

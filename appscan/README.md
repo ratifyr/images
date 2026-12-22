@@ -148,6 +148,7 @@ Next.js web app on a .NET API:
   origin a browser opens `web` at (`http://localhost:<port>`): use it where the app compares an origin, such
   as a CORS origin or `AUTH_URL`. `port_env` names the variable the process reads its port from
   (`port_format` shapes the value).
+- `env` names are variable names (letters, digits and `_`, not a digit first).
 - `depends_on` starts another process first. `ready` is the path (and status) that means "started"; without
   it, any answer at `/` will do. `primary` marks the target scanned first.
 - `config` names settings the app needs at startup. They come from the environment, never from this file;
@@ -170,7 +171,9 @@ sh .appscan/stop.sh
 The script runs from the top of the repository. It builds each process, starts each one in the background on
 its own port (3100, 3101, … ; `--port-base` changes that), waits up to 180 seconds for each to answer
 (`APPSCAN_READY_SECONDS`), then writes `.appscan/targets.json` for `scan --targets` and `.appscan/stop.sh`.
-Logs go to `.appscan/logs`. `APPSCAN_STATE` and `APPSCAN_OUT` move the state and build folders.
+A `ui` process is scanned at its browser origin (`http://localhost:<port>`), an `api` process at
+`http://127.0.0.1:<port>`. Each process runs in a process group of its own (`setsid`, where the runner has it),
+so `stop.sh` stops everything it started. Logs go to `.appscan/logs`. `APPSCAN_STATE` and `APPSCAN_OUT` move the state and build folders.
 
 ## Reports
 

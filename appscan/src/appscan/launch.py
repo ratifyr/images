@@ -89,9 +89,12 @@ def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int]
 
 
 def targets(steps: Sequence[Step]) -> dict[str, Any]:
-    """The scan targets the steps start (`appscan scan --targets`), the primary process first."""
+    """The scan targets the steps start (`appscan scan --targets`), the primary process first. A ui process is
+    scanned at its browser-facing origin ({origin:x}: the one its CORS lists, AUTH_URL and saved sessions name),
+    an api process at its URL."""
     ranked = sorted(steps, key=lambda s: not s["primary"])
-    return {"targets": [{"name": s["name"], "url": s["url"], "tier": s["tier"],
+    return {"targets": [{"name": s["name"], "url": origin(s["port"]) if s["tier"] == "ui" else s["url"],
+                         "tier": s["tier"],
                          **({"openapi": s["openapi"]} if s["openapi"] else {})} for s in ranked]}
 
 
@@ -118,8 +121,10 @@ _HEAD = r"""#!/bin/sh
 # process answers, then writes $APPSCAN_STATE/targets.json (for `appscan scan --targets`) and
 # $APPSCAN_STATE/stop.sh. Logs go to $APPSCAN_STATE/logs. Run it from the repository root.
 set -eu
-set -m
 root=$(pwd)
+# setsid makes each process the leader of a process group of its own, so stop.sh stops all it started.
+detach=
+if command -v setsid > /dev/null 2>&1; then detach=setsid; fi
 if [ -z "${{APPSCAN_STATE:-}}" ]; then APPSCAN_STATE=.appscan; fi
 if [ -z "${{APPSCAN_OUT:-}}" ]; then APPSCAN_OUT={out}; fi
 case $APPSCAN_STATE in /*) ;; *) APPSCAN_STATE="$root/$APPSCAN_STATE" ;; esac
@@ -130,7 +135,7 @@ mkdir -p "$state/logs" "$APPSCAN_OUT"
 : > "$state/pids"
 cat > "$state/stop.sh" <<'STOP'
 #!/bin/sh
-# Stops what `appscan launch` started: each process's whole process group.
+# Stops what `appscan launch` started: each process's whole process group (the process alone without setsid).
 state=$(cd "$(dirname "$0")" && pwd)
 [ -f "$state/pids" ] || exit 0
 while read -r pid; do
@@ -180,7 +185,7 @@ def _start(step: Step) -> list[str]:
     env = "".join(f" {_sh(f'{k}={v}')}" for k, v in step["env"].items())
     status = step["ready"]["status"]
     return [f"echo {shlex.quote(f'appscan: starting {name} on port {port}')} >&2",
-            f"(cd {_sh(step['cwd'])} && exec env{env} sh -c {_sh(step['start'])})"
+            f"(cd {_sh(step['cwd'])} && exec $detach env --{env} sh -c {_sh(step['start'])})"
             f' > "$state/logs/{name}.log" 2>&1 < /dev/null &',
             "pid=$!",
             'echo "$pid" >> "$state/pids"',
@@ -249,7 +254,10 @@ def _demo() -> None:
         assert want in script, want
     assert script.index("building api") < script.index("building web") < script.index("starting api")
     body = script.split("<<'TARGETS'\n")[1].split("\nTARGETS")[0]
-    assert json.loads(body)["targets"][0] == {"name": "web", "url": "http://127.0.0.1:3101", "tier": "ui"}
+    assert json.loads(body)["targets"] == [{"name": "web", "url": "http://localhost:3101", "tier": "ui"},
+                                           {"name": "api", "url": "http://127.0.0.1:3100", "tier": "api",
+                                            "openapi": "/swagger/v1/swagger.json"}], "ui at its origin"
+    assert "exec $detach env -- API_BASE_URL=" in script and "set -m" not in script, "own group; no option"
     sh = shutil.which("sh")
     if sh is None:
         print("launch self-check: no sh here, `sh -n` skipped")

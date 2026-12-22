@@ -206,18 +206,33 @@ def _encoded(char: str) -> str:
     return f"(?:{re.escape(char)}|{'|'.join(codes)})"
 
 
-def _exclude_regex(path: object) -> str:
+def _path_regex(path: str) -> str:
+    """A URL path as a regex body: each '/' raw or %2F, each unreserved character raw or percent-encoded in
+    either case, anything else as itself."""
+    return "".join(_SLASH if c == "/" else _encoded(c) if _UNRESERVED_SEGMENT.fullmatch(c) else re.escape(c)
+                   for c in path)
+
+
+def _exclude_regex(path: object, base: str = "") -> str:
     """One excluded path (an exact path, or a `/*` or `/**` prefix, route_model's grammar) as a context
-    exclusion: that path and everything under it, any case, each character raw or percent-encoded. A segment
-    must be unreserved characters only, so the path and the URL ZAP sees (always encoded) cannot differ:
-    input.load validates with this very function, so what passes is what ZAP enforces."""
+    exclusion: that path below `base` (a target's base path, as '/app'; '' at the root) and everything under
+    it, any case, each character raw or percent-encoded. A segment must be unreserved characters only, so the
+    path and the URL ZAP sees (always encoded) cannot differ: input.load validates with this very function, so
+    what passes is what ZAP enforces."""
     stem = path.removesuffix("/**").removesuffix("/*") if isinstance(path, str) else ""
     segments = stem.rstrip("/").split("/")[1:]
     if not stem.startswith("/") or not segments or not all(_UNRESERVED_SEGMENT.fullmatch(s) for s in segments):
         raise ValueError(f"exclude path {path!r} must be a path below '/' of letters, digits and . _ ~ - "
                          "only, optionally ending in /* or /**")
-    body = "".join(_SLASH + "".join(map(_encoded, segment)) for segment in segments)
+    body = _path_regex(base + "/" + "/".join(segments))
     return f"^{_ANY_ORIGIN}(?i:{body})(?:(?:/|%2[Ff]|[;?#]).*)?$"
+
+
+def _bases(targets: Iterable[ZapTarget]) -> list[str]:
+    """The base paths the targets sit at ('' for the root, always first; '/app' for http://h/app/): a route
+    path, and so an excluded one, is below its target's base."""
+    found = {urlsplit(str(t.get("base_url") or "")).path.rstrip("/") for t in targets}
+    return [""] + sorted(found - {""})
 
 
 def _origin(url: object) -> str | None:
@@ -316,7 +331,8 @@ def build_plan(
     - `seeds` are absolute GET URLs; one outside every target's origin is dropped.
     - `filters` are admin rows (`{rule_id, path, reason}`); a malformed one is dropped (usable_filters).
     - `exclude_paths` are the platform's auth plumbing routes (P18), kept out of the signed-in pass.
-    - `user_exclude` are the caller's paths the scan never requests: kept out of BOTH passes.
+    - `user_exclude` are the caller's paths the scan never requests: kept out of BOTH passes, at the root and
+      below each target's base path.
     - The report lands at `<report_dir>/<report_name>.json`; with a signed-in pass, the anonymous
       pass's report first at `<report_name>-anonymous.json`; the site tree last at `<report_name>-sites.yaml`.
 
@@ -327,7 +343,7 @@ def build_plan(
         raise ValueError("a ZAP plan needs at least one target")
     every = list(credentials)
     signed_in = [origin for origin, credential in credentials.items() if credential]
-    never = [_exclude_regex(path) for path in user_exclude]
+    never = [_exclude_regex(path, base) for path in user_exclude for base in _bases(targets)]
     exclude = [_exclude_regex(path) for path in exclude_paths] + never
     # Keep each auth-gated origin's bare root out of the ANONYMOUS pass: its unauthenticated response
     # is a 307 to the sign-in page, which ZAP flags 10038/10020 ("status 307, expected 200") -- a
@@ -552,26 +568,43 @@ def _demo() -> None:
             for url in (web + "/api/authors", web + "/signouts", web + "/dashboard", web + "/", web + "/x/signout",
                         web + "/%73ignouts", web + "/sign%20out"):
                 assert not any(re.fullmatch(rx, url) for rx in excluded), url
-            for bad in ("/", "/*", "/**", "", "signout", "/a/*/b", None, "/a b", "/a%20b", "/a//b", "/a@b", "/é"):
-                try:
-                    plan_for(exclude=[bad])
-                except ValueError:
-                    continue
-                raise AssertionError(f"exclude path {bad!r} accepted")
+            _s02_bad_paths_refused()
             assert "excludePaths" not in str(plan_for(plan_targets=[targets[2]], exclude=plumbing)["env"]), "no signed-in pass"
-            # The caller's own exclusions reach BOTH passes, with a credential or without, and drop their seeds.
-            for plan_targets in (targets, [targets[2]]):
-                mine = build_plan(plan_targets, [svc + "/admin/x", svc + "/ok"], [], False, "/r", "zap-report",
-                                  plumbing, user_exclude=["/admin/**"])
-                assert all(any(re.fullmatch(rx, svc + "/Admin/x") for rx in c["excludePaths"])
-                           for c in mine["env"]["contexts"]), mine["env"]["contexts"]
-                asked = [r["url"] for j in mine["jobs"] if j["type"] == "requestor" for r in j["requests"]]
-                assert svc + "/ok" in asked and svc + "/admin/x" not in asked, asked
+            _s02_user_exclusions()
 
             # One credential per site: each rule full-matches its own origin (port included) and nothing else.
             rules = jobs[replacer]["rules"]
             assert [(r["matchString"], r["replacementString"]) for r in rules] == [("Cookie", cookie), ("Authorization", bearer)]
         return _s02_signed_in_plumbing_excluded()
+
+    def _s02_bad_paths_refused() -> None:
+        """Self-check: an exclude path ZAP could not enforce as written is refused."""
+        for path in ("/", "/*", "/**", "", "signout", "/a/*/b", None, "/a b", "/a%20b", "/a//b", "/a@b", "/é"):
+            try:
+                plan_for(exclude=[path])
+            except ValueError:
+                continue
+            raise AssertionError(f"exclude path {path!r} accepted")
+
+    def _s02_user_exclusions() -> None:
+        """Self-check: the caller's own exclusions reach BOTH passes, with a credential or without, and drop
+        their seeds; under a target with a base path, below that path too (where its routes are)."""
+        for plan_targets in (targets, [targets[2]]):
+            mine = build_plan(plan_targets, [svc + "/admin/x", svc + "/ok"], [], False, "/r", "zap-report",
+                              plumbing, user_exclude=["/admin/**"])
+            assert all(any(re.fullmatch(rx, svc + "/Admin/x") for rx in c["excludePaths"])
+                       for c in mine["env"]["contexts"]), mine["env"]["contexts"]
+            asked = [r["url"] for j in mine["jobs"] if j["type"] == "requestor" for r in j["requests"]]
+            assert svc + "/ok" in asked and svc + "/admin/x" not in asked, asked
+        mounted = build_plan([{"base_url": svc + "/app", "credential": None}], [svc + "/app/admin/x", svc + "/app/ok"],
+                             [], False, "/r", "zap-report", [], user_exclude=["/admin/**"])
+        never = mounted["env"]["contexts"][0]["excludePaths"]
+        for url, out in ((svc + "/app/admin/users", True), (svc + "/APP/%61dmin", True), (svc + "/admin/x", True),
+                         (svc + "/app/ok", False), (svc + "/app/administer", False)):
+            assert any(re.fullmatch(rx, url) for rx in never) is out, (url, never)
+        asked = [r["url"] for j in mounted["jobs"] if j["type"] == "requestor" for r in j["requests"]]
+        assert asked == [svc + "/app/ok"], asked
+
     _s02_p18_the_plumbing_routes_are()
     def _s03_repeating_a_target_with_the() -> None:
         """Self-check that each credential's replacer rule matches only its own origin, and that malformed

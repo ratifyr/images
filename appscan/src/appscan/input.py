@@ -25,7 +25,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import settings
-from .zap_plan import _exclude_regex, filter_pattern_problem
+from .zap_plan import _exclude_regex, _origin, filter_pattern_problem
 
 # The run order: ZAP last, so its active scan never writes to the app before the browser checks measure it.
 CHECKS = ("routes_signed_out", "routes", "lighthouse", "ui", "zap")
@@ -226,17 +226,35 @@ def _path_rules(doc: Mapping[str, Any]) -> list[str]:
     return found
 
 
+def _default_targets(doc: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The targets, each named, tiered and without a trailing slash."""
+    return [{"name": t.get("name") or f"target-{i + 1}", "url": t["url"].rstrip("/"), "tier": t.get("tier", "ui"),
+             **{k: t[k] for k in ("openapi", "framework") if k in t}} for i, t in enumerate(doc["targets"])]
+
+
+def _default_routes(doc: Mapping[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The routes, each with a tier (ui when a ui target is scanned), access, roles, source and an upper-case
+    method."""
+    route_tier = "ui" if any(t["tier"] == "ui" for t in targets) else "api"
+    return [{"tier": route_tier, "access": None, "roles": [], "source": None, **r,
+             "method": str(r.get("method") or "GET").upper()} for r in doc.get("routes") or []]
+
+
+def _identity(doc: Mapping[str, Any]) -> dict[str, str]:
+    """The identity block, its idp_origin cut to the canonical scheme://host[:port] (a given path, trailing
+    slash or upper-case host would never match the URL a redirect lands on)."""
+    identity = {"idp_origin": "", "ca_pem": "", **(doc.get("identity") or {})}
+    identity["idp_origin"] = _origin(identity["idp_origin"]) or identity["idp_origin"]
+    return identity
+
+
 def _defaults(doc: Mapping[str, Any]) -> dict[str, Any]:
     """A valid document with every default filled in."""
-    targets = [{"name": t.get("name") or f"target-{i + 1}", "url": t["url"].rstrip("/"), "tier": t.get("tier", "ui"),
-                **{k: t[k] for k in ("openapi", "framework") if k in t}} for i, t in enumerate(doc["targets"])]
-    route_tier = "ui" if any(t["tier"] == "ui" for t in targets) else "api"
-    routes = [{"tier": route_tier, "access": None, "roles": [], "source": None, **r,
-               "method": str(r.get("method") or "GET").upper()} for r in doc.get("routes") or []]
+    targets = _default_targets(doc)
     return {
-        "schema_version": 1, "targets": targets, "routes": routes,
+        "schema_version": 1, "targets": targets, "routes": _default_routes(doc, targets),
         "anonymous": list(doc.get("anonymous") or []), "exclude": list(doc.get("exclude") or []),
-        "identity": {"idp_origin": "", "ca_pem": "", **(doc.get("identity") or {})},
+        "identity": _identity(doc),
         "credentials": [{"tier": "ui", **c} for c in doc.get("credentials") or []],
         "design": doc.get("design") or None,
         "checks": [c for c in CHECKS if c in doc.get("checks", CHECKS)],
@@ -330,6 +348,8 @@ def _demo() -> None:
                  "routes": [{"path": "/x", "method": "post"}]})
     assert bare["targets"] == [{"name": "target-1", "url": "https://staging.example.com", "tier": "ui"}], bare
     assert bare["checks"] == ["ui", "zap"] and bare["routes"][0]["method"] == "POST" and bare["identity"]["idp_origin"] == ""
+    slashed = load({**_example(), "identity": {"idp_origin": "https://Login.example.com:8443/tenant/"}})
+    assert slashed["identity"]["idp_origin"] == "https://login.example.com:8443", "an origin, never a path"
     view = settings_view(doc)
     assert view.LIGHTHOUSE_BLOCKING_AUDITS == frozenset({"color-contrast"}) and view.AIDW_ZAP_SPIDER_MINUTES == 2, "a named field wins"
     assert (view.E2E_ROUTES_MAX, view.AIDW_ZAP_LOG_TAIL_CHARS, view.APP_SCAN_WEIGHT_DAST, view.LIGHTHOUSE_A11Y_MIN) == (5, 800, 0.5, 90)
@@ -350,6 +370,11 @@ def _demo() -> None:
         ({**example, "credentials": [{"cookie": "session=demo-cookie-aaaa", "bearer": "demo-bearer-aaaa"}]},
          "credentials[0]: holds both cookie and bearer"),
         ({**example, "credentials": [{"tier": "api"}]}, "credentials[0]: holds no cookie, bearer or storage_state"),
+        ({**example, "credentials": [{"storage_state": {"cookies": 5}}]}, "credentials[0].storage_state.cookies: must be array"),
+        ({**example, "credentials": [{"storage_state": {"cookies": ["a"]}}]},
+         "credentials[0].storage_state.cookies[0]: must be object"),
+        ({**example, "credentials": [{"storage_state": {"origins": [{"origin": "http://h", "localStorage": 7}]}}]},
+         "credentials[0].storage_state.origins[0].localStorage: must be array"),
         ({**example, "credentials": [{"cookie": "a=demo-1"}, {"cookie": "a=demo-2"}]}, "the ui tier has 2: name each one"),
         ({**example, "credentials": [{"name": "a", "cookie": "a=demo-1"}, {"name": "a", "cookie": "a=demo-2"}]},
          "the name 'a' is used twice on the ui tier"),
