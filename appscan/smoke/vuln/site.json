@@ -1,0 +1,6 @@
+{
+ "about": "The vulnerable twin: /account answers signed out, no security header, light grey text, a 900px box.",
+ "routes": {"/": "index.html", "/wide": "wide.html", "/account": "account.html", "/site.css": "site.css"},
+ "status": {},
+ "headers": {}
+}

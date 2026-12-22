@@ -447,6 +447,96 @@
         "type": "nuget-repository",
         "note": "toolchain image; the major follows the newest .NET SDK (sdks.dotnet default). sha512 is NuGet's packageHash (catalog, published 2026-12-08); the Dockerfile checks the downloaded nupkg against it and installs from that file only."
       }
+    },
+    "zap": {
+      "version": "2.17.0",
+      "datasource": "github-releases",
+      "package": "zaproxy/zaproxy",
+      "extract_version": "^v(?<version>.*)$",
+      "url_template": "https://github.com/zaproxy/zaproxy/releases/download/v{version}/ZAP_{version}_Linux.tar.gz",
+      "sha256": {
+        "all": "efe799aaa3627db683b43f00c9c210aea0b75c00cc8f0a0f0434d12bb3ddde5a"
+      },
+      "license": "Apache-2.0",
+      "license_path": "license/ApacheLicense-2.0.txt",
+      "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "spdx_license_data": "ab9b0904b43db6f4b67431efd8821feb821f1c8b",
+      "spdx_license_sha256": {
+        "LGPL-2.1-only": "5749785c8bdefafcb5d798270ed0a967036fe2ca63dcedade1627565dfef81d2",
+        "EPL-1.0": "f3d8dc494be2e7ea9cd31ac2fb902e35dce7ff8181b9b30d05861b47c339cb25",
+        "CDDL-1.1": "b5bbb5ac38b5cb76862a7f410ca567e4b32d7c22f22622ebff10ba434827bb78",
+        "Classpath-exception-2.0": "f36ecd7d28dc3c49854d3908a3824696972aed34f5ffe426174f35fb03c5f194"
+      },
+      "signature": {
+        "type": "none",
+        "note": "appscan image. One platform-independent tarball; sha256 = the GitHub release asset digest = ZapVersions.xml's <core> Linux SHA-256 (both checked for 2.17.0 on 2026-11-23, again 2026-12-21). No upstream signature or checksums file, so lock-refresh.py cannot re-resolve it: a person moves sha256 with the version, and license-policy.json's ZAP rows (judged at this version) are re-judged before a new ZAP ships (renovate.json5: needs-human). The license texts ZAP bundles jars under but does not ship (LGPL-2.1, EPL-1.0, CDDL-1.1, Classpath exception) come from SPDX license-list-data at spdx_license_data, each sha256-checked."
+      }
+    },
+    "temurin-jre": {
+      "version": "21.0.13+9",
+      "datasource": "java-version",
+      "package": "java-jre",
+      "major": "21",
+      "url_template": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-{version_tag}/OpenJDK21U-jre_{arch_temurin}_linux_hotspot_{version_file}.tar.gz",
+      "arch_map": {
+        "amd64": "x64",
+        "arm64": "aarch64"
+      },
+      "sha256": {
+        "amd64": "a535a1df9c6284d9618872984e026ae0352d1f7e9e0605425c0e6114f47351dd",
+        "arm64": "b1734db7ade49c3f6acc6ae06233b8c2dd90e3e2f00f67000ae1c972aaa64d8c"
+      },
+      "source_url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-{version_tag}/OpenJDK21U-jdk-sources_{version_file}.tar.gz",
+      "license": "GPL-2.0-only WITH Classpath-exception-2.0",
+      "license_path": "legal/java.base/LICENSE",
+      "signature": {
+        "type": "none",
+        "note": "appscan image: ZAP's private JRE (never on PATH, no JAVA_HOME). {version_tag} is the version with + as %2B, {version_file} with + as _ (the Dockerfile substitutes them). sha256 per architecture from Adoptium's per-asset .sha256.txt (checked 2026-12-21). Adoptium also GPG-signs each asset; verify-upstream.sh has no GPG check. Renovate's java-version datasource moves the version (held to the 21 LTS major); a person moves both sha256 values and license-policy.json's version-pinned openjdk and jrt-fs exceptions with it (needs-human)."
+      }
+    },
+    "lighthouse": {
+      "version": "13.4.1",
+      "datasource": "npm",
+      "package": "lighthouse",
+      "sha512": "sha512-fDu8lt3QLK/lTqIxtp1HkzQNJ32rsFHhbadYOepcMZFLgA8oINhxutMbMv8XXnpTOvZ0TXCo4JCk1LDTWaRLnA==",
+      "license": "Apache-2.0",
+      "license_sha256": null,
+      "signature": {
+        "type": "npm-provenance"
+      },
+      "note": "appscan image: installed from appscan/node/package-lock.json (integrity-pinned, lighthouse's own dependencies nested under it, so js/lighthouse.mjs resolves lighthouse/node_modules/chrome-launcher); this entry mirrors that pin (the appscan selftest fails on a mismatch). The version ratifyr's sandbox pins (LIGHTHOUSE_VERSION)."
+    },
+    "playwright": {
+      "version": "1.64.1",
+      "datasource": "npm",
+      "package": "playwright",
+      "sha512": "sha512-HCrVhHr5QQuwYoswEUGTb7gGp522yflbv/ST8nF4sFWGuLjQCt17Q/EubpGGSNKYn1tsTCPZxqHhHCfVURu7UA==",
+      "license": "Apache-2.0",
+      "license_sha256": null,
+      "signature": {
+        "type": "npm-provenance"
+      },
+      "note": "appscan image: the library js/lighthouse.mjs and js/ui-probe.mjs drive the browser with (no browser download: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD, npm ci --ignore-scripts). Installed from appscan/node/package-lock.json; this entry mirrors it. Its browsers.json fixes chromium-headless-shell's version, so the two move together, by hand."
+    },
+    "chromium-headless-shell": {
+      "version": "156.0.8078.4",
+      "revision": "1248",
+      "url_template": "https://cdn.playwright.dev/builds/cft/{version}/{arch_cft}/chrome-headless-shell-{arch_cft}.zip",
+      "arch_map": {
+        "amd64": "linux64",
+        "arm64": "linux-arm64"
+      },
+      "sha256": {
+        "amd64": "c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20",
+        "arm64": "81ab9d4d3c301dc5fdfb6c541b9e6632b16fc819a6a854460f40a76fe2b2c476"
+      },
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE.headless_shell",
+      "license_sha256": "80253764cf5dde31aae6aa57ff29d460947d110f3eae31cb9cf208fb5ffcc089",
+      "signature": {
+        "type": "none",
+        "note": "appscan image. HASH ONLY: Playwright's CDN (the URL playwright-core 1.64.1 downloads for chromium-headless-shell revision 1248 on ubuntu26.04) publishes no checksum or signature, so sha256 was recorded by downloading each zip (2026-12-21). The amd64 zip is byte-identical to Google's Chrome for Testing build (storage.googleapis.com/chrome-for-testing-public/{version}/linux64/chrome-headless-shell-linux64.zip); the arm64 one is Playwright's own build. No datasource: Renovate never moves it; a person moves version, revision and both sha256 values in the playwright PR (from playwright-core's browsers.json), and lock-refresh.py leaves them alone. LICENSE.headless_shell carries Chromium's BSD-3-Clause and every bundled third-party license (ffmpeg is LGPL-2.1-or-later, statically linked)."
+      }
     }
   },
   "chisel_releases": {

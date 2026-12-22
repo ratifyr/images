@@ -1,0 +1,17 @@
+{
+ "about": "The clean twin: /account answers 401 signed out, the security headers ZAP looks for, dark text, a box that fits.",
+ "routes": {"/": "index.html", "/wide": "wide.html", "/account": "signin.html", "/site.css": "site.css"},
+ "status": {"/account": 401},
+ "server": "app",
+ "headers": {
+  "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'; object-src 'none'",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Cache-Control": "no-store"
+ }
+}

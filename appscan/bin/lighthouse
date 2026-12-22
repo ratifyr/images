@@ -1,0 +1,4 @@
+#!/bin/sh
+# Lighthouse's CLI from appscan's npm tree (appscan.lighthouse runs `lighthouse <url> ...` for a signed-out page).
+# The browser is CHROME_PATH (chrome-launcher reads it).
+exec /opt/ratifyr/appscan/node/bin/node /opt/ratifyr/appscan/node/lib/node_modules/lighthouse/cli/index.js "$@"

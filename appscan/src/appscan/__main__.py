@@ -77,8 +77,11 @@ def _parser() -> argparse.ArgumentParser:
     bd = sub.add_parser("badge", help="write every badge from a saved result")
     bd.add_argument("result")
     bd.add_argument("--dir", required=True)
-    for name in ("tools", "version", "selftest", "smoke"):
+    for name in ("tools", "version", "selftest"):
         sub.add_parser(name)
+    sm = sub.add_parser("smoke", help="scan the vulnerable and clean smoke apps and check the recorded expectations")
+    sm.add_argument("dir", nargs="?", default="/opt/ratifyr/appscan/smoke")
+    sm.add_argument("--record", action="store_true", help="print expectations from this real run instead of checking")
     sub.add_parser("mcp", help="the MCP server over stdio").add_argument(
         "--allow-host", action="append", default=[],
         help="a host the tools may scan besides localhost, 127.0.0.1, ::1 and host.docker.internal (repeatable)")
@@ -234,9 +237,13 @@ def _cmd_badge(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     """appscan's entry point (see the module docstring)."""
     args = _parser().parse_args(argv)
-    if args.cmd in IMAGE_ONLY:
+    if args.cmd in IMAGE_ONLY and not (args.cmd == "smoke" and report.MANIFEST.is_file()):
+        # In the image, bin/appscan runs `selftest` (bin/selftest.sh) before Python starts.
         print(f"appscan {args.cmd}: available in the image (ghcr.io/ratifyr/appscan)", file=sys.stderr)
         return 2
+    if args.cmd == "smoke":
+        from .smoke import main as smoke
+        return smoke(args.dir, record=args.record)
     commands = {"scan": _cmd_scan, "launch": _cmd_launch, "check-app": _cmd_check_app, "badge": _cmd_badge,
                 "tools": _cmd_info, "version": _cmd_info, "mcp": _cmd_mcp}
     try:

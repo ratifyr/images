@@ -1,0 +1,9 @@
+{
+  "name": "appscan-node-toolchain",
+  "private": true,
+  "description": "appscan's Node tools: Lighthouse (performance and accessibility) and the Playwright library js/lighthouse.mjs and js/ui-probe.mjs drive the image's chromium-headless-shell with. Exact versions = what ratifyr's agent sandbox image pins (LIGHTHOUSE_VERSION, PLAYWRIGHT_VERSION); playwright's version fixes the browser build (tools.lock.json chromium-headless-shell moves with it, by hand). package-lock.json pins every transitive package with its integrity hash.",
+  "dependencies": {
+    "lighthouse": "13.4.1",
+    "playwright": "1.64.1"
+  }
+}

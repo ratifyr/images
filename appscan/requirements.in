@@ -1,0 +1,9 @@
+# appscan's Python needs; requirements.txt is generated from this file with hashes for every wheel
+# (uv pip compile --universal --generate-hashes) and installed with --require-hashes --no-deps
+# --only-binary=:all:, so every transitive package is verified too. The appscan and ratifyr-report packages
+# themselves are copied into the venv's site-packages (appscan/Dockerfile), not installed from here.
+# jinja2: the App Scan report page (ratifyr_report.page). pyyaml: ZAP's site-tree export (zap_report).
+# mcp: `appscan mcp`, on the major codescan's MCP server runs (1.x); 1.30.0 fixes CVE-2026-115563.
+jinja2
+pyyaml
+mcp>=1.30.0,<2

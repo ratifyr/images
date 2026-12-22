@@ -51,10 +51,17 @@ def incomplete_reason(status: str, result: dict[str, Any], which: str, returncod
     return "the report was empty or cut off"
 
 
+# ZAP opens two listening sockets even with -cmd: its proxy and API (127.0.0.1:8080 by default, which would take
+# a port the app may need) and the OAST callback server (every interface by default). Both go to a free port on
+# loopback only; the image's selftest checks that nothing else listens.
+LOOPBACK_ONLY = ("-config", "network.localServers.mainProxy.address=127.0.0.1",
+                 "-config", "network.localServers.mainProxy.port=0", "-config", "oast.callback.localaddr=127.0.0.1")
+
+
 def command(home: str, plan_path: str) -> tuple[list[str], dict[str, str]]:
-    """ZAP's argv and extra environment: the image's ZAP with its private JRE, in `home`, headless, its JVM's
-    temporary files inside `home` too. Pure."""
-    argv = [f"{settings.ZAP_DIR}/zap.sh", "-cmd", "-dir", home, "-autorun", plan_path, "-silent",
+    """ZAP's argv and extra environment: the image's ZAP with its private JRE, in `home`, headless, listening on
+    loopback only (LOOPBACK_ONLY), its JVM's temporary files inside `home` too. Pure."""
+    argv = [f"{settings.ZAP_DIR}/zap.sh", "-cmd", "-dir", home, "-autorun", plan_path, "-silent", *LOOPBACK_ONLY,
             f"-Xmx{settings.AIDW_ZAP_JVM_HEAP_MB}m"]
     env = {"JAVA_HOME": f"{settings.ZAP_DIR}/jre",
            "JAVA_TOOL_OPTIONS": f"-XX:-UsePerfData -Djava.io.tmpdir={os.path.join(home, 'tmp')}"}
@@ -211,6 +218,7 @@ def _demo() -> None:
         out = run_zap(zap, "s-zap", targets=targets, seeds=seeds, filters=[], safe_methods_only=False, exclude=["/admin/**"])
         call = zap.calls[0]
         assert call["argv"][:3] == ["/opt/ratifyr/appscan/zap/zap.sh", "-cmd", "-dir"] and call["argv"][-1] == "-Xmx1024m", call
+        assert "oast.callback.localaddr=127.0.0.1" in call["argv"] and "network.localServers.mainProxy.port=0" in call["argv"]
         assert call["env"]["JAVA_HOME"] == "/opt/ratifyr/appscan/zap/jre" and call["tmp"] and call["timeout"] == 900, call
         assert os.name == "nt" or call["mode"] == 0o700, call
         assert not os.path.exists(call["home"]), "the home (plan, credential, reports) is removed"

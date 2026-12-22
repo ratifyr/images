@@ -194,14 +194,50 @@
       "matchFileNames": ["tools.lock.json"],
       "matchPackageNames": ["jscpd", "eslint"],
       "groupName": "codescan lint toolchain"
+    },
+    {
+      "description": "appscan's ZAP and its private Temurin JRE: the new sha256 (ZAP: the release asset's digest, with no checksums file for lock-refresh.py to read; the JRE: Adoptium's .sha256.txt per architecture) and license-policy.json's version-pinned openjdk and jrt-fs exceptions with their Temurin -sources URL move by hand. The build's checksum check and the license gate fail the PR until they do (as ratifyr's sandbox rule did).",
+      "matchFileNames": ["tools.lock.json"],
+      "matchPackageNames": ["zaproxy/zaproxy", "java-jre"],
+      "minimumReleaseAge": "7 days",
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
+    },
+    {
+      "description": "ZAP's JRE stays on the Temurin LTS major tools.lock.json's temurin-jre names.",
+      "matchPackageNames": ["java-jre"],
+      "allowedVersions": "/^21\\./"
+    },
+    {
+      "description": "appscan's Node toolchain (appscan/node/package-lock.json: lighthouse and playwright) moves as one PR with the versions tools.lock.json mirrors. playwright pins the chromium-headless-shell build in tools.lock.json (no datasource: version, revision and both zips' sha256 by hand), so these wait for a person.",
+      "matchFileNames": ["appscan/node/**"],
+      "matchManagers": ["npm"],
+      "groupName": "appscan node toolchain",
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
+    },
+    {
+      "matchFileNames": ["tools.lock.json"],
+      "matchPackageNames": ["lighthouse", "playwright"],
+      "groupName": "appscan node toolchain",
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
+    },
+    {
+      "description": "appscan's Python venv (appscan/requirements.in, hash-pinned requirements.txt via uv pip compile): one PR, merged by a person until appscan's selftest and smoke are required checks.",
+      "matchFileNames": ["appscan/requirements.txt"],
+      "matchManagers": ["pip-compile", "pip_requirements"],
+      "groupName": "appscan Python venv",
+      "automerge": false,
+      "labels": ["lock-bump", "needs-human"]
     }
   ],
 
-  // The files Renovate's pip-compile manager reads (by default it reads none): codescan's two
-  // compiled, hash-pinned requirements files. For an update it re-runs the `uv pip compile`
+  // The files Renovate's pip-compile manager reads (by default it reads none): codescan's two and
+  // appscan's compiled, hash-pinned requirements files. For an update it re-runs the `uv pip compile`
   // command written in the file's header.
   "pip-compile": {
-    "managerFilePatterns": ["/^codescan/requirements\\.txt$/", "/^codescan/requirements-bandit\\.txt$/"]
+    "managerFilePatterns": ["/^codescan/requirements\\.txt$/", "/^codescan/requirements-bandit\\.txt$/", "/^appscan/requirements\\.txt$/"]
   },
 
   // Regex managers: find versions in files Renovate cannot read by itself (here tools.lock.json).
@@ -216,9 +252,9 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "tools.lock.json: version / datasource / package triple per tool (github-releases, github-tags, pypi, npm): the scanners, chisel, chisel-wrapper and CPython (extract_version keeps CPython on the 3.12 line).",
+      "description": "tools.lock.json: version / datasource / package triple per tool (github-releases, github-tags, pypi, npm, java-version, ...): the scanners, chisel, chisel-wrapper, CPython (extract_version keeps CPython on the 3.12 line), and appscan's ZAP, JRE, lighthouse and playwright.",
       "managerFilePatterns": ["/^tools\\.lock\\.json$/"],
-      "matchStrings": ["\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"datasource\":\\s*\"(?<datasource>github-releases|github-tags|pypi|npm|nuget|dotnet-version|node-version|python-version)\",\\s*\"package\":\\s*\"(?<depName>[^\"]+)\"(?:,\\s*\"extract_version\":\\s*\"(?<extractVersion>[^\"]+)\")?"],
+      "matchStrings": ["\"version\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"datasource\":\\s*\"(?<datasource>github-releases|github-tags|pypi|npm|nuget|dotnet-version|node-version|python-version|java-version)\",\\s*\"package\":\\s*\"(?<depName>[^\"]+)\"(?:,\\s*\"extract_version\":\\s*\"(?<extractVersion>[^\"]+)\")?"],
       "versioningTemplate": "semver-coerced"
     },
     {

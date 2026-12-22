@@ -1,0 +1,106 @@
+{
+ "recorded_at": "2026-12-22T03:01:14Z",
+ "vuln": {
+  "exit": 1,
+  "checks": {
+   "routes_signed_out": {
+    "status": "ok",
+    "count": 1,
+    "gating": 1,
+    "rule_ids": [
+     "violation-signed-out"
+    ],
+    "gating_rule_ids": [
+     "violation-signed-out"
+    ]
+   },
+   "routes": {
+    "status": "ok",
+    "count": 0,
+    "gating": 0,
+    "rule_ids": [],
+    "gating_rule_ids": []
+   },
+   "zap": {
+    "status": "ok",
+    "count_min": 4,
+    "gating_min": 2,
+    "rule_ids": [
+     "10020",
+     "10021",
+     "10036",
+     "10038"
+    ],
+    "gating_rule_ids": [
+     "10020",
+     "10038"
+    ]
+   },
+   "lighthouse": {
+    "status": "ok",
+    "count": 1,
+    "gating": 1,
+    "rule_ids": [
+     "lighthouse/color-contrast"
+    ],
+    "gating_rule_ids": [
+     "lighthouse/color-contrast"
+    ]
+   },
+   "ui": {
+    "status": "ok",
+    "count": 4,
+    "gating": 4,
+    "rule_ids": [
+     "ui/overflow",
+     "ui/straddle"
+    ],
+    "gating_rule_ids": [
+     "ui/overflow",
+     "ui/straddle"
+    ]
+   }
+  }
+ },
+ "clean": {
+  "exit": 0,
+  "gating": 0,
+  "checks": {
+   "routes_signed_out": {
+    "status": "ok",
+    "count": 0,
+    "gating": 0,
+    "rule_ids": [],
+    "gating_rule_ids": []
+   },
+   "routes": {
+    "status": "ok",
+    "count": 0,
+    "gating": 0,
+    "rule_ids": [],
+    "gating_rule_ids": []
+   },
+   "zap": {
+    "status": "ok",
+    "count": 0,
+    "gating": 0,
+    "rule_ids": [],
+    "gating_rule_ids": []
+   },
+   "lighthouse": {
+    "status": "ok",
+    "count": 0,
+    "gating": 0,
+    "rule_ids": [],
+    "gating_rule_ids": []
+   },
+   "ui": {
+    "status": "ok",
+    "count": 0,
+    "gating": 0,
+    "rule_ids": [],
+    "gating_rule_ids": []
+   }
+  }
+ }
+}

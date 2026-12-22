@@ -1,0 +1,5 @@
+#!/bin/sh
+# appscan entrypoint: the CLI lives in the venv's site-packages; -I keeps the caller's cwd and PYTHON* env
+# out of sys.path. `selftest` is the image's own shell check (bin/selftest.sh).
+[ "${1:-}" = "selftest" ] && exec /bin/sh /opt/ratifyr/appscan/bin/selftest.sh
+exec /opt/ratifyr/appscan/venv/bin/python -I -m appscan "$@"
