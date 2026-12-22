@@ -106,22 +106,51 @@ def zap_mode(urls: list[str], *, active: bool, allow_remote: bool) -> str:
 
 # ---- the document, worked out ----
 
-SECRET_MIN_CHARS = 8  # a shorter cookie or storage value (en-US, true, dark) is masked nowhere
+_NOT_SECRET = {"true", "false", "null", "undefined"}
+LEAF_MIN_CHARS = 8  # a string inside a stored JSON value is masked alone from this length (a token, not "dark")
 
 
-def _secret_like(value: str) -> bool:
-    """Whether one cookie or storage value is worth masking: SECRET_MIN_CHARS or more, and not a URL or a
-    number (an `apiBase` of http://127.0.0.1:3101 or a timestamp would otherwise blank real result data)."""
+def _plain_url(text: str) -> bool:
+    """Whether `text` is a bare http(s) URL: no user, query or fragment, so nothing in it is a credential (an
+    `apiBase` of http://127.0.0.1:3101 would otherwise blank the target URL across the result)."""
+    parts = urlsplit(text)
+    return (parts.scheme in ("http", "https") and bool(parts.netloc) and "@" not in parts.netloc
+            and not parts.query and not parts.fragment and not any(c.isspace() for c in text))
+
+
+def _json_leaves(text: str) -> list[str]:
+    """The strings of LEAF_MIN_CHARS or more inside a JSON object or array (a token stored as
+    {"accessToken": "…"} also appears alone in output), bare URLs left out; none for other text."""
+    if not text.startswith(("{", "[")):
+        return []
+    try:
+        stack: list[Any] = [json.loads(text)]
+    except ValueError:
+        return []
+    out = []
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (dict, list)):
+            stack.extend(item.values() if isinstance(item, dict) else item)
+        elif isinstance(item, str) and len(item) >= LEAF_MIN_CHARS and not _plain_url(item):
+            out.append(item)
+    return out
+
+
+def _storage_secrets(value: str) -> list[str]:
+    """One localStorage value's secrets: the value itself unless it is plainly not one (a boolean, null or a
+    bare URL), and the token-like strings inside a JSON value. Fails closed: anything else is masked."""
     text = value.strip()
-    return len(text) >= SECRET_MIN_CHARS and "://" not in text and not text.lstrip("-").replace(".", "", 1).isdigit()
+    if text.lower() in _NOT_SECRET or _plain_url(text):
+        return []
+    return [text, *_json_leaves(text)]
 
 
 def _state_values(state: Mapping[str, Any]) -> list[str]:
-    """A storage state's cookie and localStorage values that look like credentials (_secret_like)."""
+    """A storage state's secrets: every cookie value, and each localStorage value's (_storage_secrets)."""
     out = [str(c.get("value")) for c in state.get("cookies") or [] if isinstance(c, dict)]
-    out += [str(i.get("value")) for o in state.get("origins") or [] if isinstance(o, dict)
-            for i in o.get("localStorage") or [] if isinstance(i, dict)]
-    return [v for v in out if _secret_like(v)]
+    return out + [s for o in state.get("origins") or [] if isinstance(o, dict)
+                  for i in o.get("localStorage") or [] if isinstance(i, dict) for s in _storage_secrets(str(i.get("value")))]
 
 
 def _bearer_values(given: str) -> list[str]:
@@ -133,14 +162,13 @@ def _bearer_values(given: str) -> list[str]:
 
 def secret_values(doc: Mapping[str, Any]) -> list[str]:
     """Every credential value in the document: bearer tokens (bare and as the header), cookie headers and each
-    cookie's credential-like value, and the storage states' credential-like cookie and localStorage values."""
+    cookie's value, and the storage states' secrets (_state_values). redaction skips the very short ones."""
     out: list[str] = []
     for credential in doc["credentials"]:
         if "bearer" in credential:
             out += _bearer_values(credential["bearer"])
         if "cookie" in credential:
-            out += [credential["cookie"], *(p.split("=", 1)[1] for p in credential["cookie"].split(";")
-                                            if "=" in p and _secret_like(p.split("=", 1)[1]))]
+            out += [credential["cookie"], *(p.split("=", 1)[1] for p in credential["cookie"].split(";") if "=" in p)]
         out += _state_values(credential.get("storage_state") or {})
     return list(dict.fromkeys(v.strip() for v in out if v and v.strip()))
 
@@ -755,13 +783,18 @@ def _demo_personas() -> None:
     routes, states = _browser_routes(s)
     assert routes == ["/", "/admin", "/about"] and states == {"/": reader, "/admin": admin}, states
     assert {"admin-aaaa", "reader-aaaa", _BEARER_VALUE} <= set(secret_values(doc))
-    pairs = [{"name": "apiBase", "value": "http://127.0.0.1:3101"}, {"name": "lang", "value": "en-US"},
-             {"name": "at", "value": "1734567890123"}, {"name": "t", "value": "token-value-aaaa"}]
+    blob = json.dumps({"accessToken": "leaf-token-aaaa", "theme": "dark", "api": "http://127.0.0.1:3101"})
+    pairs = [{"name": "apiBase", "value": "http://127.0.0.1:3101"}, {"name": "on", "value": "true"},
+             {"name": "back", "value": "http://127.0.0.1:3100/cb?code=query-code-aaaa"}, {"name": "id", "value": "1734567890123"},
+             {"name": "session", "value": blob}]
     noisy = scan_input.load(_demo_doc(routes=[], credentials=[
-        {"cookie": "theme=dark; sid=session-value-aaaa", "storage_state": {"origins": [{"origin": "x", "localStorage": pairs}]}},
+        {"cookie": "sid=12345678", "storage_state": {"cookies": [{"name": "n", "value": "https://h/x"}],
+                                                     "origins": [{"origin": "x", "localStorage": pairs}]}},
         {"tier": "api", "bearer": "Bearer eyJtoken-aaaa"}]))
-    assert secret_values(noisy) == ["theme=dark; sid=session-value-aaaa", "session-value-aaaa", "token-value-aaaa",
-                                    "eyJtoken-aaaa", "Bearer eyJtoken-aaaa"], "credentials, not every stored value"
+    found = set(secret_values(noisy))
+    assert {"12345678", "https://h/x", "http://127.0.0.1:3100/cb?code=query-code-aaaa", "1734567890123", blob,
+            "leaf-token-aaaa", "eyJtoken-aaaa", "Bearer eyJtoken-aaaa"} <= found, "fails closed: every cookie, any doubt"
+    assert not found & {"http://127.0.0.1:3101", "true", "dark"}, "a bare URL, a boolean, a short JSON leaf: data"
 
 
 def _demo_excluded() -> None:
