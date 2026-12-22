@@ -1,0 +1,289 @@
+"""The runtime UI probe: every route at every responsive viewport in a real browser (js/ui-probe.mjs), and what
+a user would see go wrong -- layout escaping the viewport, clipped text, overlapping controls -- plus whether
+the page wears the brand in `design` (moved from ratifyr's e2e_nodes).
+
+A finding on a route marked touched blocks; anywhere else it is advisory (the script decides, from the
+`touched` flag it is given), and `color` never blocks. Which routes are touched, the screenshots of failing
+pages and the static design checks are the caller's.
+
+The record (ratifyr's `ui_probe`, without run_id and lap): {status passed|failed|not_measured, reason,
+blocking, advisory, viewports[{viewport, status, measured, blocking, advisory}], screenshots, errors,
+routes_checked, over_cap, notices}. A probe that measured nothing is not_measured with the reason, never a
+pass.
+
+`python -m appscan.ui_probe`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import tempfile
+import urllib.parse
+from collections.abc import Iterable
+from typing import Any
+
+from ratifyr_report import redaction
+
+from . import settings
+from .probe import Ran, Runner
+from .routes import is_plumbing, matches_patterns
+from .zap_report import truncate_middle
+
+# (width, height, mobile): ratifyr's design_static_checks.RESPONSIVE_VIEWPORTS.
+VIEWPORTS = ((320, 640, True), (768, 1024, True), (1280, 800, False))
+FINDINGS_MAX = 12  # the findings the probe returns, blocking first
+CLOSE_SECONDS = 5  # the probe's own CLOSE_TIMEOUT_MS, paid on top of the budget at each route and viewport
+EXEC_MARGIN_SECONDS = 60  # node and the browser starting and stopping around the scan
+
+
+def landed_route(route: str, page_url: str | None, port: int | None, public: list[str]) -> str:
+    """The path a signed-in `route` should be scanned as. The probe refuses a signed-in route that redirects,
+    since a dead session redirects too, so `/` landing on `/dashboard` goes in as `/dashboard`. Stays `route`
+    when the page left this app (the IdP) or landed on sign-in plumbing or a public page (`public`: a dead
+    session's sign-in page), which the probe then reports. Pure."""
+    url = urllib.parse.urlsplit(page_url or "")
+    path = url.path.rstrip("/") or "/"
+    if url.port != port or is_plumbing(path) or matches_patterns(path, public):
+        return route
+    return route if path == (route.split("?")[0].rstrip("/") or "/") else path
+
+
+def probe_routes(routes: list[str], sessions: dict[str, str | None], landed: dict[str, str],
+                 touched: set[str]) -> list[dict[str, Any]]:
+    """The probe's `routes`: each path once, under the path it opens on, touched when any route that lands
+    there is. Pure."""
+    out: dict[str, dict[str, Any]] = {}
+    for route in routes:
+        path = landed.get(route, route)
+        entry = out.setdefault(path, {"path": path, "storageState": sessions.get(route), "touched": False})
+        entry["touched"] = entry["touched"] or route in touched or path in touched
+    return list(out.values())
+
+
+def probe_input(base: str, routes: list[dict[str, Any]], design: dict[str, Any] | None) -> dict[str, Any]:
+    """js/ui-probe.mjs' input. Pure, but for its live setting."""
+    return {
+        "baseUrl": base.rstrip("/"),
+        "routes": routes,
+        "viewports": [{"width": w, "height": h, "mobile": m} for w, h, m in VIEWPORTS],
+        "perRouteTimeoutMs": settings.UI_PROBE_TIMEOUT_SECONDS * 1000,
+        "findingsMax": FINDINGS_MAX,
+        "design": design,
+    }
+
+
+def exec_timeout(payload: dict[str, Any]) -> float:
+    """The command's bound, past the probe's own worst case: it prints only at the end, so a kill here loses
+    every finding. Pure."""
+    scans = len(payload["routes"]) * len(payload["viewports"])
+    return scans * (payload["perRouteTimeoutMs"] / 1000 + CLOSE_SECONDS) + EXEC_MARGIN_SECONDS
+
+
+def probe_output(stdout: str) -> dict[str, Any] | None:
+    """The probe's one line of JSON, or None when it printed none. Pure."""
+    try:
+        output = json.loads(stdout.strip().rsplit("\n", 1)[-1])
+    except json.JSONDecodeError:
+        return None
+    return output if isinstance(output, dict) else None
+
+
+def probe_status(output: dict[str, Any], blocking: list[dict[str, Any]]) -> tuple[str, str]:
+    """(status, reason). Never a pass on nothing: a probe that scanned no route measured nothing, so it is
+    not_measured, not passed. Pure."""
+    if not int(output.get("routesChecked") or 0):
+        errors = [str(e) for e in output.get("errors") or []]
+        return "not_measured", "no route could be scanned" + (f": {errors[0]}" if errors else "")
+    return ("failed" if blocking else "passed"), ""
+
+
+def probe_viewports(viewports: list[dict[str, Any]], measured: dict[str, int], blocking: list[dict[str, Any]],
+                    advisory: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each viewport's verdict from the routes the probe really scanned there (`measured`, its
+    viewportsChecked). None scanned is never a pass. Pure."""
+    rows = []
+    for v in viewports:
+        name = f"{v['width']}x{v['height']}"
+        blocked, scanned = sum(f.get("viewport") == name for f in blocking), int(measured.get(name) or 0)
+        rows.append({"viewport": name, "status": "failed" if blocked else "passed" if scanned else "not_measured",
+                     "measured": scanned, "blocking": blocked, "advisory": sum(f.get("viewport") == name for f in advisory)})
+    return rows
+
+
+def _run_probe(run: Runner, masked: Any, payload: dict[str, Any]) -> tuple[Ran, dict[str, Any] | None]:
+    """Writes the input to a 0700 temp directory, runs js/ui-probe.mjs on it, and returns what it left with its
+    masked report (None when it printed none). The directory is removed."""
+    input_dir = tempfile.mkdtemp(prefix="appscan-ui-probe-")
+    try:
+        path = os.path.join(input_dir, "ui-probe.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        script = shlex.quote(f"{settings.JS_DIR}/ui-probe.mjs")
+        ran = run(f"NODE_PATH={shlex.quote(settings.NODE_MODULES_DIR)} node {script} {shlex.quote(path)}",
+                  timeout=exec_timeout(payload))
+    finally:
+        shutil.rmtree(input_dir, ignore_errors=True)
+    return ran, probe_output(masked(ran.stdout or ""))
+
+
+def measure_ui_probe(run: Runner, scan_id: str, *, base: str, routes: list[str],
+                     storage_states: dict[str, str] | None = None, landed: dict[str, str] | None = None,
+                     touched: Iterable[str] = (), design: dict[str, Any] | None = None,
+                     notices: Iterable[str] = ()) -> dict[str, Any]:
+    """Probe the app at `base` over the first E2E_ROUTES_MAX `routes` (the caller puts touched ones first; the
+    rest is counted in `over_cap`) and return the record. `storage_states` maps a route to its saved session,
+    `landed` a signed-in route to the path it opens on (landed_route), `touched` names the routes whose
+    findings block, `design` turns the brand checks on, `notices` are the caller's design notes. Everything
+    the probe prints is masked with the secrets registered under `scan_id`."""
+    scanned = routes[:settings.E2E_ROUTES_MAX]
+
+    def masked(text: str) -> str:
+        """`text` with this scan's known secrets masked."""
+        return redaction.mask_known(text, redaction.secrets_for(scan_id))
+
+    def record(status: str, reason: str = "", **measured: Any) -> dict[str, Any]:
+        """The record: status, reason, any measured fields, and the masked notices."""
+        return {"status": status, "reason": reason, "blocking": [], "advisory": [], "viewports": [], "screenshots": [],
+                "errors": [], "routes_checked": 0, "over_cap": len(routes) - len(scanned),
+                "notices": [masked(n) for n in notices], **measured}
+
+    if not scanned:
+        return record("not_measured", "no route could be opened: none is public, and no test persona signed in")
+    try:
+        sessions = {route: (storage_states or {}).get(route) for route in scanned}
+        payload = probe_input(base, probe_routes(scanned, sessions, landed or {}, set(touched)), design)
+        ran, output = _run_probe(run, masked, payload)
+    except Exception as exc:  # noqa: BLE001 -- a probe fault is a measurement gap, never a crash
+        return record("not_measured", f"the UI probe could not run: {masked(str(exc))}")
+    if output is None:
+        detail = truncate_middle(masked(f"{ran.stdout or ''}{ran.stderr or ''}"), settings.E2E_BOOT_FAILURE_LOG_HEAD_CHARS,
+                                 settings.E2E_BOOT_FAILURE_LOG_TAIL_CHARS)
+        return record("not_measured", f"the UI probe printed no report (exit {ran.returncode}): {detail}")
+    findings = [f for f in output.get("findings") or [] if isinstance(f, dict)]
+    blocking = [f for f in findings if f.get("severity") == "blocking"]
+    advisory = [f for f in findings if f.get("severity") != "blocking"]
+    status, reason = probe_status(output, blocking)
+    return record(status, reason, blocking=blocking, advisory=advisory, errors=[str(e) for e in output.get("errors") or []],
+                  viewports=probe_viewports(payload["viewports"], output.get("viewportsChecked") or {}, blocking, advisory),
+                  routes_checked=int(output.get("routesChecked") or 0))
+
+
+# ---- self-check ----
+
+def _finding(check: str, severity: str = "advisory", route: str = "/about", viewport: str = "320x640") -> dict[str, Any]:
+    """One probe finding as the probe script prints it."""
+    return {"check": check, "route": route, "viewport": viewport, "severity": severity, "selector": "main", "rect": None,
+            "message": f"{check} here.", "fix": "Fix it.",
+            "cause": {"sourceURL": "http://localhost:3000/css/site.css", "line": 4, "property": "width", "value": "900px"}}
+
+
+class _Probe:
+    """A Runner stand-in for js/ui-probe.mjs: keeps the input it was given (and whether the file was there),
+    then prints `stdout` or raises `raises`."""
+
+    def __init__(self, stdout: str = "", raises: Exception | None = None) -> None:
+        """Keeps what to print or raise."""
+        self.stdout, self.raises = stdout, raises
+        self.calls: list[tuple[str, float | None]] = []
+        self.payload: dict[str, Any] = {}
+        self.path = ""
+
+    def __call__(self, command: str, *, stdin: bytes | None = None, timeout: float | None = None) -> Ran:
+        """Records the command, reads its input file, and answers."""
+        self.calls.append((command, timeout))
+        self.path = shlex.split(command)[-1]
+        with open(self.path, encoding="utf-8") as handle:
+            self.payload = json.load(handle)
+        if self.raises:
+            raise self.raises
+        return Ran(0, self.stdout, "")
+
+
+def _demo_input() -> dict[str, Any]:
+    """A signed-in route that redirects goes in as the page it lands on; the probe's input. Returns the
+    payload."""
+    from unittest import mock
+
+    assert landed_route("/", "http://localhost:3000/dashboard?tab=1", 3000, []) == "/dashboard"
+    assert landed_route("/", "http://localhost:3000/", 3000, []) == "/"
+    assert landed_route("/notes/", "http://localhost:3000/notes", 3000, []) == "/notes/", "the same page keeps its own spelling"
+    assert landed_route("/", "https://localhost:9400/t/authorize", 3000, []) == "/", "the IdP: the probe reports it"
+    assert landed_route("/", "http://localhost:3000/signin", 3000, []) == "/", "plumbing"
+    assert landed_route("/admin", "http://localhost:3000/login", 3000, ["/login"]) == "/admin", "a public page says nothing"
+    assert landed_route("/", None, 3000, []) == "/" and landed_route("/", "", 3000, []) == "/"
+    merged = probe_routes(["/", "/dashboard", "/about"], {"/": "a.json", "/dashboard": "a.json", "/about": None},
+                          {"/": "/dashboard", "/dashboard": "/dashboard"}, {"/"})
+    assert merged == [{"path": "/dashboard", "storageState": "a.json", "touched": True},
+                      {"path": "/about", "storageState": None, "touched": False}], merged
+    with mock.patch.dict(os.environ, {"AIDW_UI_PROBE_TIMEOUT_SECONDS": "20"}):
+        payload = probe_input("http://localhost:3100/", merged, None)
+    assert payload["baseUrl"] == "http://localhost:3100" and payload["perRouteTimeoutMs"] == 20_000 and payload["findingsMax"] == 12
+    assert [(v["width"], v["height"], v["mobile"]) for v in payload["viewports"]] == [(320, 640, True), (768, 1024, True), (1280, 800, False)]
+    assert exec_timeout(payload) == 2 * 3 * (20 + CLOSE_SECONDS) + EXEC_MARGIN_SECONDS
+    return payload
+
+
+def _demo_status(payload: dict[str, Any]) -> None:
+    """Status: never a pass on nothing; the report line; each viewport's row."""
+    assert probe_status({"routesChecked": 0, "errors": ["/ at 320x640: HTTP 500"]}, []) == ("not_measured", "no route could be scanned: / at 320x640: HTTP 500")
+    assert probe_status({}, [])[0] == "not_measured" and probe_status({"routesChecked": 2}, []) == ("passed", "")
+    assert probe_status({"routesChecked": 2}, [_finding("overflow")])[0] == "failed"
+    assert probe_output('warning: x\n{"findings": [], "routesChecked": 1}\n') == {"findings": [], "routesChecked": 1}
+    assert probe_output("") is None and probe_output("not json") is None and probe_output("[1]") is None
+    rows = probe_viewports(payload["viewports"], {"320x640": 2, "768x1024": 1}, [_finding("overflow")],
+                           [_finding("color", viewport="768x1024")])
+    assert [(r["viewport"], r["status"], r["measured"], r["blocking"], r["advisory"]) for r in rows] == [
+        ("320x640", "failed", 2, 1, 0), ("768x1024", "passed", 1, 0, 1), ("1280x800", "not_measured", 0, 0, 0)], rows
+    assert {r["status"] for r in probe_viewports(payload["viewports"], {}, [], [])} == {"not_measured"}
+
+
+def _demo_measure() -> None:
+    """The run: the input written to a temp file that is removed, the command, the record; the cap counted;
+    secrets masked; whatever measured nothing is not_measured with its reason."""
+    from unittest import mock
+
+    found = json.dumps({"findings": [_finding("overflow", "blocking", "/polls/1"), _finding("color")], "routesChecked": 2,
+                        "errors": ["/x at 320x640: HTTP 500 near SECRET-1234"], "viewportsChecked": {"320x640": 2, "768x1024": 2}})
+    probe = _Probe("node: warning\n" + found)
+    redaction.register_secrets("s-ui", "SECRET-1234")
+    try:
+        with mock.patch.dict(os.environ, {"AIDW_E2E_ROUTES_MAX": "2"}):
+            out = measure_ui_probe(probe, "s-ui", base="http://localhost:3100", routes=["/polls/1", "/about", "/a", "/b"],
+                                   storage_states={"/polls/1": "s.json"}, touched=["/polls/1"], notices=["note SECRET-1234"])
+    finally:
+        redaction.forget_secrets("s-ui")
+    assert (out["status"], out["reason"], out["routes_checked"], out["over_cap"]) == ("failed", "", 2, 2), out
+    assert [f["check"] for f in out["blocking"]] == ["overflow"] and [f["check"] for f in out["advisory"]] == ["color"]
+    assert out["errors"] == ["/x at 320x640: HTTP 500 near <redacted>"] and out["notices"] == ["note <redacted>"], out
+    assert [r["status"] for r in out["viewports"]] == ["failed", "passed", "not_measured"] and out["screenshots"] == []
+    assert probe.payload["routes"] == [{"path": "/polls/1", "storageState": "s.json", "touched": True},
+                                       {"path": "/about", "storageState": None, "touched": False}], probe.payload
+    command, timeout = probe.calls[0]
+    assert command.startswith("NODE_PATH=/opt/ratifyr/appscan/node/lib/node_modules node /opt/ratifyr/appscan/js/ui-probe.mjs "), command
+    assert timeout == exec_timeout(probe.payload) and not os.path.exists(probe.path), "the input file is removed"
+    for answer, why in ((_Probe(json.dumps({"findings": [], "routesChecked": 0, "errors": ["/ at 320x640: HTTP 500"]})), "HTTP 500"),
+                        (_Probe(json.dumps({"findings": [], "routesChecked": 0, "errors": ["probe failed: browser closed"]})), "browser closed"),
+                        (_Probe("Killed"), "printed no report (exit 0): Killed"),
+                        (_Probe(raises=TimeoutError("timed out")), "could not run: timed out")):
+        gone = measure_ui_probe(answer, "s", base="http://localhost:3000", routes=["/"])
+        assert gone["status"] == "not_measured" and why in gone["reason"], gone
+        assert all(r["status"] == "not_measured" for r in gone["viewports"]), gone["viewports"]
+    none_open = measure_ui_probe(_Probe(), "s", base="http://localhost:3000", routes=[])
+    assert none_open["status"] == "not_measured" and "no route" in none_open["reason"], none_open
+    plain = _Probe(json.dumps({"findings": [], "routesChecked": 1, "errors": []}))
+    assert measure_ui_probe(plain, "s", base="http://localhost:3000", routes=["/"])["status"] == "passed"
+    assert plain.payload["design"] is None, "design None: the responsive checks only"
+
+
+def _demo() -> None:
+    """Self-check: the input, the status and viewport rows, the run."""
+    _demo_status(_demo_input())
+    _demo_measure()
+    print("ui_probe self-check: ok")
+
+
+if __name__ == "__main__":
+    _demo()
