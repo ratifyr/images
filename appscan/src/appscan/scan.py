@@ -110,40 +110,59 @@ _NOT_SECRET = {"true", "false", "null", "undefined"}
 LEAF_MIN_CHARS = 8  # a string inside a stored JSON value is masked alone from this length (a token, not "dark")
 
 
+JSON_DEPTH = 4  # how many levels of JSON written inside a JSON string are unwrapped
+
+
 def _plain_url(text: str) -> bool:
-    """Whether `text` is a bare http(s) URL: no user, query or fragment, so nothing in it is a credential (an
-    `apiBase` of http://127.0.0.1:3101 would otherwise blank the target URL across the result)."""
-    parts = urlsplit(text)
+    """Whether `text` is a bare http(s) origin (no user, path, query or fragment), so nothing in it is a
+    credential: an `apiBase` of http://127.0.0.1:3101 would otherwise blank the target URL across the result.
+    A URL with a path may carry a token (/reset/<token>); one that cannot be parsed counts as a secret."""
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return False
     return (parts.scheme in ("http", "https") and bool(parts.netloc) and "@" not in parts.netloc
-            and not parts.query and not parts.fragment and not any(c.isspace() for c in text))
+            and parts.path in ("", "/") and not parts.query and not parts.fragment and not any(c.isspace() for c in text))
+
+
+def _decoded(text: str) -> Any:
+    """`text` parsed, when it is JSON (an object, array or string); None otherwise."""
+    if not text.lstrip().startswith(("{", "[", '"')):
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return None
 
 
 def _json_leaves(text: str) -> list[str]:
-    """The strings of LEAF_MIN_CHARS or more inside a JSON object or array (a token stored as
-    {"accessToken": "…"} also appears alone in output), bare URLs left out; none for other text."""
-    if not text.startswith(("{", "[")):
-        return []
-    try:
-        stack: list[Any] = [json.loads(text)]
-    except ValueError:
-        return []
+    """Every string of LEAF_MIN_CHARS or more in `text` read as JSON, bare origins left out: a token stored as
+    {"accessToken": "…"} also appears alone in output. A string that is itself JSON is unwrapped too, up to
+    JSON_DEPTH levels."""
     out = []
+    stack: list[tuple[Any, int]] = [(text, 0)]
     while stack:
-        item = stack.pop()
+        item, depth = stack.pop()
         if isinstance(item, (dict, list)):
-            stack.extend(item.values() if isinstance(item, dict) else item)
-        elif isinstance(item, str) and len(item) >= LEAF_MIN_CHARS and not _plain_url(item):
+            stack += [(v, depth) for v in (item.values() if isinstance(item, dict) else item)]
+            continue
+        if not isinstance(item, str):
+            continue
+        if len(item) >= LEAF_MIN_CHARS and not _plain_url(item):
             out.append(item)
+        inner = _decoded(item) if depth < JSON_DEPTH else None
+        if inner is not None and inner != item:
+            stack.append((inner, depth + 1))
     return out
 
 
 def _storage_secrets(value: str) -> list[str]:
     """One localStorage value's secrets: the value itself unless it is plainly not one (a boolean, null or a
-    bare URL), and the token-like strings inside a JSON value. Fails closed: anything else is masked."""
+    bare origin), and the token-like strings inside a JSON value. Fails closed: anything else is masked."""
     text = value.strip()
     if text.lower() in _NOT_SECRET or _plain_url(text):
         return []
-    return [text, *_json_leaves(text)]
+    return list(dict.fromkeys([text, *_json_leaves(text)]))
 
 
 def _state_values(state: Mapping[str, Any]) -> list[str]:
@@ -783,17 +802,21 @@ def _demo_personas() -> None:
     routes, states = _browser_routes(s)
     assert routes == ["/", "/admin", "/about"] and states == {"/": reader, "/admin": admin}, states
     assert {"admin-aaaa", "reader-aaaa", _BEARER_VALUE} <= set(secret_values(doc))
-    blob = json.dumps({"accessToken": "leaf-token-aaaa", "theme": "dark", "api": "http://127.0.0.1:3101"})
+    blob = json.dumps({"accessToken": "leaf-token-aaaa", "theme": "dark", "api": "http://127.0.0.1:3101",
+                       "inner": json.dumps({"refresh": "deep-token-aaaa"})})
     pairs = [{"name": "apiBase", "value": "http://127.0.0.1:3101"}, {"name": "on", "value": "true"},
              {"name": "back", "value": "http://127.0.0.1:3100/cb?code=query-code-aaaa"}, {"name": "id", "value": "1734567890123"},
-             {"name": "session", "value": blob}]
+             {"name": "session", "value": blob}, {"name": "link", "value": "http://127.0.0.1:3100/reset/path-token-aaaa"},
+             {"name": "odd", "value": "http://[::1"}, {"name": "quoted", "value": json.dumps(json.dumps(["wrapped-token-aaaa"]))},
+             {"name": "deep", "value": "[" * 100000 + "]" * 100000}]
     noisy = scan_input.load(_demo_doc(routes=[], credentials=[
         {"cookie": "sid=12345678", "storage_state": {"cookies": [{"name": "n", "value": "https://h/x"}],
                                                      "origins": [{"origin": "x", "localStorage": pairs}]}},
         {"tier": "api", "bearer": "Bearer eyJtoken-aaaa"}]))
     found = set(secret_values(noisy))
     assert {"12345678", "https://h/x", "http://127.0.0.1:3100/cb?code=query-code-aaaa", "1734567890123", blob,
-            "leaf-token-aaaa", "eyJtoken-aaaa", "Bearer eyJtoken-aaaa"} <= found, "fails closed: every cookie, any doubt"
+            "leaf-token-aaaa", "deep-token-aaaa", "wrapped-token-aaaa", "http://127.0.0.1:3100/reset/path-token-aaaa",
+            "http://[::1", "eyJtoken-aaaa", "Bearer eyJtoken-aaaa"} <= found, "fails closed: every cookie, any doubt"
     assert not found & {"http://127.0.0.1:3101", "true", "dark"}, "a bare URL, a boolean, a short JSON leaf: data"
 
 
