@@ -1,5 +1,5 @@
 {
- "recorded_at": "2026-11-21T21:58:00Z",
+ "recorded_at": "2026-12-22T01:30:59Z",
  "vuln": {
   "gating_min": 1,
   "tools": {
@@ -102,6 +102,13 @@
      "github-pat",
      "CVE-2018-18074"
     ]
+   },
+   "wcag-contrast": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "wcag-contrast"
+    ]
    }
   }
  },
@@ -164,6 +171,94 @@
     "rule_ids": []
    },
    "trivy": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "wcag-contrast": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   }
+  }
+ },
+ "ratifyr-vuln": {
+  "gating": 7,
+  "tools": {
+   "design-colors": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "design-colors"
+    ]
+   },
+   "nosem": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "aidw.nosem"
+    ]
+   },
+   "responsive-widths": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "responsive-widths"
+    ]
+   },
+   "semgrep": {
+    "status": "ok",
+    "count": 6,
+    "rule_ids": [
+     "opt.aidw.semgrep-rules.aidw-platform.aidw-platform-name",
+     "opt.aidw.semgrep-rules.aidw-platform.aidw-test-auth-seam",
+     "opt.aidw.semgrep-rules.malicious-code-ruleset.dynamic_execution.javascript_typescript.javascript-dynamic-execution-eval-Function",
+     "opt.aidw.semgrep-rules.malicious-code-ruleset.dynamic_execution.python.python-dynamic-execution-eval"
+    ]
+   },
+   "semgrep-platform": {
+    "status": "ok",
+    "count": 2,
+    "rule_ids": []
+   },
+   "unhandled-subscribe": {
+    "status": "ok",
+    "count": 1,
+    "rule_ids": [
+     "unhandled-subscribe"
+    ]
+   }
+  }
+ },
+ "ratifyr-clean": {
+  "gating": 0,
+  "tools": {
+   "design-colors": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "nosem": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "responsive-widths": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "semgrep": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "semgrep-platform": {
+    "status": "ok",
+    "count": 0,
+    "rule_ids": []
+   },
+   "unhandled-subscribe": {
     "status": "ok",
     "count": 0,
     "rule_ids": []

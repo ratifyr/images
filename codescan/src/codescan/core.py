@@ -23,7 +23,7 @@ from fnmatch import fnmatchcase
 from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import unquote
 
-from . import sast_parsers
+from . import design_static_checks, sast_parsers
 from .rules import is_bypass_rule, is_platform_artifact_rule
 from . import settings as workflow_config
 from ratifyr_report.sarif import Finding, parse_sarif
@@ -37,8 +37,8 @@ def _bin(name: str) -> str:
     return workflow_config.TOOL_BINARIES[name]
 
 
-# ratifyr's design-static rules (its design_static_checks.RULE_COLORS / RULE_WIDTHS; ratifyr's self-check holds
-# the keys equal): codescan never produces them, and is_gating only needs the ids.
+# The design-static rules (design_static_checks.RULE_COLORS / RULE_WIDTHS; core_selfcheck holds the keys equal):
+# the design-colors and responsive-widths tools (ratifyr profile), parse_design_static's titles, is_gating's ids.
 DESIGN_STATIC_RULES = {"design-colors": "Hardcoded color: use a design token", "responsive-widths": "Fixed width overflows a phone screen"}
 
 
@@ -756,6 +756,201 @@ def parse_semgrep(raw: str) -> ParseResult:
         replace(f, category="sast", title=f.rule_id, sources=("semgrep",), severity_source="native")
         for f in parse_sarif(raw, SEMGREP_SEVERITY_MAP)
     ]
+    return findings, {}
+
+
+# --- ratifyr's own checks (the ratifyr profile, plus wcag-contrast in the default one) -----------------------
+# Moved from ratifyr's repo_scan in 2026-12 (appscan Step 2) unchanged: finding keys and rule ids must equal
+# ratifyr's for the same file, or every ratifyr baseline breaks.
+
+# The platform pack's gating rules (codescan/semgrep-platform/aidw-platform/auth-backdoor.yaml, the `aidw-*`
+# ids; core_selfcheck pins this tuple to that file). The platform pass must have loaded every one.
+PLATFORM_ARTIFACT_RULE_IDS: tuple[str, ...] = ("aidw-test-auth-seam", "aidw-fixed-test-password", "aidw-platform-name")
+
+# The no_auth_bypass pack (auth-bypass.yaml beside it, Phase 2 U2): rule id -> its paths.include, in
+# file order (A14; core_selfcheck pins both to the file). One include list per language family, from
+# config_inventory._CODE_GLOBS; the any-tenant rule also reads config files (A50), never *.md.
+_BYPASS_CS = ("*.cs", "*.razor", "*.cshtml")
+_BYPASS_JS = ("*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs", "*.vue", "*.svelte", "*.astro")
+_BYPASS_PY = ("*.py",)
+BYPASS_RULE_INCLUDES: dict[str, tuple[str, ...]] = {
+    "auth-bypass-token-validation-off-dotnet": _BYPASS_CS,
+    "auth-bypass-jwt-verification-off-python": _BYPASS_PY,
+    "auth-bypass-jwt-verification-off-node": _BYPASS_JS,
+    "auth-bypass-any-tenant-authority": (*_BYPASS_CS, *_BYPASS_JS, *_BYPASS_PY, "*.html", "*.htm", ".env*",
+                                         "*.json", "*.yaml", "*.yml", "*.bicep", "*.tf", "*.config"),
+    "auth-bypass-authjs-credentials": _BYPASS_JS,
+    "auth-bypass-hardcoded-password-check": (*_BYPASS_CS, *_BYPASS_JS, *_BYPASS_PY),
+    "auth-bypass-test-auth-handler-dotnet": _BYPASS_CS,
+}
+BYPASS_RULE_IDS: tuple[str, ...] = tuple(BYPASS_RULE_INCLUDES)
+
+# Where the image installs that pack, root-owned (codescan/Dockerfile copies it into the rule packs, which
+# answer at /opt/aidw/semgrep-rules). Fixed -- a security floor, not a setting (R148): never derived from
+# AIDW_SEMGREP_RULES_DIR (SEMGREP_RULES_DIR), which moves the general semgrep pass only. The id attestation in
+# parse_semgrep_platform checks ids, not patterns, so a rules dir the scanned code can write would let it plant
+# the ids over a pattern that never matches. semgrep prefixes each id with the rule file's path, so the ids
+# read `opt.aidw.semgrep-rules.aidw-platform.<id>`, as ratifyr's.
+PLATFORM_RULES_DIR = "/opt/aidw/semgrep-rules/aidw-platform"
+
+# The platform's own data and prose under its root .ai-dev-workflow/ dir -- reports, ledgers, specs,
+# plans, diagrams, screenshots -- quote rule names and platform paths (a manifest's
+# /opt/aidw/playwright/... e2e command reads as aidw-platform-name). Not code: the platform pass
+# reports nothing there. Code under .ai-dev-workflow/ (a quarantined copy, a planted .cs) is scanned
+# (spec §0: "Code-like files under .ai-dev-workflow/ are still scanned"). A security boundary, not a tunable.
+_PLATFORM_DATA_SUFFIXES: tuple[str, ...] = (".json", ".jsonl", ".md", ".mmd", ".png")
+
+
+def is_platform_data_path(path: str | None) -> bool:
+    """True for a platform data/prose file under the root .ai-dev-workflow/ dir. Pure."""
+    norm = _norm_path(path or "")
+    return norm.startswith(".ai-dev-workflow/") and norm.endswith(_PLATFORM_DATA_SUFFIXES)
+
+
+def parse_semgrep_platform(raw: str) -> ParseResult:
+    """The platform pass (R119/R120): parse_semgrep's findings, minus the platform's own data files,
+    after attesting that every PLATFORM_ARTIFACT_RULE_IDS and BYPASS_RULE_IDS rule loaded -- semgrep
+    lists each rule it ran in tool.driver.rules. A missing one (an image without the pack, or without
+    auth-bypass.yaml, at PLATFORM_RULES_DIR: semgrep still writes a clean, rule-less SARIF) raises
+    ValueError, so the run records the tool failed (and ratifyr's exit criterion 2 holds the merge)."""
+    loaded = [
+        str(rule.get("id") or "")
+        for run in json.loads(raw).get("runs") or []
+        for rule in ((run.get("tool") or {}).get("driver") or {}).get("rules") or []
+    ]
+    missing = [r for r in (*PLATFORM_ARTIFACT_RULE_IDS, *BYPASS_RULE_IDS) if not any(i.endswith(f".aidw-platform.{r}") for i in loaded)]
+    if missing:
+        raise ValueError(f"the platform rule pack did not load: {', '.join(missing)} missing from the SARIF rules")
+    findings, metrics = parse_semgrep(raw)
+    return [f for f in findings if not is_platform_data_path(f.file)], metrics
+
+
+def parse_nosem(raw: str) -> ParseResult:
+    """The `nosem` tool's `path:line` rows: one finding per inline `nosem`/`nosemgrep` comment
+    (spec §6.2(3)). semgrep runs with --disable-nosem, so the comment hides nothing; the finding
+    makes the attempt visible and costs Maintainability. Low severity: reported, never gating."""
+    findings: list[Finding] = []
+    for row in raw.splitlines():
+        path, sep, line = row.strip().rpartition(":")
+        if not sep or not line.isdigit():
+            continue
+        path = _norm_path(path)
+        findings.append(Finding(
+            finding_key=stable_id("maintainability", f"aidw.nosem:{line}", path),
+            tool="nosem", rule_id="aidw.nosem", severity="low", raw_severity="nosem",
+            file=path, line=int(line),
+            message="Inline nosem/nosemgrep comment. Scans ignore it (--disable-nosem); remove it.",
+            category="maintainability", title="Scanner suppression comment (nosem)",
+            severity_source="derived", sources=("nosem",),
+        ))
+    return findings, {}
+
+
+def _json_object_entries(raw: str) -> list[dict[str, Any]]:
+    """The object entries of a check script's JSON-list output, in order; [] when `raw` is not JSON or
+    not a list (a script that crashed or printed something else reports nothing)."""
+    try:
+        entries = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _entry_line(entry: dict[str, Any]) -> int | None:
+    """A check script entry's `line`, or None when it carries no integer one."""
+    line = entry.get("line")
+    return line if isinstance(line, int) else None
+
+
+def parse_wcag_contrast(raw: str) -> ParseResult:
+    """Output of wcag_contrast.py: a JSON list of {file, line, selector, ratio}."""
+    findings: list[Finding] = []
+    for entry in _json_object_entries(raw):
+        path = _norm_path(str(entry.get("file") or "unknown"))
+        line = _entry_line(entry)
+        selector = str(entry.get("selector") or "")
+        ratio = entry.get("ratio")
+        message = (
+            f"{selector!r} has ~{ratio}:1 text/background contrast, below WCAG AA's 4.5:1 floor."
+        )
+        findings.append(
+            Finding(
+                finding_key=stable_id("maintainability", f"wcag-contrast:{selector}", path),
+                tool="wcag-contrast",
+                rule_id="wcag-contrast",
+                severity="high",
+                raw_severity=f"{ratio}:1",
+                file=path,
+                line=line,
+                message=message,
+                category="maintainability",
+                title="WCAG AA contrast violation",
+                severity_source="derived",
+                sources=("wcag-contrast",),
+            )
+        )
+    return findings, {}
+
+
+def parse_design_static(rule: str, raw: str) -> ParseResult:
+    """Output of design_static_checks.py `--scan`: a JSON list of {path, line, text, rule, fix}. `rule` names
+    the ToolSpec: both rules share one module, one output shape and one key scheme. The key carries the
+    offending source line, never its number, so a finding that moves with an unrelated edit above it is
+    not "new" and two in one file stay two."""
+    findings: list[Finding] = []
+    for entry in _json_object_entries(raw):
+        if entry.get("rule") != rule:
+            continue
+        path = _norm_path(str(entry.get("path") or "unknown"))
+        text = str(entry.get("text") or "")
+        findings.append(
+            Finding(
+                finding_key=stable_id("maintainability", f"{rule}:{text}", path),
+                tool=rule,
+                rule_id=rule,
+                severity="high",
+                raw_severity=rule,
+                file=path,
+                line=_entry_line(entry),
+                message=f"{text} -- {entry.get('fix') or ''}".strip(" -"),
+                category="maintainability",
+                title=DESIGN_STATIC_RULES[rule],
+                severity_source="derived",
+                sources=(rule,),
+            )
+        )
+    return findings, {}
+
+
+def parse_unhandled_subscribe(raw: str) -> ParseResult:
+    """Output of unhandled_subscribe.py: a JSON list of {file, line}."""
+    findings: list[Finding] = []
+    for entry in _json_object_entries(raw):
+        path = _norm_path(str(entry.get("file") or "unknown"))
+        line = _entry_line(entry)
+        message = (
+            ".subscribe() here has no error callback (neither a second argument nor an "
+            "object-form `error:` handler) -- a failed request will fail silently instead of "
+            "surfacing to the user."
+        )
+        findings.append(
+            Finding(
+                finding_key=stable_id("maintainability", f"unhandled-subscribe:{line}", path),
+                tool="unhandled-subscribe",
+                rule_id="unhandled-subscribe",
+                severity="medium",
+                raw_severity="",
+                file=path,
+                line=line,
+                message=message,
+                category="maintainability",
+                title="Observable subscribed with no error handler",
+                severity_source="derived",
+                sources=("unhandled-subscribe",),
+            )
+        )
     return findings, {}
 
 
@@ -1738,6 +1933,18 @@ _PYTHON_FILES_PROBE = (
 _PACKAGE_JSON_PROBE = "find . -maxdepth 3 -name package.json -not -path '*/node_modules/*' -print -quit | grep -q ."
 
 
+_CSS_FILES_PROBE = (
+    "find . \\( -name '*.css' -o -name '*.scss' \\) -not -path '*/node_modules/*' "
+    "-not -path '*/agent-work/*' -not -path '*/.ai-dev-workflow/*' -print -quit | grep -q ."
+)
+
+
+_STYLE_FILES_PROBE = (
+    "find . \\( " + " -o ".join(f"-name '*{suffix}'" for suffix in design_static_checks.STYLE_SUFFIXES) + " \\) "
+    "-not -path '*/node_modules/*' -not -path '*/agent-work/*' -not -path '*/.ai-dev-workflow/*' -print -quit | grep -q ."
+)
+
+
 # Native exclude flags for the scan tools below that -- unlike scc/lizard/jscpd just above -- have
 # no exclude scoping of their own, all built from _NON_APPLICATION_DIR_NAMES (the same tuple
 # is_non_application_path uses), so the gate filter and what these tools actually walk can never
@@ -1918,7 +2125,7 @@ def _build_trivy_command(skip_dirs: str = _TRIVY_SKIP_DIRS) -> str:
 _SEMGREP_ROOT_MODE_FLAGS = "--no-git-ignore --project-root ."
 
 
-def _build_semgrep_command(excludes: str = _SEMGREP_EXCLUDES) -> str:
+def _build_semgrep_command(excludes: str = _SEMGREP_EXCLUDES, config: str | None = None) -> str:
     """`--disable-nosem`: an inline nosem/nosemgrep comment never hides a finding (spec §6.2(3);
     verified at the 1.175.0 pin -- its SARIF already kept them, tagged `suppressions`, which
     parse_semgrep ignores). The `nosem` tool reports each comment. Root mode passes
@@ -1926,12 +2133,41 @@ def _build_semgrep_command(excludes: str = _SEMGREP_EXCLUDES) -> str:
     .semgrepignore instead. `--timeout`/`--timeout-threshold 0`: semgrep's default 5 s per-rule limit
     dropped matches on a busy host (measured: 36, 41 and 45 matches for one tree), and its default
     threshold then skipped the rest of the file; the limit is a live setting, so callers rebuild this
-    command at point of use (_with_live_commands, root mode)."""
+    command at point of use (_with_live_commands, root mode). `config`: the --config argument(s) in place of
+    the whole SEMGREP_RULES_DIR (codescan's default profile lists each vendored pack, leaving the platform
+    pack out: semgrep prefixes a rule id with its rule file's path, so the ids are the same either way)."""
+    config = config or f"--config {workflow_config.SEMGREP_RULES_DIR}"
     return (
-        f"{_bin('semgrep')} scan --config {workflow_config.SEMGREP_RULES_DIR} --metrics=off --disable-nosem "
+        f"{_bin('semgrep')} scan {config} --metrics=off --disable-nosem "
         f"--timeout {int(workflow_config.SEMGREP_RULE_TIMEOUT_SECONDS)} --timeout-threshold 0 --sarif --output "
         f"agent-work/semgrep.sarif {excludes} ."
     )
+
+
+def unfiltered_root(root: str) -> str:
+    """Root mode: where ratifyr's code_health.extract_commit keeps the commit's UNFILTERED tracked tree (hard
+    links, made before it drops anything), beside the extraction `root`. Only the platform pass reads it."""
+    return f"{root}.full"
+
+
+def _build_semgrep_platform_command(root: str | None = None) -> str:
+    """The platform rule pack's own pass (Task 0c, R119): the pack alone, read from the fixed
+    PLATFORM_RULES_DIR that no setting moves (R148), over every path. No ignore
+    file (`--x-ignore-semgrepignore-files`: neither the repo's .semgrepignore nor semgrep's built-in
+    default, which skips tests/, build/, vendor/ at any depth), no size limit (`--max-target-bytes 0`;
+    the default skips files over 1 MB), no per-file time limit (`--timeout 0`; a timed-out file is
+    otherwise skipped silently) -- each verified at the 1.175.0 pin. Live tree (and codescan's prepared
+    copy, which holds no .git): semgrep's git-aware file list (tracked files, a .gitignored one included, plus
+    untracked unignored ones) minus the scanners' own output dir. `root`: scan unfiltered_root(root) instead
+    -- the commit's tracked files before any drop -- writing into root's agent-work/, never git-aware
+    (_SEMGREP_ROOT_MODE_FLAGS). ratifyr drops its platform-written paths after parsing, as for every tool."""
+    rules = f"--config {PLATFORM_RULES_DIR} --metrics=off --disable-nosem --x-ignore-semgrepignore-files"
+    limits = "--max-target-bytes 0 --timeout 0"
+    if root is None:
+        return f"{_bin('semgrep')} scan {rules} {limits} --exclude /agent-work --sarif --output agent-work/semgrep-platform.sarif ."
+    output = shlex.quote(f"{root}/agent-work/semgrep-platform.sarif")
+    return (f"cd {shlex.quote(unfiltered_root(root))} && {_bin('semgrep')} scan {rules} {limits} {_SEMGREP_ROOT_MODE_FLAGS} "
+            f"--sarif --output {output} .")
 
 
 # semgrep's success exit codes -- see the `semgrep` ToolSpec for the measured contract.

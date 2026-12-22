@@ -126,9 +126,12 @@ jobs:
           uv pip install -q --python .venv "coverage==$COVERAGE_VERSION" "mypy==$MYPY_VERSION"
           for m in codescan.core_selfcheck codescan.exceptions codescan.findings codescan.mcp_server codescan.policy \
                    codescan.report codescan.sast_parsers codescan.scan codescan.scores codescan.settings \
+                   codescan.design_static_checks "codescan.wcag_contrast --selfcheck" \
+                   "codescan.unhandled_subscribe --selfcheck" \
                    ratifyr_report.badges ratifyr_report.page ratifyr_report.redaction ratifyr_report.report_text \
                    ratifyr_report.sarif ratifyr_report.scores; do
-            .venv/bin/coverage run --branch -a -m "$m"
+            # shellcheck disable=SC2086  # $m is the module and, for two leaves, its --selfcheck flag
+            .venv/bin/coverage run --branch -a -m $m
           done
           .venv/bin/coverage report -m --include='src/codescan/*,../report/src/ratifyr_report/*' \
             --omit='src/codescan/core_selfcheck.py,src/codescan/scan.py,src/codescan/tools.py,src/codescan/smoke.py,src/codescan/smoke_mcp.py,src/codescan/__main__.py' \

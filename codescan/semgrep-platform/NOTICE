@@ -1,0 +1,11 @@
+The aidw-platform semgrep rule pack (aidw-platform/auth-backdoor.yaml and auth-bypass.yaml) was written by
+Bancroftway Systems for ratifyr, which runs it on the apps it builds. Copied here from ratifyr's
+agent/sandbox-image/semgrep/aidw-platform in 2026-12, it is licensed under the MIT License, as the rest of
+this repository (LICENSE at the repository root). Its `semgrep --test` fixtures stay in ratifyr: they are
+deliberately vulnerable code, which this repository's own scan would report.
+
+Copyright (c) 2026 Bancroftway Systems
+
+codescan's image serves the rule files at /opt/ratifyr/codescan/semgrep-rules/aidw-platform (and so at
+/opt/aidw/semgrep-rules/aidw-platform), with this notice beside them. Only `codescan scan --profile
+ratifyr` reads them (its semgrep-platform tool); the default profile never does.

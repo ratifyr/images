@@ -4,7 +4,8 @@
 # - every tool in codescan/tools.txt (trivy and syft included) answers its version command with the
 #   version the image was built with
 # - /licenses/<tool>/LICENSE non-empty and THIRD-PARTY-NOTICES.md names the tool
-# - the OSV offline databases (npm, NuGet, PyPI) and both rule packs at the locked SHAs are present
+# - the OSV offline databases (npm, NuGet, PyPI) and both rule packs at the locked SHAs are present, and
+#   semgrep loads every rule of ratifyr's platform pack (--profile ratifyr's semgrep-platform)
 # - the trivy database, the CA bundle (TLS for ratifyr's scan-data refresh) and /licenses/LICENSE are present
 # - the telemetry and offline env keys are set; uid 10001; no executables under the data dirs
 # - nothing under /opt/ratifyr, /opt/aidw or /licenses is world-writable, group-writable or not root's
@@ -39,6 +40,13 @@ for sha in $(sed -n 's/.*"\([0-9a-f]\{40\}\)".*/\1/p' "$C/manifest.json"); do
   grep -q " $sha " "$C/semgrep-rules/MANIFEST" && ok "rule pack $sha" || bad "rule pack $sha not in MANIFEST"
 done
 [ -L /opt/aidw/semgrep-rules ] && [ -n "$(find /opt/aidw/semgrep-rules/ -name '*.yaml' | head -1)" ] && ok "rule ids at /opt/aidw/semgrep-rules" || bad "/opt/aidw/semgrep-rules missing"
+# The platform pack (--profile ratifyr): semgrep-platform's parser fails the tool unless semgrep loaded every
+# PLATFORM_ARTIFACT_RULE_IDS and BYPASS_RULE_IDS rule from PLATFORM_RULES_DIR, so a clean run proves the pack.
+P=/opt/aidw/semgrep-rules/aidw-platform
+t="$(mktemp -d)"; echo "x = 1" > "$t/a.py"
+"$C/bin/codescan" scan "$t" --profile ratifyr --tools semgrep-platform --out "$t/r.json" >/dev/null 2>&1; rc=$?
+[ -s "$P/NOTICE" ] && [ "$rc" = "0" ] && ok "platform rule pack at $P" || bad "platform rule pack at $P: scan exit $rc, $(grep -o '"notes": "[^"]*' "$t/r.json" 2>/dev/null | head -1)"
+rm -rf "$t"
 [ "$(readlink -f /usr/local/bin/node)" = "$C/node/bin/node" ] && ok "node at /usr/local/bin/node" || bad "/usr/local/bin/node is not codescan's node"
 [ "$(readlink -f /usr/local/bin/bandit)" = "$C/bandit/bin/bandit" ] && ok "bandit at /usr/local/bin/bandit" || bad "/usr/local/bin/bandit is not codescan's bandit"
 [ -x "$C/bandit/bin/bandit" ] && [ ! -e "$C/venv/bin/bandit" ] && ok "bandit in its own venv only" || bad "bandit is not (only) in $C/bandit"

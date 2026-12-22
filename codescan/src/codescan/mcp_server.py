@@ -97,10 +97,10 @@ class _Run:
         self.collected = False  # the last round (with the result) was returned
         self.done = threading.Event()
 
-    def tool_done(self, name: str, done: int, total: int, findings: list[Any]) -> None:
-        """One scanner finished (called from the worker thread)."""
+    def tool_done(self, run: dict[str, Any], done: int, total: int, findings: list[Any]) -> None:
+        """One scanner finished (called from the worker thread with its run record)."""
         with self.lock:
-            self.finished.append(name)
+            self.finished.append(run["name"])
             self.total = total
             self.findings.extend(findings)
 
@@ -237,7 +237,7 @@ def _summary(result: Mapping[str, Any], findings: list[dict[str, Any]], now: dat
 # --- running a scan ----------------------------------------------------------------------------
 
 
-def _run_scan(target: Path, on_tool_done: Callable[[str, int, int, list[Any]], None]) -> dict[str, Any]:
+def _run_scan(target: Path, on_tool_done: Callable[[dict[str, Any], int, int, list[Any]], None]) -> dict[str, Any]:
     """One scan of `target` in this (worker) thread; refuses while another is running. Remembers a finished
     scan's result for `report`; a stopped one is never remembered."""
     from .scan import NoFilesError, ScanStopped, reset_stop, scan
@@ -515,12 +515,12 @@ def _demo_rounds() -> None:
                        file=f"/a{i}.py", line=i, message=f"problem {i}", category="sast", title=f"problem {i}")
 
     run = _Run(ROOT)
-    run.tool_done("bandit", 1, 12, [finding(1), finding(2, "critical")])
+    run.tool_done({"name": "bandit"}, 1, 12, [finding(1), finding(2, "critical")])
     first = round_view(run)
     assert [f["id"] for f in first["findings"]] == ["k2", "k1"] and first["findings"][0]["file"] == "a2.py", first
     assert "bandit" not in first["still_running"] and "semgrep" in first["still_running"]
     assert first["next_step"].startswith(ROUND_STEP) and first["summary"]["found_so_far"] == {"critical": 1, "high": 1}
-    run.tool_done("gitleaks", 2, 12, [finding(3)])
+    run.tool_done({"name": "gitleaks"}, 2, 12, [finding(3)])
     assert [f["id"] for f in round_view(run)["findings"]] == ["k3"]  # only what is new
     assert round_view(run)["findings"] == [] and run.sent == {"k1", "k2", "k3"}
     result = _demo_result("x", 3)

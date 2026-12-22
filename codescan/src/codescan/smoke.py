@@ -5,7 +5,9 @@ osv-scanner) assert "at least N" plus named ids that must keep appearing, becaus
 daily. A count change fails until a human re-records the file (`codescan smoke --record`) and commits it
 with a reason. The fake secret gitleaks and trivy must find is generated here at run time and never
 committed. Also renders the SARIF, Markdown and HTML writers once so a broken writer fails the smoke, and
-runs the MCP server's checks (smoke_mcp) against the same scans."""
+runs the MCP server's checks (smoke_mcp) against the same scans. A second pass scans both twins with
+`--profile ratifyr`'s own checks (RATIFYR_TOOLS, plus its general semgrep pass over every rule pack): the
+expectations' ratifyr-vuln and ratifyr-clean."""
 from __future__ import annotations
 
 import json
@@ -20,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 DB_TOOLS = frozenset({"trivy", "osv-scanner"})
+TWINS = ("vuln", "clean")
+RATIFYR_PREFIX = "ratifyr-"  # the --profile ratifyr pass's expectations: ratifyr-vuln, ratifyr-clean
 
 
 def _fake_token() -> str:
@@ -53,19 +57,21 @@ def _observe(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _run(fixture: Path, plant: bool) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Scan a copy of one fixture twin (with a planted secret for the vulnerable one): (what it observed,
-    the result)."""
+def _run(fixture: Path, plant: bool, ratifyr: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Scan a copy of one fixture twin (with a planted secret for the vulnerable one), with the default
+    profile or `ratifyr`'s own checks: (what it observed, the result)."""
     from .__main__ import _markdown, sarif
     from .report import report_html, section_from_result
     from .scan import scan
+    from .tools import RATIFYR_TOOLS
 
     with tempfile.TemporaryDirectory(prefix="codescan-smoke-") as tmp:
         tree = Path(tmp) / fixture.name
         shutil.copytree(fixture, tree)
         if plant:
             _plant_secret(tree)
-        result = scan(tree)
+        result = (scan(tree, profile="ratifyr", tools=["semgrep", *(t.name for t in RATIFYR_TOOLS)]) if ratifyr
+                  else scan(tree))
     assert sarif(result).get("runs") is not None, "SARIF writer produced no runs"
     assert _markdown(result).startswith("# codescan:"), "Markdown writer broke"
     assert report_html(result).isascii(), "HTML writer broke"
@@ -154,7 +160,8 @@ def main(directory: str, record: bool = False) -> int:
     """`codescan smoke`: scan both twins and check them against expectations.json (or print new expectations
     with `record`); exit 0 only when every expectation holds."""
     d = Path(directory)
-    runs = {twin: _run(d / twin, plant=twin == "vuln") for twin in ("vuln", "clean")}
+    runs = {twin: _run(d / twin, plant=twin == "vuln") for twin in TWINS}
+    runs |= {RATIFYR_PREFIX + twin: _run(d / twin, plant=False, ratifyr=True) for twin in TWINS}
     observed = {twin: obs for twin, (obs, _) in runs.items()}
     if record:
         doc = _record(observed)
@@ -165,7 +172,8 @@ def main(directory: str, record: bool = False) -> int:
         print(f"no expectations at {exp_path} (run `codescan smoke --record` to write them)")
         return 1
     exp = json.loads(exp_path.read_text(encoding="utf-8"))
-    fails = [msg for twin in ("vuln", "clean") for msg in _check(twin, observed[twin], exp[twin])]
+    fails = [msg for twin in observed for msg in
+             (_check(twin, observed[twin], exp[twin]) if twin in exp else [f"{twin}: no expectations recorded"])]
     from .smoke_mcp import check as check_mcp
     fails += check_mcp(d, runs["vuln"][1], runs["clean"][1])
     for msg in fails:

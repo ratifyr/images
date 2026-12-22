@@ -18,13 +18,33 @@ workspace takes only `/opt/ratifyr/codescan/bandit` and `/opt/ratifyr/codescan/l
 it runs while code is being written. That is why bandit has a venv of its own.
 
 ```
-codescan scan <path> [--format json|sarif|md|html] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                     [--severity-floor medium] [--health-floor N] [--exceptions osv-scanner.toml ...]
-                     [--semgrep-rule-timeout 30]
+codescan scan <path> [--format json|sarif|md|html] [--out FILE] [--profile default|ratifyr] [--tools a,b]
+                     [--policy scan-policy.json] [--severity-floor medium] [--health-floor N]
+                     [--exceptions osv-scanner.toml ...] [--semgrep-rule-timeout 30] [--progress]
                      [--sarif FILE] [--md FILE] [--badge FILE] [--badges DIR]
-codescan tools | version | selftest | smoke [dir] [--record] | badge <result.json> [--dir DIR]
+codescan tools [--profile P] | version | selftest | smoke [dir] [--record] | badge <result.json> [--dir DIR]
 codescan mcp [--root /src]
 ```
+
+The scan runs one profile's tools (`codescan tools --profile P` lists them); `--tools` picks from that
+profile, and a name outside it is a usage error (exit 2).
+
+| tool | profile | what it finds |
+|---|---|---|
+| scc, lizard, jscpd, interrogate | default | size, cyclomatic complexity, duplication, Python docstring coverage |
+| semgrep | default | SAST with the two MIT rule packs (`--profile ratifyr`: every pack under the rules dir) |
+| bandit, eslint-security, checkov | default | Python and JS/TS security rules, IaC misconfigurations |
+| gitleaks, trivy, osv-scanner, syft | default | secrets, vulnerable dependencies (offline databases), the SBOM and its licences |
+| wcag-contrast | default | a CSS rule whose text colour on its background is under WCAG AA's 4.5:1 |
+| semgrep-platform | ratifyr | ratifyr's platform rule pack (test sign-in backdoors, auth bypasses) over every path; fails unless every rule loaded |
+| nosem | ratifyr | every inline `nosem`/`nosemgrep` comment (never gates) |
+| design-colors, responsive-widths | ratifyr | a hardcoded colour where `design/tokens.css` defines tokens; a fixed width wider than a 320px phone |
+| unhandled-subscribe | ratifyr | an RxJS `.subscribe(...)` with no error callback |
+
+`--profile ratifyr` adds the checks ratifyr runs on the apps it builds; the MCP server always scans with the
+default profile. `--progress` writes one JSON line per finished tool to stderr,
+`{"event": "tool", "tool", "status", "findings", "duration_ms"}` (status `ok`, `failed`, `not_applicable` or
+`missing`), then `{"event": "done", "gating", "health"}`; without it stderr is unchanged.
 
 `--format html` writes the Code Health report: one self-contained page (pure ASCII, no scripts, the
 ratifyr codescan header and footer) headed with the scanned folder's name. `codescan mcp` serves two tools
@@ -69,10 +89,11 @@ SARIF, Markdown into the step summary, and the badge JSON files; `health-floor` 
 codescan holds the generic part of ratifyr's Code Health scan and its Code Health report, and ratifyr
 imports them from this package (`ratifyr-codescan`), so a codescan finding carries the same `finding_key`,
 `rule_id`, fields and gating decision as ratifyr's, and the report has the same layout and formula. The
-ratifyr-only checks stay in ratifyr: the platform semgrep pack and `nosem`, `git_churn`, `dotnet_docs`,
-`outdated`, `wcag_contrast`, `design_static`, `unhandled_subscribe`, the traceability-matrix drop, the
-baseline and known gaps. First copied from ratifyr (ai-dev-workflow `da263604`, 2026-11-29) and moved
-here in 2026-12; change them here.
+checks that need ratifyr's workspace stay in ratifyr: `git_churn`, `dotnet_docs`, `outdated`, the
+traceability-matrix drop, the baseline and known gaps. First copied from ratifyr (ai-dev-workflow
+`da263604`, 2026-11-29) and moved here in 2026-12; change them here. ratifyr's own source checks (the
+platform semgrep pack, `nosem`, `design_static_checks`, `wcag_contrast`, `unhandled_subscribe`) moved here in
+codescan 1.2.0, as `--profile ratifyr`.
 
 | file | what it holds |
 |---|---|
@@ -80,6 +101,8 @@ here in 2026-12; change them here.
 | `health.py` | the Code Health score (the one scorer; ratifyr calls it) |
 | `scores.py`, `report.py` | the Code Health report: rows, top issues, scan-policy and scan-data blocks |
 | `rules.py`, `sast_parsers.py` | stdlib-only leaves (bypass and platform-artifact rules, SAST parsers) that ratifyr's workspace copies |
+| `design_static_checks.py`, `wcag_contrast.py`, `unhandled_subscribe.py` | stdlib-only first-party checks, run by file (`python -I`); `design_static_checks.py` is ratifyr's Stop hook module, byte for byte |
+| `../semgrep-platform/` | ratifyr's platform rule pack (MIT, see its NOTICE; its `semgrep --test` fixtures stay in ratifyr); the image bakes it at `/opt/ratifyr/codescan/semgrep-rules/aidw-platform` |
 | `policy.py`, `exceptions.py` | scan policy, documented exceptions |
 | `settings.py` | every tunable and install path; ratifyr binds its live config (`settings.bind`) |
 | `scan.py`, `tools.py`, `mcp_server.py`, `__main__.py` | running the scanners in a container, the MCP server, the CLI |
@@ -90,9 +113,12 @@ text and the generic scoring parts live in the shared package [`ratifyr-report`]
 lockup the report shows. It is not under the MIT License: see `brand/NOTICE` and
 [TRADEMARKS.md](../TRADEMARKS.md).
 
-The rule packs also answer at `/opt/aidw/semgrep-rules` (a symlink): semgrep prefixes rule ids with the
-`--config` path, and the agent's ids, finding keys and scan-policy scopes read
-`opt.aidw.semgrep-rules.<pack>...`.
+The rule packs also answer at `/opt/aidw/semgrep-rules` (a symlink): semgrep prefixes a rule id with its
+rule file's path as given (not resolved), and the agent's ids, finding keys and scan-policy scopes read
+`opt.aidw.semgrep-rules.<pack>...`. The default profile's semgrep pass names each vendored pack directory
+(`--config .../semgrep-rules --config .../malicious-code-ruleset`), so it never reads `aidw-platform`;
+measured at semgrep 1.189.0 on the smoke fixture, its rules, ids and finding keys are the ones a single
+`--config` of the whole directory gives.
 
 Settings the agent reads from Org Settings are environment variables here, with the agent's defaults:
 `LIZARD_MAX_CCN` (20), `LIZARD_HIGH_CCN` (25), `QUALITY_MAX_DUPLICATION_PERCENT` (3.0),
@@ -117,9 +143,11 @@ Settings the agent reads from Org Settings are environment variables here, with 
 ## Tests
 
 - `codescan selftest` (L0): every tool (trivy and syft included) answers with the version the image was
-  built with, licenses and notices present, trivy and OSV databases and both rule packs present, telemetry
-  env set, uid 10001, nothing writable by others.
+  built with, licenses and notices present, trivy and OSV databases and both rule packs present, every rule
+  of the platform pack loads (a `--profile ratifyr --tools semgrep-platform` scan), telemetry env set, uid
+  10001, nothing writable by others.
 - `codescan smoke` (L1): `smoke/vuln` has known findings for every tool, `smoke/clean` is its clean twin;
+  both are scanned again with `--profile ratifyr`'s own checks (expectations `ratifyr-vuln`, `ratifyr-clean`);
   `smoke/expectations.json` holds a real run's counts and rule ids (`codescan smoke --record` rewrites it;
   commit the diff with a reason). The fake GitHub token gitleaks and trivy must find is generated at run
   time, never committed. Then the MCP server, over stdio as an app talks to it: `tools/list`, a scan of a

@@ -1,41 +1,58 @@
-"""codescan's tool table: ratifyr's Code Health ("root mode") tools minus the ratifyr-only ones, built from
-core's command builders with this image's install paths (settings.TOOL_BINARIES). ratifyr keeps its own
-table (its repo_scan.TOOLS), with semgrep-platform, nosem, git-churn, dotnet-docs, outdated, wcag-contrast,
-design-colors/responsive-widths and unhandled-subscribe besides these."""
+"""codescan's tool tables, built from core's command builders with this image's install paths
+(settings.TOOL_BINARIES), one per profile (PROFILES):
+- default (TOOLS): ratifyr's Code Health ("root mode") tools plus wcag-contrast, a generic WCAG check;
+- ratifyr: those plus RATIFYR_TOOLS, the checks ratifyr runs on the apps it builds (its platform rule pack,
+  nosem, design-colors/responsive-widths and unhandled-subscribe), with the general semgrep pass reading
+  every rule pack (ratifyr's: its platform pass's findings dedupe with that pass's).
+ratifyr keeps git-churn, dotnet-docs and outdated (they need its workspace's .git, build or network)."""
 from __future__ import annotations
 
 import os
+import shlex
+import sys
+from dataclasses import replace
 from functools import partial
+from pathlib import Path
 
 from . import settings
 from .core import (
+    DESIGN_STATIC_RULES,
+    _CSS_FILES_PROBE,
     _NON_APPLICATION_DIR_NAMES,
     _PACKAGE_JSON_PROBE,
     _PYTHON_FILES_PROBE,
     _ROOT_EXCLUDED,
     _SEMGREP_OK_EXIT_CODES,
     _SEMGREP_ROOT_MODE_FLAGS,
+    _STYLE_FILES_PROBE,
     _SYFT_EXCLUDES,
+    PLATFORM_RULES_DIR,
     ToolSpec,
     _build_checkov_command,
     _build_gitleaks_command,
     _build_jscpd_command,
     _build_semgrep_command,
+    _build_semgrep_platform_command,
     _bin,
     _build_trivy_command,
     _checkov_skip_path_regex,
     parse_bandit,
     parse_checkov,
+    parse_design_static,
     parse_eslint,
     parse_gitleaks,
     parse_interrogate,
     parse_jscpd,
     parse_lizard,
+    parse_nosem,
     parse_osv,
     parse_scc,
     parse_semgrep,
+    parse_semgrep_platform,
     parse_syft,
     parse_trivy,
+    parse_unhandled_subscribe,
+    parse_wcag_contrast,
 )
 
 _C = "/opt/ratifyr/codescan"
@@ -63,10 +80,44 @@ def semgrep_jobs(meminfo: str = "/proc/meminfo") -> int:
     return max(1, min(os.cpu_count() or 1, free_mb // 400))
 
 
+def vendored_rule_packs(rules_dir: str) -> str:
+    """One --config per rule pack directory under `rules_dir` except the platform pack, so the default pass
+    never reads it; the whole `rules_dir` when it lists none (a host without the image's packs). semgrep
+    prefixes a rule id with its rule file's own path, not the --config argument (measured at 1.189.0 on the
+    smoke fixture: the same 104 rules, ids and finding keys as one --config of the whole directory)."""
+    platform = os.path.basename(PLATFORM_RULES_DIR)
+    try:
+        packs = sorted(e.name for e in os.scandir(rules_dir) if e.is_dir() and e.name != platform)
+    except OSError:
+        packs = []
+    return " ".join(f"--config {rules_dir}/{p}" for p in packs) or f"--config {rules_dir}"
+
+
 # `--x-parmap -j N`: semgrep's process-based parallelism. Its default (threads sharing one heap) spent most of
 # a scan in garbage collection: 222 s against 71 s for the same files, rules and findings (semgrep 1.189.0,
 # 12 CPUs). semgrep calls the flag deprecated; if a release drops it, the L1 smoke fails on the update.
-SEMGREP_COMMAND = _build_semgrep_command(f"{_SEMGREP_ROOT_MODE_FLAGS} --x-parmap -j {semgrep_jobs()}")
+_SEMGREP_FLAGS = f"{_SEMGREP_ROOT_MODE_FLAGS} --x-parmap -j {semgrep_jobs()}"
+SEMGREP_COMMAND = _build_semgrep_command(_SEMGREP_FLAGS, vendored_rule_packs(settings.SEMGREP_RULES_DIR))
+RATIFYR_SEMGREP_COMMAND = _build_semgrep_command(_SEMGREP_FLAGS)  # every pack, the platform's included
+# The first-party checks are this package's own stdlib modules, run by file with this interpreter (-I: no
+# environment, no user site, no script directory on the path).
+_PY = shlex.quote(sys.executable)
+_HERE = Path(__file__).resolve().parent
+
+
+def _leaf(name: str) -> str:
+    """This package's module `name` as a shell word: its file's path, quoted."""
+    return shlex.quote(str(_HERE / name))
+
+
+# design_static_checks lists the files to judge with `git ls-files` (it is ratifyr's Stop hook's module,
+# byte for byte). The prepared copy holds no .git, so git reads a throwaway bare repository with the copy as
+# its work tree: every file untracked, so listed -- the files git would commit, as prepare copied them.
+_DESIGN_STATIC = (
+    'g=$(mktemp -d) && git init -q --bare "$g" && GIT_DIR="$g" GIT_WORK_TREE=. '
+    f"{_PY} -I {_leaf('design_static_checks.py')} --scan . --rule {{rule}} > agent-work/{{rule}}.json; "
+    'rc=$?; rm -rf "$g"; exit $rc'
+)
 BANDIT_COMMAND = (
     f"{_bin('bandit')} -r . -f json -o agent-work/bandit.json -s B101 "
     "-x './node_modules,./.venv,./apps/*/.venv,./venv/,./agent-work,./.ai-dev-workflow' --ignore-nosec --ini /dev/null --exit-zero"
@@ -141,9 +192,77 @@ TOOLS: tuple[ToolSpec, ...] = (
         applies=_PACKAGE_JSON_PROBE,
     ),
     ToolSpec(
+        # First-party (wcag_contrast.py, stdlib only): "n/a" licence, as ratifyr's.
+        "wcag-contrast", "n/a", True,
+        f"{_PY} -I {_leaf('wcag_contrast.py')} . > agent-work/wcag-contrast.json",
+        "agent-work/wcag-contrast.json", parse_wcag_contrast, f"{_PY} -I --version",
+        applies=_CSS_FILES_PROBE,
+    ),
+    ToolSpec(
         "syft", "Apache-2.0", True,
         f"{_bin('syft')} dir:. {_SYFT_EXCLUDES} -o cyclonedx-json=agent-work/sbom.json",
         "agent-work/sbom.json", parse_syft, f"{_bin('syft')} version",
     ),
 )
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
+
+# The checks ratifyr runs on the apps it builds, as its repo_scan ToolSpecs (names, licences, exit codes,
+# empty-output and applicability rules). Every one reads the prepared copy only.
+RATIFYR_TOOLS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        # The platform rule pack's own pass over every path (core._build_semgrep_platform_command). Same engine
+        # and licence as `semgrep`; its findings dedupe with that pass's where both see a file.
+        "semgrep-platform", "LGPL-2.1", False,
+        _build_semgrep_platform_command(),
+        "agent-work/semgrep-platform.sarif", parse_semgrep_platform, f"{_bin('semgrep')} --version",
+        ok_exit_codes=_SEMGREP_OK_EXIT_CODES,
+    ),
+    ToolSpec(
+        # Every inline nosem/nosemgrep comment as `path:line` rows (core.parse_nosem); prose files are skipped.
+        # grep's own exit status is the run's: dash has no pipefail, so grep writes its rows to a file of its
+        # own, beside the output (agent-work/ is excluded).
+        "nosem", "n/a", True,
+        "/usr/bin/grep -rnIiE --exclude-dir=agent-work --exclude='*.md' --exclude='*.mdx' --exclude='*.txt' "
+        "--exclude='*.rst' '(^|[^A-Za-z0-9_])nosem(grep)?([^A-Za-z0-9_]|$)' . > agent-work/nosem.rows; "
+        "rc=$?; cut -d: -f1,2 agent-work/nosem.rows > agent-work/nosem.txt; exit $rc",
+        "agent-work/nosem.txt", parse_nosem, "/usr/bin/grep --version",
+        empty_output_ok=True,
+        ok_exit_codes=frozenset({0, 1}),  # grep: 0 matches, 1 none, 2 an error
+    ),
+    *(
+        ToolSpec(
+            # design_static_checks.py, whole tree: design-colors judges nothing without design/tokens.css.
+            rule, "n/a", True,
+            _DESIGN_STATIC.format(rule=rule),
+            f"agent-work/{rule}.json", partial(parse_design_static, rule), f"{_PY} -I --version",
+            applies=_STYLE_FILES_PROBE,
+        )
+        for rule in DESIGN_STATIC_RULES
+    ),
+    ToolSpec(
+        "unhandled-subscribe", "n/a", True,
+        f"{_PY} -I {_leaf('unhandled_subscribe.py')} . > agent-work/unhandled-subscribe.json",
+        "agent-work/unhandled-subscribe.json", parse_unhandled_subscribe, f"{_PY} -I --version",
+        applies=_PACKAGE_JSON_PROBE,
+    ),
+)
+
+PROFILES: dict[str, tuple[ToolSpec, ...]] = {
+    "default": TOOLS,
+    "ratifyr": tuple(replace(t, command=RATIFYR_SEMGREP_COMMAND) if t.name == "semgrep" else t for t in TOOLS)
+    + RATIFYR_TOOLS,
+}
+
+
+def profile_tools(profile: str, names: list[str] | None = None) -> list[ToolSpec]:
+    """The profile's tools, or the named ones from it. Raises ValueError naming an unknown profile, or a name
+    outside the profile (saying which profile has it)."""
+    if profile not in PROFILES:
+        raise ValueError(f"unknown profile {profile!r}; known: {', '.join(PROFILES)}")
+    table = {t.name: t for t in PROFILES[profile]}
+    outside = [n for n in names or [] if n not in table]
+    if outside:
+        homes = {n: [p for p, ts in PROFILES.items() if any(t.name == n for t in ts)] for n in outside}
+        where = "; ".join(f"{n} is in --profile {h[0]}" if h else f"{n} is no codescan tool" for n, h in homes.items())
+        raise ValueError(f"tool(s) {', '.join(outside)} not in the {profile} profile ({where})")
+    return [table[n] for n in names] if names else list(PROFILES[profile])

@@ -4,7 +4,7 @@
 # the image ratifyr pins (ratifyr's CI checks it).
 [project]
 name = "ratifyr-codescan"
-version = "1.1.1"
+version = "1.2.0"
 description = "codescan's scan core, Code Health report and MCP server (ratifyr/images)"
 license = "MIT"
 requires-python = ">=3.12"
@@ -42,8 +42,9 @@ platform = "linux"  # the image's platform: os.killpg and signal.SIGKILL exist t
 files = ["src/codescan"]
 mypy_path = "../report/src"  # ratifyr_report, the shared package (report/pyproject.toml types it)
 
-# The scan core as ratifyr had it: ratifyr's shrinking ignore list held it (src.repo_scan, src.sarif).
-# Fix a module, delete its line. ratifyr_report.sarif: mypy follows the import into report/src.
+# The scan core as ratifyr had it: ratifyr's shrinking ignore list held it (src.repo_scan, src.sarif,
+# src.gates.design_static_checks: ratifyr's Stop hook module, kept byte for byte). Fix a module, delete its
+# line. ratifyr_report.sarif: mypy follows the import into report/src.
 [[tool.mypy.overrides]]
-module = ["codescan.core", "codescan.health", "ratifyr_report.sarif"]
+module = ["codescan.core", "codescan.health", "codescan.design_static_checks", "ratifyr_report.sarif"]
 ignore_errors = true

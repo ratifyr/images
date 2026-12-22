@@ -1,13 +1,18 @@
 """codescan CLI.
-  codescan scan [path] [--format json|sarif|md|html] [--out FILE] [--tools a,b] [--policy scan-policy.json]
-                       [--severity-floor medium] [--health-floor N] [--exceptions osv-scanner.toml ...]
-                       [--semgrep-rule-timeout 30]
+  codescan scan [path] [--format json|sarif|md|html] [--out FILE] [--profile default|ratifyr] [--tools a,b]
+                       [--policy scan-policy.json] [--severity-floor medium] [--health-floor N]
+                       [--exceptions osv-scanner.toml ...] [--semgrep-rule-timeout 30] [--progress]
                        [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE]
   codescan mcp           the MCP server over stdio (the folder to scan is mounted at /src)
-  codescan tools | version | selftest | smoke [dir] [--record]
+  codescan tools [--profile P] | version | selftest | smoke [dir] [--record]
   codescan badge <result.json> [--out FILE] [--dir DIR]
 Exit: 0 no gating finding (and the Code Health score at or above --health-floor when given), 1 gating
-findings or a score below the floor, 2 a tool failed or was missing (the result is incomplete).
+findings or a score below the floor, 2 a tool failed or was missing (the result is incomplete), or a usage
+error (a --tools name outside the profile).
+--profile ratifyr adds the checks ratifyr runs on the apps it builds (tools.RATIFYR_TOOLS); --tools picks
+from the profile's tools. `tools --profile P` lists them (without --profile: every binary and its version).
+--progress: one JSON line per finished tool on stderr, {"event": "tool", "tool", "status", "findings",
+"duration_ms"} (status: ok, failed, not_applicable or missing), then {"event": "done", "gating", "health"}.
 --badges DIR writes shields.io endpoint JSON for codescan, Code Health and each measured leg
 (codescan.json, health.json, security.json, maintainability.json, complexity.json, duplication.json).
 --format html: the Code Health report page (pure ASCII, so a shell redirect writes it intact).
@@ -130,7 +135,10 @@ def _parser() -> argparse.ArgumentParser:
     sc.add_argument("path", nargs="?", default="/src", help="the folder to scan (default /src, the mount)")
     sc.add_argument("--format", choices=("json", "sarif", "md", "html"), default="json")
     sc.add_argument("--out")
-    sc.add_argument("--tools")
+    sc.add_argument("--profile", choices=("default", "ratifyr"), default="default",
+                    help="default, or ratifyr: plus the checks ratifyr runs on the apps it builds")
+    sc.add_argument("--tools", help="comma-separated tool names from the profile (default: all of them)")
+    sc.add_argument("--progress", action="store_true", help="one JSON line per finished tool on stderr")
     sc.add_argument("--policy")
     sc.add_argument("--severity-floor")
     sc.add_argument("--semgrep-rule-timeout", type=int,
@@ -145,8 +153,10 @@ def _parser() -> argparse.ArgumentParser:
     bd.add_argument("result")
     bd.add_argument("--out")
     bd.add_argument("--dir", help="write every badge into this directory instead")
-    for name in ("tools", "version", "selftest"):
+    for name in ("version", "selftest"):
         sub.add_parser(name)
+    sub.add_parser("tools").add_argument("--profile", choices=("default", "ratifyr"),
+                                         help="list this profile's scan tools instead of the binaries")
     sub.add_parser("mcp").add_argument("--root", default="/src", help="the shared project folder (default /src)")
     sm = sub.add_parser("smoke")
     sm.add_argument("dir", nargs="?", default="/opt/ratifyr/codescan/smoke")
@@ -158,6 +168,11 @@ def _cmd_info(args: argparse.Namespace) -> int:
     """version / tools / selftest: what this image holds."""
     if args.cmd == "selftest":
         os.execv("/bin/sh", ["sh", "/opt/ratifyr/codescan/bin/selftest.sh"])
+    if args.cmd == "tools" and args.profile:
+        from .tools import PROFILES
+        for tool in PROFILES[args.profile]:
+            print(tool.name, tool.license)
+        return 0
     manifest = MANIFEST.read_text(encoding="utf-8")
     if args.cmd == "version":
         sys.stdout.write(manifest)
@@ -178,14 +193,15 @@ def _cmd_badge(args: argparse.Namespace) -> int:
 
 
 def _scan_inputs(args: argparse.Namespace, ap: argparse.ArgumentParser) -> tuple[list[str] | None, list, tuple]:
-    """(tools, policy, exceptions) from the scan arguments; an unknown tool is a usage error."""
+    """(tools, policy, exceptions) from the scan arguments; a tool outside the profile is a usage error."""
     from .exceptions import load_all
-    from .tools import TOOLS_BY_NAME
+    from .tools import profile_tools
 
     tools = [t.strip() for t in args.tools.split(",")] if args.tools else None
-    unknown = [t for t in tools or [] if t not in TOOLS_BY_NAME]
-    if unknown:
-        ap.error(f"unknown tool(s): {unknown}; known: {sorted(TOOLS_BY_NAME)}")
+    try:
+        profile_tools(args.profile, tools)
+    except ValueError as exc:
+        ap.error(str(exc))
     policy = []
     if args.policy:
         from .policy import load_policy
@@ -218,6 +234,17 @@ def _emit(result: dict, args: argparse.Namespace) -> None:
         _write_badges(result, args.badges)
 
 
+def _progress_line(event: dict) -> None:
+    """One --progress event as a JSON line on stderr, flushed at once."""
+    print(json.dumps(event), file=sys.stderr, flush=True)
+
+
+def _progress(run: dict, _done: int, _total: int, _findings: list) -> None:
+    """scan()'s per-tool callback under --progress: the finished tool's name, status, findings and time."""
+    _progress_line({"event": "tool", "tool": run["name"], "status": run["status"], "findings": run["findings"],
+                    "duration_ms": run["duration_ms"]})
+
+
 def _cmd_scan(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
     """scan: run the tools, write the outputs, exit 0 / 1 (gating or below the floor) / 2 (incomplete)."""
     # The tool table builds its commands at import, so the override goes in before it is imported.
@@ -227,10 +254,13 @@ def _cmd_scan(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
 
     tools, policy, exceptions = _scan_inputs(args, ap)
     try:
-        result = scan(Path(args.path), tools=tools, policy=policy, severity_floor=args.severity_floor, exceptions=exceptions)
+        result = scan(Path(args.path), tools=tools, policy=policy, severity_floor=args.severity_floor, exceptions=exceptions,
+                      profile=args.profile, on_tool_done=_progress if args.progress else None)
     except NoFilesError as exc:
         print(f"codescan: {exc}", file=sys.stderr)
         return 2
+    if args.progress:
+        _progress_line({"event": "done", "gating": result["summary"]["gating"], "health": result["health"]["score"]})
     _emit(result, args)
     if result["summary"]["degraded"]:
         return 2

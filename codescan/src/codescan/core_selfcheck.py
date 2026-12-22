@@ -2,7 +2,8 @@
 Code Health score, rules.py's platform rule ids, and the tool table tools.py builds from core's command
 builders. Moved from ratifyr's repo_scan._demo (sections s01-s09) in 2026-12, when codescan became the
 source of this code; ratifyr's _demo keeps only its own checks (its ScanReport, delta, baseline, the
-platform semgrep pack, the sandbox runners and its ratifyr-only tools).
+sandbox runners and the tools it keeps). s10-s11: the platform semgrep pack and ratifyr's first-party
+checks, which moved here with --profile ratifyr, the profiles and the CLI.
 
 The asserts and fixtures are ratifyr's, byte for byte where they could be. Where one had to change (a
 codescan equivalent with another shape, a fixture written out because its parser stays in ratifyr, or a
@@ -18,21 +19,28 @@ import re
 import shlex
 import tomllib
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from . import sast_parsers, settings
+from . import design_static_checks, sast_parsers, settings
 from .core import (
     _CVE_RE,
     _NON_APPLICATION_DIR_NAMES,
     _SYFT_EXCLUDES,
+    BYPASS_RULE_IDS,
+    BYPASS_RULE_INCLUDES,
+    DESIGN_STATIC_RULES,
+    PLATFORM_ARTIFACT_RULE_IDS,
+    PLATFORM_RULES_DIR,
     SONARJS_MAINTAINABILITY_RULES,
     _assemble_metrics,
     _bin,
     _build_checkov_command,
     _build_gitleaks_command,
     _build_semgrep_command,
+    _build_semgrep_platform_command,
     _build_trivy_command,
     _gitleaks_exclude_config,
     _norm_path,
@@ -52,16 +60,21 @@ from .core import (
     normalize_tier,
     parse_bandit,
     parse_checkov,
+    parse_design_static,
     parse_eslint,
     parse_gitleaks,
     parse_interrogate,
     parse_jscpd,
     parse_lizard,
+    parse_nosem,
     parse_osv,
     parse_scc,
     parse_semgrep,
+    parse_semgrep_platform,
     parse_syft,
     parse_trivy,
+    parse_unhandled_subscribe,
+    parse_wcag_contrast,
     risk_accepted_reason,
     sbom_ancestry,
     scan_policy_rows,
@@ -69,6 +82,7 @@ from .core import (
     sort_findings,
     stable_id,
     tool_shell,
+    unfiltered_root,
     uninstallable_lock_packages,
 )
 from .health import (
@@ -82,7 +96,7 @@ from .health import (
 from .rules import is_platform_artifact_rule
 from ratifyr_report.sarif import Finding
 from ratifyr_report.severity import SEVERITY_ORDER
-from .tools import TOOLS, TOOLS_BY_NAME
+from .tools import PROFILES, RATIFYR_TOOLS, TOOLS, TOOLS_BY_NAME, profile_tools, vendored_rule_packs
 
 
 def _vuln(tool: str, advisory: str, pkg: str, severity: str, aliases: tuple[str, ...] = (), source: str = "native") -> Finding:
@@ -835,28 +849,32 @@ def _s06_semgrep_rules_dir_and_licence_bar() -> None:
     # floor low); any other path tests the same thing.
     with patch.object(settings, "SEMGREP_RULES_DIR", "/srv/rules"):
         assert "--config /srv/rules " in _build_semgrep_command(), "the control: the patch took"
-    # (The semgrep-platform half, its fixed pack path, and the delta engine, delta_summary, ratifyr's
-    # profiles and select_tools stay in ratifyr.)
+        for _cmd in (_build_semgrep_platform_command(), _build_semgrep_platform_command("/work/x/abc")):
+            assert "--config /opt/aidw/semgrep-rules/aidw-platform " in _cmd and "/srv/rules" not in _cmd, _cmd
+    assert "--config /srv/x --metrics" in _build_semgrep_command(config="--config /srv/x"), "config replaces the dir"
+    # (The delta engine, delta_summary and ratifyr's select_tools stay in ratifyr.)
 
-    # Licence bar: semgrep is the one declared exception, and it must be declared. Adapted: codescan's
-    # table has no semgrep-platform (ratifyr-only), so the list is ratifyr's ["semgrep", "semgrep-platform"]
-    # without it.
+    # Licence bar: semgrep (both passes) is the one declared exception, and it must be declared. The default
+    # profile has no semgrep-platform (--profile ratifyr's), so its list is ratifyr's without it.
     non_permissive = [t.name for t in TOOLS if not t.permissive]
     assert non_permissive == ["semgrep"], non_permissive
-    assert all("--config auto" not in t.command for t in TOOLS), "no network rule fetch"
+    non_permissive = [t.name for t in PROFILES["ratifyr"] if not t.permissive]
+    assert non_permissive == ["semgrep", "semgrep-platform"], non_permissive
+    assert all("--config auto" not in t.command for t in PROFILES["ratifyr"]), "no network rule fetch"
 
 
 def _s07_offline_tools() -> None:
     """Self-check: the scanners run offline and never as an inline python3 program, a scan with no trivy
     database fails with the reason instead of scanning blind, and every live-tree exclude comes from the one
     tuple."""
-    # codescan's own table (tools.py); ratifyr's asserts on its wcag-contrast / unhandled-subscribe checks
-    # and its scan-data volume args (TRIVY_CACHE_ARG, OSV_DB_ARG, OSV_DB_DIR_SH) stay in ratifyr.
+    # codescan's own tables (tools.py); ratifyr's scan-data volume args (TRIVY_CACHE_ARG, OSV_DB_ARG,
+    # OSV_DB_DIR_SH) stay in ratifyr.
     # The platform never imports agent code: no tool runs an inline python3 program. Adapted: the literal
     # is split because semgrep's malicious-code pack (python-dynamic-execution-system) matches that text
-    # anywhere in this repository's own scan.
+    # anywhere in this repository's own scan; the first-party checks run as files, never inline.
     _inline = "python3 " "-c"
-    assert not [t.name for t in TOOLS if _inline in t.command], [t.name for t in TOOLS if _inline in t.command]
+    _all = PROFILES["ratifyr"]
+    assert not [t.name for t in _all if _inline in t.command], [t.name for t in _all if _inline in t.command]
     assert "--skip-db-update" in TOOLS_BY_NAME["trivy"].command
     # No network at scan time: a fresh container must scan exactly as a long-lived one. Without
     # --skip-check-update trivy downloads its misconfig check bundle on first use, which changes both
@@ -1009,23 +1027,54 @@ def _s07_paths_and_advisory_rules() -> None:
     assert not is_gating(_low_quality, severity_floor="medium", introduced_ids=None)
     assert is_gating(replace(_low_quality, finding_key="k8", severity="high"),
                      severity_floor="medium", introduced_ids=None)
-    # (wcag-contrast and unhandled-subscribe, their parsers, stay in ratifyr.)
+
+    # wcag-contrast / unhandled-subscribe (root-caused 2026-09-12): the two first-party checks'
+    # parsers degrade gracefully on empty/malformed tool output, same contract every other parser
+    # in this file already holds itself to.
+    assert parse_wcag_contrast("") == ([], {})
+    assert parse_wcag_contrast("not json") == ([], {})
+    _contrast_findings, _ = parse_wcag_contrast(
+        json.dumps([{"file": "apps/web/src/styles.scss", "line": 4, "selector": ".btn--gold", "ratio": 3.24}])
+    )
+    assert len(_contrast_findings) == 1 and _contrast_findings[0].severity == "high"
+    assert parse_unhandled_subscribe("") == ([], {})
+    _subscribe_findings, _ = parse_unhandled_subscribe(
+        json.dumps([{"file": "apps/web/src/app/features/results/results.component.ts", "line": 3}])
+    )
+    assert len(_subscribe_findings) == 1 and _subscribe_findings[0].category == "maintainability"
 
 
 def _s08_design_static_and_root_rule() -> None:
     """Self-check: a design-static finding gates only when the run names it, and the clean-extraction
     path rule (root segment, or a .gitignored prefix)."""
-    # design-colors / responsive-widths: their parser (design_static) and tool rows stay in ratifyr.
-    # Adapted: is_gating's DESIGN_STATIC_RULES branch is core's, so its gating asserts run on a hand-built
-    # finding with that rule id instead of parse_design_static's output.
+    # design-colors / responsive-widths: one module, two tools; each keeps only its own rule's findings.
+    assert parse_design_static("design-colors", "") == ([], {}) and parse_design_static("design-colors", "[1]") == ([], {})
+    _design_raw = json.dumps([
+        {"path": "src/a.css", "line": 2, "text": "color: red;", "rule": "design-colors", "fix": "Use a token."},
+        {"path": "src/a.css", "line": 9, "text": "color: blue;", "rule": "design-colors", "fix": "Use a token."},
+        {"path": "src/a.css", "line": 3, "text": "width: 600px;", "rule": "responsive-widths", "fix": "Be fluid."},
+    ])
+    _colors, _ = parse_design_static("design-colors", _design_raw)
+    _widths, _ = parse_design_static("responsive-widths", _design_raw)
+    assert [f.line for f in _colors] == [2, 9] and [f.line for f in _widths] == [3]
+    assert len({f.finding_key for f in _colors}) == 2, "two in one file stay two"
+    assert _colors[0].finding_key == parse_design_static("design-colors", _design_raw.replace('"line": 2', '"line": 5'))[0][0].finding_key
+    assert all(f.category == "maintainability" and f.severity == "high" for f in _colors + _widths)
     _gate: dict[str, Any] = dict(severity_floor="medium", direct_dependencies=None)
+    assert not is_gating(_colors[0], introduced_ids=None, **_gate), "no run named it: a whole-tree finding proves nothing"
+    assert is_gating(_colors[0], introduced_ids=frozenset({_colors[0].finding_key}), **_gate)
+    assert not is_gating(_colors[0], introduced_ids=frozenset(), **_gate), "legacy code never gates"
     _quality = _vuln("lizard", "r.q", "x", "high")
-    _color = replace(_quality, rule_id="design-colors", category="maintainability", file="src/a.css", line=2)
-    assert not is_gating(_color, introduced_ids=None, **_gate), "no run named it: a whole-tree finding proves nothing"
-    assert is_gating(_color, introduced_ids=frozenset({_color.finding_key}), **_gate)
-    assert not is_gating(_color, introduced_ids=frozenset(), **_gate), "legacy code never gates"
     assert is_gating(replace(_quality, category="maintainability"), introduced_ids=None, **_gate), "only these rules"
-    # (The version-probe retry, _run_one, the exit-code contract and nosem's shell line stay in ratifyr.)
+    # Adapted: ratifyr asserts its PROFILES["full"] / ["code_health"] and its /usr/bin/python3 line; here the
+    # two tools are --profile ratifyr's, run by this interpreter over a throwaway git index of the copy.
+    assert set(DESIGN_STATIC_RULES) == {design_static_checks.RULE_COLORS, design_static_checks.RULE_WIDTHS}
+    _ratifyr = {t.name: t for t in PROFILES["ratifyr"]}
+    for _name in DESIGN_STATIC_RULES:
+        assert _name in _ratifyr and _name not in TOOLS_BY_NAME, _name
+        assert "design_static_checks.py" in _ratifyr[_name].command
+        assert f" --scan . --rule {_name} > agent-work/{_name}.json; " in _ratifyr[_name].command, _ratifyr[_name].command
+    # (The version-probe retry and _run_one's exit-code contract stay in ratifyr; codescan's are scan.py's.)
 
     # --- T4 (Metrics Report): the Code Health scan -------------------------------------------------
     # is_non_application_path: None (every live-tree caller) keeps the any-depth rule; a frozenset
@@ -1097,7 +1146,7 @@ def _s08_code_health_set(ctx: SimpleNamespace) -> None:
     assert measure([], _tools, _noisy_metrics)["subscores"]["dependencies"] is None
     assert measure([], _tools, _noisy_metrics) == _clean
     assert set(_clean) >= {"score", "raw", "subscores", "basis", "coverage_fraction", "coverage_multiplier"}
-    # (ratifyr's PROFILES stay in ratifyr.)
+    # (ratifyr's PROFILES stay in ratifyr; codescan's are s10's.)
 
     # Scanner flags: repo config and inline suppressions never narrow a scan (each verified at its pin).
     # Read from codescan's own table, which holds every one of these tools.
@@ -1108,13 +1157,19 @@ def _s08_code_health_set(ctx: SimpleNamespace) -> None:
         ("interrogate", "-c /dev/null"), ("jscpd", "--config agent-work/jscpd-platform.json"),
     ):
         assert _flag in TOOLS_BY_NAME[_tool].command, (_tool, _flag)
-    # (parse_nosem stays in ratifyr.)
+    _nosem_findings, _ = parse_nosem("./src/a.js:2\n./src/a.js:3\nnot a row\n")
+    assert [(f.file, f.line, f.rule_id, f.category, f.severity) for f in _nosem_findings] == [
+        ("src/a.js", 2, "aidw.nosem", "maintainability", "low"), ("src/a.js", 3, "aidw.nosem", "maintainability", "low"),
+    ]
+    ctx.nosem_findings = _nosem_findings
 
 
-def _s09_root_mode() -> None:
-    """Self-check: root mode's excludes (every any-depth non-application exclude dropped but the scan's own
-    output dir), the general semgrep pass never reads a planted parent repo, and tool_shell."""
-    # (nosem findings never gating stays in ratifyr with nosem.)
+def _s09_root_mode(ctx: SimpleNamespace) -> None:
+    """Self-check: nosem findings never gate, root mode's excludes (every any-depth non-application exclude
+    dropped but the scan's own output dir), the general semgrep pass never reads a planted parent repo, and
+    tool_shell."""
+    assert len({f.finding_key for f in ctx.nosem_findings}) == 2, "one finding per comment"
+    assert not is_gating(ctx.nosem_findings[0], severity_floor="medium", introduced_ids=None, ignored_prefixes=frozenset())
     # Root mode drops every any-depth non-application exclude except the scan's own output dir. Renamed:
     # ratifyr builds these with _root_mode_specs(select_tools("code_health", ...)); codescan's own table
     # (tools.py) is that root-mode table.
@@ -1148,6 +1203,166 @@ def _s09_root_mode() -> None:
     # (run_repo_scan, the scan box, cancel_background_refresh and the background scans stay in ratifyr.)
 
 
+def _platform_sarif(rule_ids: list[str], uris: list[str]) -> str:
+    """A semgrep SARIF document with the given rule ids declared and one platform-seam result per uri."""
+    return json.dumps({"runs": [{"tool": {"driver": {"name": "semgrep", "rules": [{"id": r} for r in rule_ids]}}, "results": [
+        {"ruleId": "opt.aidw.semgrep-rules.aidw-platform.aidw-test-auth-seam", "level": "error", "message": {"text": "seam"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": u}, "region": {"startLine": 1}}}]}
+        for u in uris]}]})
+
+
+def _s10_platform_pack() -> None:
+    """Self-check (ratifyr's s05 platform half, moved with the pack in 2026-12): a platform semgrep pass
+    missing any of its rules fails the tool, the pack files' own rule lists, and the pass's command."""
+    # The platform pass (R119/R120): its parser fails the tool unless every gating platform rule loaded
+    # -- semgrep lists each rule it ran in tool.driver.rules, and a rules dir without the pack (image
+    # drift) still writes a clean, rule-less SARIF. The platform's own data and prose under
+    # .ai-dev-workflow/ is never a finding; code there is.
+    _pack = [f"opt.aidw.semgrep-rules.aidw-platform.{r}" for r in (*PLATFORM_ARTIFACT_RULE_IDS, *BYPASS_RULE_IDS)]
+    assert len(_pack) == 10
+    _kept, _ = parse_semgrep_platform(_platform_sarif(_pack, [
+        "src/Api/tests/DevAuth.cs", "src/Api/build/Bypass.cs", ".ai-dev-workflow/lib/Seam.cs",
+        ".ai-dev-workflow/manifest.json", ".ai-dev-workflow/04-plan.md", "docs/notes.md",
+    ]))
+    assert [f.file for f in _kept] == [
+        "src/Api/tests/DevAuth.cs", "src/Api/build/Bypass.cs", ".ai-dev-workflow/lib/Seam.cs", "docs/notes.md",
+    ], [f.file for f in _kept]
+    for _rules in ([], _pack[1:], _pack[:-1], _pack[:len(PLATFORM_ARTIFACT_RULE_IDS)],
+                   [r.replace(".aidw-platform.", ".other.") for r in _pack]):
+        try:
+            parse_semgrep_platform(_platform_sarif(_rules, []))
+            raise AssertionError(f"a pass without the platform rules must fail the tool: {_rules}")
+        except ValueError:
+            pass
+    # PLATFORM_ARTIFACT_RULE_IDS and BYPASS_RULE_INCLUDES are the two pack files' own rule lists (the
+    # image bakes both files): ids in file order, and each bypass rule's paths.include (A14). Adapted: the
+    # pack lives in this repository at codescan/semgrep-platform/aidw-platform.
+    _pack_dir = Path(__file__).resolve().parents[2] / "semgrep-platform" / "aidw-platform"
+    _pack_yaml = (_pack_dir / "auth-backdoor.yaml").read_text(encoding="utf-8")
+    assert tuple(re.findall(r"^\s*- id: (\S+)\s*$", _pack_yaml, re.M)) == PLATFORM_ARTIFACT_RULE_IDS
+    _bypass_yaml = (_pack_dir / "auth-bypass.yaml").read_text(encoding="utf-8")
+    assert tuple(re.findall(r"^\s*- id: (\S+)\s*$", _bypass_yaml, re.M)) == BYPASS_RULE_IDS
+    # Adapted: ratifyr's one-line pattern split in two, as the malicious-code pack's operator rule flags a line
+    # holding nine of ~^&*+ in this repository's own scan.
+    _id_then_include = (r"^\s*- id: (\S+)\s*$"
+                        r".*?^\s*include: (\[[^\n]*\])$")
+    _includes = re.findall(_id_then_include, _bypass_yaml, re.M | re.S)
+    assert {i: tuple(json.loads(inc)) for i, inc in _includes} == BYPASS_RULE_INCLUDES and len(_includes) == 7
+    # The aidw-platform-name rule must not flag the bypass pack itself: no id, no message names the platform.
+    _name_match = re.search(r"pattern-regex: (\(\?i\)\\baidw\S+)", _pack_yaml)
+    assert _name_match is not None
+    _name_re = re.compile(_name_match.group(1))
+    _messages = re.findall(r"^    message: >-\n((?:      .*\n)+)", _bypass_yaml, re.M)
+    assert _name_re.search("AIDW_TEST_AUTH"), "the control: the extracted pattern is the rule's"
+    assert len(_messages) == 7 and not any(_name_re.search(t) for t in (*BYPASS_RULE_IDS, *_messages))
+    # Its command: no ignore file, no size or time limit, the pack alone; on the live tree (codescan's
+    # prepared copy) it skips only the scanners' own output dir, and in root mode it scans the unfiltered
+    # copy beside the extraction.
+    _platform_cmd = {t.name: t for t in RATIFYR_TOOLS}["semgrep-platform"].command
+    for _flag in ("--x-ignore-semgrepignore-files", "--max-target-bytes 0", "--timeout 0", "--disable-nosem",
+                  "--config /opt/aidw/semgrep-rules/aidw-platform ", "--exclude /agent-work "):
+        assert _flag in _platform_cmd, _flag
+    # Adapted: ratifyr builds root mode through _root_mode_specs and patches /tmp/x/abc (B108 here).
+    _root_platform = _build_semgrep_platform_command("/work/x/abc")
+    assert _root_platform.startswith(f"cd {unfiltered_root('/work/x/abc')} && {_bin('semgrep')} scan "), _root_platform
+    assert "--exclude" not in _root_platform and "--output /work/x/abc/agent-work/semgrep-platform.sarif ." in _root_platform
+    # Fix round 1: the extraction's parent dir is sandbox-writable, so a `.git` planted there would
+    # make semgrep git-aware. Root mode never consults git.
+    assert " --no-git-ignore --project-root . " in _root_platform, _root_platform
+    # R148: the pack's path is fixed. AIDW_SEMGREP_RULES_DIR (SEMGREP_RULES_DIR) moves the general pass
+    # only (s06 patches it).
+    assert PLATFORM_RULES_DIR == "/opt/aidw/semgrep-rules/aidw-platform", PLATFORM_RULES_DIR
+
+
+def _s10_profiles() -> None:
+    """Self-check: the two profiles -- default is today's table plus wcag-contrast and its semgrep pass never
+    reads the platform pack; ratifyr adds RATIFYR_TOOLS and reads every pack -- and the --tools rule."""
+    _default = [t.name for t in PROFILES["default"]]
+    assert _default == ["scc", "lizard", "jscpd", "gitleaks", "trivy", "osv-scanner", "semgrep", "checkov",
+                        "interrogate", "bandit", "eslint-security", "wcag-contrast", "syft"], _default
+    assert [t.name for t in PROFILES["ratifyr"]] == [*_default, "semgrep-platform", "nosem", "design-colors",
+                                                     "responsive-widths", "unhandled-subscribe"]
+    _ratifyr = {t.name: t for t in PROFILES["ratifyr"]}
+    assert all(_ratifyr[t.name] == t for t in TOOLS if t.name != "semgrep"), "only the semgrep pass differs"
+    assert "aidw-platform" not in TOOLS_BY_NAME["semgrep"].command
+    assert f"--config {settings.SEMGREP_RULES_DIR} " in _ratifyr["semgrep"].command
+    assert "--x-parmap" in _ratifyr["semgrep"].command and " --no-git-ignore --project-root . " in _ratifyr["semgrep"].command
+    for _name, _leaf in (("wcag-contrast", "wcag_contrast.py"), ("unhandled-subscribe", "unhandled_subscribe.py")):
+        assert _leaf in _ratifyr[_name].command and _ratifyr[_name].command.endswith(f" . > agent-work/{_name}.json")
+    # nosem: grep's own status is the run's -- 1 (no matches, an empty report) is clean, 2 is not. (The
+    # real command runs in the image's smoke, which plants a comment.)
+    assert _ratifyr["nosem"].command.endswith("rc=$?; cut -d: -f1,2 agent-work/nosem.rows > agent-work/nosem.txt; exit $rc")
+    assert _ratifyr["nosem"].ok_exit_codes == frozenset({0, 1}) and _ratifyr["nosem"].empty_output_ok
+
+    # vendored_rule_packs: one --config per pack dir but the platform's; the whole dir when there is none.
+    import tempfile
+    with tempfile.TemporaryDirectory() as _d:
+        assert vendored_rule_packs(_d) == f"--config {_d}", "no pack dirs: the whole dir"
+        for _sub in ("semgrep-rules", "aidw-platform", "malicious-code-ruleset"):
+            os.mkdir(os.path.join(_d, _sub))
+        Path(_d, "MANIFEST").write_text("x", encoding="utf-8")
+        assert vendored_rule_packs(_d) == f"--config {_d}/malicious-code-ruleset --config {_d}/semgrep-rules"
+    assert vendored_rule_packs("/srv/no-such-dir") == "--config /srv/no-such-dir"
+
+    # profile_tools: --tools picks from the profile; a name outside it says where it lives.
+    assert [t.name for t in profile_tools("ratifyr", ["nosem", "semgrep"])] == ["nosem", "semgrep"]
+    assert profile_tools("ratifyr", ["semgrep"])[0] == _ratifyr["semgrep"]
+    for _args, _says in ((("default", ["nosem"]), "nosem is in --profile ratifyr"),
+                         (("default", ["bogus"]), "bogus is no codescan tool"), (("nope", None), "unknown profile")):
+        try:
+            profile_tools(*_args)  # type: ignore[arg-type]
+            raise AssertionError(_args)
+        except ValueError as exc:
+            assert _says in str(exc), (_args, exc)
+
+
+def _s11_cli() -> None:
+    """Self-check: the CLI's --profile/--tools usage error (exit 2), `tools --profile`, and --progress (one
+    JSON line per finished tool on stderr, then the done line)."""
+    import contextlib
+    import io
+    import tempfile
+
+    from . import scan as scan_module
+    from .__main__ import main as cli
+
+    _err = io.StringIO()
+    with contextlib.redirect_stderr(_err):
+        try:
+            cli(["scan", ".", "--tools", "nosem"])
+            raise AssertionError("a ratifyr-only tool without --profile ratifyr must be a usage error")
+        except SystemExit as exc:
+            assert exc.code == 2, exc.code
+    assert "not in the default profile" in _err.getvalue(), _err.getvalue()
+    _out = io.StringIO()
+    with contextlib.redirect_stdout(_out):
+        assert cli(["tools", "--profile", "ratifyr"]) == 0
+    assert [line.split()[0] for line in _out.getvalue().splitlines()] == [t.name for t in PROFILES["ratifyr"]]
+
+    def _fake_scan(_src: Any, *, on_tool_done: Any = None, profile: str = "default", tools: Any = None, **_kw: Any) -> dict:
+        """scan() without scanners: reports every selected tool finished, then a clean result."""
+        selected = profile_tools(profile, tools)
+        for i, spec in enumerate(selected, 1):
+            if on_tool_done is not None:
+                on_tool_done({"name": spec.name, "status": "ok", "findings": i, "duration_ms": 5}, i, len(selected), [])
+        return {"summary": {"gating": 0, "degraded": [], "findings": 0}, "health": {"score": 100}}
+
+    for _argv, _names in ((["--progress"], [t.name for t in TOOLS]),
+                          (["--progress", "--profile", "ratifyr", "--tools", "nosem,wcag-contrast"], ["nosem", "wcag-contrast"]),
+                          ([], [])):
+        _err = io.StringIO()
+        with tempfile.TemporaryDirectory() as _d, patch.object(scan_module, "scan", _fake_scan), \
+                contextlib.redirect_stderr(_err):
+            assert cli(["scan", _d, "--out", os.path.join(_d, "r.json"), *_argv]) == 0
+        _events = [json.loads(line) for line in _err.getvalue().splitlines()]
+        if not _names:
+            assert _events == [], "no --progress, no lines"
+            continue
+        assert [e.get("tool") for e in _events[:-1]] == _names and all(e["event"] == "tool" for e in _events[:-1])
+        assert set(_events[0]) == {"event", "tool", "status", "findings", "duration_ms"}, _events[0]
+        assert _events[-1] == {"event": "done", "gating": 0, "health": 100}, _events[-1]
+
+
 def main() -> None:
     """Runs every section in ratifyr's order; the sections pass their shared fixtures along in `ctx`."""
     ctx = SimpleNamespace()
@@ -1169,7 +1384,10 @@ def main() -> None:
     _s07_paths_and_advisory_rules()
     _s08_design_static_and_root_rule()
     _s08_code_health_set(ctx)
-    _s09_root_mode()
+    _s09_root_mode(ctx)
+    _s10_platform_pack()
+    _s10_profiles()
+    _s11_cli()
     print("core self-check: ok")
 
 

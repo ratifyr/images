@@ -45,6 +45,10 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git jq \
     && rm -rf /var/lib/apt/lists/*
 COPY tools.lock.json /lock.json
+# ratifyr's platform pack (MIT, first-party: codescan/semgrep-platform/NOTICE). Only --profile ratifyr reads
+# it; the default profile's general pass names each vendored pack instead of this directory
+# (tools.vendored_rule_packs).
+COPY codescan/semgrep-platform/aidw-platform/*.yaml codescan/semgrep-platform/NOTICE /out/opt/ratifyr/codescan/semgrep-rules/aidw-platform/
 RUN set -eux; R=/out/opt/ratifyr/codescan/semgrep-rules; mkdir -p "$R" /out/licenses; : > "$R/MANIFEST"; \
     for key in $(jq -r '.rule_packs | keys[]' /lock.json); do \
       url="$(jq -r ".rule_packs[\"$key\"].package" /lock.json)"; sha="$(jq -r ".rule_packs[\"$key\"].currentDigest" /lock.json)"; \
@@ -186,8 +190,8 @@ COPY --from=data /out/opt/ratifyr/codescan/ /opt/ratifyr/codescan/
 COPY --from=data /out/licenses /licenses
 COPY --chmod=0755 codescan/bin/ /opt/ratifyr/codescan/bin/
 COPY codescan/smoke/ /opt/ratifyr/codescan/smoke/
-# semgrep prefixes every rule id with its --config path; the agent's ids (and the finding keys and scan-policy
-# scopes built on them) read opt.aidw.semgrep-rules.<pack>..., so the packs answer at that path too.
+# semgrep prefixes every rule id with its rule file's path as given; the agent's ids (and the finding keys and
+# scan-policy scopes built on them) read opt.aidw.semgrep-rules.<pack>..., so the packs answer at that path too.
 # ratifyr runs its full check in a container from this image, with the commands its workspace runs, and those
 # name node as /usr/local/bin/node (the workspace's newest Node) and bandit by its bare name, so codescan's node
 # and bandit answer there too.

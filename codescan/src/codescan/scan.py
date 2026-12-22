@@ -1,9 +1,10 @@
 """codescan's scan: ratifyr's Code Health scan of one tree (its code_health.extract_commit + repo_scan's root
 mode + build_section's finding sets) without a sandbox. The files git would commit are copied to a work dir
-and prepared as ratifyr prepares a commit, each tool runs there through core.tool_shell, and core's parsers,
-dedupe, path rules, scan policy and gating turn the outputs into findings. ratifyr-only, not here: the
-platform rule pack pass over the unfiltered tree, drop_platform_written (the traceability matrix ratifyr
-writes), the baseline and known gaps."""
+and prepared as ratifyr prepares a commit, each tool of the profile (tools.PROFILES) runs there through
+core.tool_shell, and core's parsers, dedupe, path rules, scan policy and gating turn the outputs into
+findings. ratifyr-only, not here: the platform pass over the commit's UNFILTERED tree (the ratifyr profile's
+semgrep-platform reads the prepared copy), drop_platform_written (the traceability matrix ratifyr writes),
+the baseline and known gaps."""
 from __future__ import annotations
 
 import os
@@ -45,7 +46,7 @@ from .core import (
     tool_shell,
     uninstallable_lock_packages,
 )
-from .tools import TOOLS, TOOLS_BY_NAME
+from .tools import TOOLS, profile_tools
 
 # The repo files a scanner reads on its own that no flag overrides at the pinned versions (never copied
 # into the work tree), and the platform's .semgrepignore that replaces the repo's and semgrep's default.
@@ -420,12 +421,16 @@ def _without(root: Path, dest: Path, drop: Sequence[str]) -> Path:
     return dest
 
 
+ToolDone = Callable[[dict[str, Any], int, int, list[Finding]], None]
+
+
 def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
-               on_tool_done: Callable[[str, int, int, list[Finding]], None] | None = None, top: Path | None = None,
+               on_tool_done: ToolDone | None = None, top: Path | None = None,
                ) -> tuple[list[dict[str, Any]], list[Finding], list[dict[str, Any]], frozenset[str], Prepared]:
     """Prepare a copy of `src` and run every selected tool on it: (runs, findings, metric fragments, the
-    direct dependency names the licence rule reads, what prepare copied). `on_tool_done(name, done, total,
-    findings)` is called as each tool finishes, with that tool's findings. Raises ScanStopped when kill_running() stopped the scan."""
+    direct dependency names the licence rule reads, what prepare copied). `on_tool_done(run, done, total,
+    findings)` is called in this thread as each tool finishes, with its run record (name, status, findings,
+    duration_ms, ...) and its findings. Raises ScanStopped when kill_running() stopped the scan."""
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
         root = Path(tmp) / "tree"
         root.mkdir()
@@ -433,12 +438,11 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
         code_root = _without(root, Path(tmp) / "code", prepared.generated)
         results = []
         with ThreadPoolExecutor(max_workers=concurrency or len(selected)) as pool:
-            futures = {pool.submit(run_one, s, code_root if s.name in _SKIP_MINIFIED_TOOLS else root): s.name
-                       for s in selected}
+            futures = [pool.submit(run_one, s, code_root if s.name in _SKIP_MINIFIED_TOOLS else root) for s in selected]
             for future in as_completed(futures):
                 results.append(future.result())
                 if on_tool_done is not None:
-                    on_tool_done(futures[future], len(results), len(futures), results[-1][1])
+                    on_tool_done(results[-1][0], len(results), len(futures), results[-1][1])
         if _STOPPED.is_set():
             raise ScanStopped
         order = {s.name: i for i, s in enumerate(selected)}
@@ -480,15 +484,16 @@ def code_health(findings: list[Finding], runs: Sequence[Mapping[str, Any]], metr
 def scan(src: Path, *, tools: Sequence[str] | None = None, policy: Sequence[Mapping[str, Any]] = (),
          severity_floor: str | None = None, concurrency: int | None = None,
          exceptions: tuple[Sequence[dict[str, Any]], Sequence[dict[str, Any]]] = ((), ()),
-         on_tool_done: Callable[[str, int, int, list[Finding]], None] | None = None, top: Path | None = None) -> dict[str, Any]:
-    """Scan one tree: the result document (tools, Code Health findings, gating findings, scope rows, metrics,
-    the Code Health score, the documented exceptions, the files scanned and a summary). `top`: the project
-    folder `src` is in (file_list). Raises NoFilesError when the tree holds no readable file, ScanStopped
-    when kill_running() stopped it."""
+         on_tool_done: ToolDone | None = None, top: Path | None = None, profile: str = "default") -> dict[str, Any]:
+    """Scan one tree with the profile's tools, or the named ones from it: the result document (tools, Code
+    Health findings, gating findings, scope rows, metrics, the Code Health score, the documented exceptions,
+    the files scanned and a summary). `top`: the project folder `src` is in (file_list). Raises ValueError
+    for a tool outside the profile, NoFilesError when the tree holds no readable file, ScanStopped when
+    kill_running() stopped it."""
     floor = severity_floor or settings.SECURITY_SEVERITY_FLOOR
     if floor not in SEVERITY_ORDER[1:]:  # meets_or_exceeds is False for an unknown name: nothing would gate
         raise ValueError(f"severity floor {floor!r} is not one of {', '.join(SEVERITY_ORDER[1:])}")
-    selected = [TOOLS_BY_NAME[t] for t in tools] if tools else list(TOOLS)
+    selected = profile_tools(profile, list(tools) if tools else None)
     workers = CONCURRENCY if concurrency is None else concurrency
     runs, findings, fragments, direct, prepared = _run_tools(src, selected, workers, on_tool_done, top)
     sets = _finding_sets(findings, policy, floor, direct, exceptions[0])

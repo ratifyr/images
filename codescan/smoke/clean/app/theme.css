@@ -1,0 +1,2 @@
+.notice { color: var(--color-ink); background: var(--color-paper); }
+.banner { max-width: 40rem; width: 100%; }
