@@ -5,7 +5,7 @@
 # ratifyr-codescan (ratifyr's CI checks the bytes against both images).
 [project]
 name = "ratifyr-report"
-version = "1.0.1"
+version = "1.1.0"
 description = "The report page, badges and shared text, SARIF and scoring helpers of ratifyr's scanners (ratifyr/images)"
 license = "MIT"
 requires-python = ">=3.12"

@@ -38,17 +38,16 @@ import re
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
-from io import TextIOWrapper
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Annotated, Any
 from urllib.parse import SplitResult, urlsplit
 
 import anyio
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from mcp.server.stdio import stdio_server
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from ratifyr_report.mcp_stdio import cap_findings, serve_stdio
 from ratifyr_report.redaction import redact_text
 from ratifyr_report.report_text import clean_text, clip, clip_middle
 
@@ -158,13 +157,9 @@ def _redirect_ok(url: str, hosts: Collection[str]) -> bool:
     return True
 
 
-def _curl(run: Runner, argv: list[str], hosts: Collection[str], *, stdin: bytes | None, timeout: float | None,
-          env: Mapping[str, str] | None) -> Ran:
-    """probe's curl with curl's own redirect following (-L) replaced: each hop is one curl, and the next is
-    requested only when its Location's host is exactly an allowed one, at most --max-redirs hops. The answer is
-    curl's one line, `status final_url`; a redirect anywhere else ends the chain with its target as the final URL,
-    never requested. The credential header file is dropped once the chain leaves the first host (curl -L sends no
-    custom Authorization or Cookie header to another host either)."""
+def _hop_argv(argv: list[str]) -> tuple[list[str], int]:
+    """curl's command for one hop at a time: no -L, no --max-redirs (its count returned, 0 without one), and -w
+    printing the redirect target too."""
     args = [a for a in argv if a != "-L"]
     hops = 0
     if "--max-redirs" in args:
@@ -172,6 +167,24 @@ def _curl(run: Runner, argv: list[str], hosts: Collection[str], *, stdin: bytes 
         hops = int(args[at + 1])
         del args[at:at + 2]
     args[args.index("-w") + 1] = "%{http_code} %{url_effective} %{redirect_url}"
+    return args, hops
+
+
+def _drop_headers(args: list[str]) -> None:
+    """Drop every -H and its value (the credential header file) from curl's command."""
+    while "-H" in args:
+        at = args.index("-H")
+        del args[at:at + 2]
+
+
+def _curl(run: Runner, argv: list[str], hosts: Collection[str], *, stdin: bytes | None, timeout: float | None,
+          env: Mapping[str, str] | None) -> Ran:
+    """probe's curl with curl's own redirect following (-L) replaced: each hop is one curl, and the next is
+    requested only when its Location's host is exactly an allowed one, at most --max-redirs hops. The answer is
+    curl's one line, `status final_url`; a redirect anywhere else ends the chain with its target as the final URL,
+    never requested. The credential header file is dropped once the chain leaves the first host (curl -L sends no
+    custom Authorization or Cookie header to another host either)."""
+    args, hops = _hop_argv(argv)
     first = urlsplit(args[args.index("--url") + 1]).hostname
     end = None if timeout is None else time.monotonic() + timeout
     for hop in range(hops + 1):
@@ -187,9 +200,8 @@ def _curl(run: Runner, argv: list[str], hosts: Collection[str], *, stdin: bytes 
         if hop == hops:
             return Ran(47, f"{status} {effective}", ran.stderr)  # curl's "maximum redirects followed"
         args[args.index("--url") + 1] = target
-        while urlsplit(target).hostname != first and "-H" in args:
-            at = args.index("-H")
-            del args[at:at + 2]
+        if urlsplit(target).hostname != first:
+            _drop_headers(args)
     raise AssertionError("unreachable")
 
 
@@ -260,16 +272,6 @@ def _zap(active: bool) -> scan.Executor:
 
 # ---- what the assistant reads ----
 
-def _fit(view: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
-    """`view` with at most FINDINGS_MAX findings and RESULT_CHARS of JSON in all; `more` counts the rest."""
-    shown = findings[:FINDINGS_MAX]
-    view.update(findings=shown, more=len(findings) - len(shown))
-    while shown and len(json.dumps(view)) > RESULT_CHARS:
-        shown = shown[: max(len(shown) * 9 // 10, len(shown) - 1)]
-        view.update(findings=shown, more=len(findings) - len(shown))
-    return view
-
-
 def _redirects(result: Mapping[str, Any], hosts: Collection[str]) -> tuple[list[str], set[str]]:
     """(every final URL off the allowed hosts, once each; the URLs of the route-check rows that failed there)."""
     auth, prod = result.get("auth_check") or {}, result.get("prod_routes") or {}
@@ -306,7 +308,8 @@ def result_view(result: Mapping[str, Any], allowed: Collection[str] | None = Non
     step = NEXT_STEP if blocking else "Nothing blocks: appscan found no blocking problem."
     if s["degraded"]:
         step += f" Some checks could not measure ({', '.join(s['degraded'])}): their reason says why."
-    return _fit({"summary": summary, "next_step": step}, [f for f in findings if f["blocks"]] + [f for f in findings if not f["blocks"]])
+    ranked = [f for f in findings if f["blocks"]] + [f for f in findings if not f["blocks"]]
+    return cap_findings({"summary": summary, "next_step": step}, ranked, FINDINGS_MAX, RESULT_CHARS)
 
 
 def markdown_view(result: Mapping[str, Any]) -> str:
@@ -467,50 +470,12 @@ def build_server() -> FastMCP:  # type: ignore[type-arg]
 
 # ---- serving ----
 
-class _Stdin:
-    """stdin's lines for the stdio transport. At end of input the app has closed the session: stop the scan
-    and exit now."""
-
-    def __init__(self) -> None:
-        """Wrap the process's stdin, decoded as UTF-8 (a bad byte becomes U+FFFD, never an exception)."""
-        self._file = anyio.wrap_file(TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace"))
-
-    def __aiter__(self) -> AsyncIterator[str]:
-        """The lines, then the exit at end of input."""
-        return self._lines()
-
-    async def _lines(self) -> AsyncIterator[str]:
-        """Yield each line; at end of input, stop the scan and exit."""
-        async for line in self._file:
-            yield line
-        _exit_now()
-
-
-def _exit_now() -> None:
-    """Kill every program a scan started and leave without waiting for the worker thread."""
-    runner.stop_all()
-    sys.stderr.flush()
-    os._exit(0)
-
-
 def main(allow_host: Iterable[str] = ()) -> int:
-    """Serve over stdio until the app closes the session, scanning LOCAL_HOSTS and `allow_host`."""
+    """Serve over stdio until the app closes the session, scanning LOCAL_HOSTS and `allow_host`; at the end,
+    every program a scan started is killed (runner.stop_all)."""
     _ALLOWED.clear()
     _ALLOWED.update(allow_hosts(allow_host))
-    protocol = os.fdopen(os.dup(1), "wb", buffering=0)
-    os.dup2(2, 1)  # fd 1 is stderr from here on: stray output never reaches the protocol stream
-    sys.stdout = TextIOWrapper(os.fdopen(1, "wb", buffering=0, closefd=False), encoding="utf-8", line_buffering=True)
-    server = build_server()
-
-    async def serve() -> None:
-        """The stdio transport on the saved protocol stream and the wrapped stdin."""
-        out = anyio.wrap_file(TextIOWrapper(protocol, encoding="utf-8", write_through=True))
-        async with stdio_server(stdin=_Stdin(), stdout=out) as (read, write):  # type: ignore[arg-type]
-            await server._mcp_server.run(read, write, server._mcp_server.create_initialization_options())  # noqa: SLF001
-
-    anyio.run(serve)
-    _exit_now()
-    return 0
+    return serve_stdio(build_server, runner.stop_all)
 
 
 # ---- self-check ----

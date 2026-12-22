@@ -8,9 +8,10 @@ AttributeError, never a silent fallback to this table.
 """
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from typing import Any
+
+from ratifyr_report.settings import Table, csv_set
 
 _A = "/opt/ratifyr/appscan"
 
@@ -24,17 +25,12 @@ def _pos_int(raw: str) -> int:
     return value
 
 
-def _csv_set(value: str) -> frozenset[str]:
-    """A comma-separated list as a set of its non-empty, trimmed items."""
-    return frozenset(x.strip() for x in value.split(",") if x.strip())
-
-
 # name: (env var, default text, parser). Read from the environment at each access.
 _ENV: dict[str, tuple[str, str, Callable[[str], Any]]] = {
     # Lighthouse (lighthouse.py).
     "LIGHTHOUSE_PERF_MIN": ("LIGHTHOUSE_PERF_MIN", "0", int),
     "LIGHTHOUSE_A11Y_MIN": ("LIGHTHOUSE_A11Y_MIN", "90", int),
-    "LIGHTHOUSE_BLOCKING_AUDITS": ("LIGHTHOUSE_BLOCKING_AUDITS", "color-contrast,meta-viewport,target-size", _csv_set),
+    "LIGHTHOUSE_BLOCKING_AUDITS": ("LIGHTHOUSE_BLOCKING_AUDITS", "color-contrast,meta-viewport,target-size", csv_set),
     "E2E_LIGHTHOUSE_TIMEOUT_SECONDS": ("AIDW_E2E_LIGHTHOUSE_TIMEOUT_SECONDS", "150", int),
     "E2E_LIGHTHOUSE_AUDIT_TEXT_CHARS": ("AIDW_E2E_LIGHTHOUSE_AUDIT_TEXT_CHARS", "120", int),
     "E2E_LIGHTHOUSE_FAILING_AUDITS_MAX": ("AIDW_E2E_LIGHTHOUSE_FAILING_AUDITS_MAX", "12", int),
@@ -80,38 +76,24 @@ _FIXED: dict[str, Any] = {
     "NODE_MODULES_DIR": f"{_A}/node/lib/node_modules",
 }
 
-NAMES: frozenset[str] = frozenset(_ENV) | frozenset(_FIXED)
-
-_bound: Any = None
-
-
-def bind(view: Any) -> None:
-    """Read every setting from `view` (an object whose attributes are the settings) from now on.
-    `bind(None)` returns to this table."""
-    global _bound
-    _bound = view
-
-
-def defaults() -> dict[str, Any]:
-    """Every setting at this image's default, the environment ignored: what a scan's input document starts
-    from (audit item 7: in a scan, no value comes from the environment)."""
-    return {**{name: parse(default) for name, (_env, default, parse) in _ENV.items()}, **_FIXED}
+_TABLE = Table(_ENV, _FIXED)
+NAMES: frozenset[str] = _TABLE.names
+# bind(view): read every setting from `view` (an object whose attributes are the settings) from now on;
+# bind(None) returns to this table.
+bind = _TABLE.bind
+# defaults(): every setting at this image's default, the environment ignored: what a scan's input document
+# starts from (audit item 7: in a scan, no value comes from the environment).
+defaults = _TABLE.defaults
 
 
 def __getattr__(name: str) -> Any:
     """A setting's live value: the bound view's, else its environment variable or this image's default."""
-    if name not in NAMES:
-        raise AttributeError(name)
-    if _bound is not None:
-        return getattr(_bound, name)
-    if name in _FIXED:
-        return _FIXED[name]
-    env, default, parse = _ENV[name]
-    return parse(os.environ.get(env, default))
+    return _TABLE.get(name)
 
 
 def _demo() -> None:
     """Unbound defaults, an env override, pos_int, strict binding, unbinding."""
+    import os
     import types
     from unittest import mock
 

@@ -9,17 +9,17 @@ Self-check: `python -m codescan.report`.
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
 from ratifyr_report import page
+from ratifyr_report.cli import manifest_date
 from ratifyr_report.page import (
     CONTEXT_VALUE_CHARS, EVIDENCE_CELL_CHARS, EVIDENCE_NOTE_CHARS, GENERATED_CHARS, ISSUE_FIX_CHARS,
     ISSUE_PROBLEM_CHARS, ISSUE_WHERE_CHARS, ISSUES_MAX, LABEL_CHARS, PROJECT_CHARS, SEVERITY_ICON, branded,
@@ -95,10 +95,7 @@ def _when(generated_at: str) -> datetime:
 
 def build_date() -> str | None:
     """The day this codescan image was built (YYYY-MM-DD, from its manifest); None outside the image."""
-    try:
-        return date.fromisoformat(str(json.loads(MANIFEST.read_text(encoding="utf-8"))["built_at"])[:10]).isoformat()
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    return manifest_date(MANIFEST)
 
 
 def update_notice(built: str | None, now: datetime) -> str | None:
@@ -300,13 +297,19 @@ def _demo_bounds() -> None:
 def _demo() -> None:
     """Self-check: bounds and escaping, the branded and unbranded page, the issue list, the scan-policy block
     and the vulnerability-data row. (Hash-seed determinism starts interpreters: the L1 smoke checks it.)"""
+    _demo_bounds()
+    page = _demo_page()
+    _demo_issues()
+    _demo_unbranded()
+    _demo_policy(page)
+    _demo_data_rows()
+    print("report self-check: ok")
+
+
+def _demo_page() -> str:
+    """The branded page: title, footer, build date and update notice, gauges, the issue table; returns it."""
     from unittest.mock import patch
 
-    from ratifyr_report import page as page_module
-
-    from . import settings as workflow_config
-
-    _demo_bounds()
     page = report_html(_demo_result("x", 5), project="demo", now=_DEMO_NOW)
     assert page.isascii() and "<title>Code Health report &#183; ratifyr codescan &#8212; Bancroftway Systems</title>" in page, page[:600]
     assert "<p>ratifyr codescan &#183; Built by Bancroftway Systems &#183; &#169; 2026</p>" in page
@@ -328,6 +331,11 @@ def _demo() -> None:
     assert "<tr><td>&#128992;&#160;high</td><td>x 0 at <code>src/x/f0.py</code></td><td>x fix 0.</td></tr>" in page, page
     assert "<tr><td>&#128992;&#160;high</td><td>x 1 at <code>src/x/f1.py:1</code></td><td>x fix 1.</td></tr>" in page
     assert page.count("[high] x") == 0, "the issue table replaces the category's short issue list"
+    return page
+
+
+def _demo_issues() -> None:
+    """The issue table: no GitHub mention or link, the first sentence of a fix, the cap, and none."""
     ping = {**_demo_result("x", 1), "findings": [{**_demo_result("x", 1)["findings"][0], "title": "@octocat fixes #12",
                                                   "message": "closes #7. More."}]}
     rows = issues_block(ping)["rows"]
@@ -336,23 +344,42 @@ def _demo() -> None:
     many = report_html(_demo_result("x", ISSUES_MAX + 4), now=_DEMO_NOW)
     assert many.count("<tr><td>&#128992;&#160;high</td>") == ISSUES_MAX and "<li>+4 more. A codescan scan lists them all.</li>" in many
     assert "<li>No open issues</li>" in report_html(_demo_result("x", 0), now=_DEMO_NOW)
+
+
+def _demo_unbranded() -> None:
+    """Without the brand files: no image, no Bancroftway, the plain name."""
+    from unittest.mock import patch
+
+    from ratifyr_report import page as page_module
+
     with patch.object(page_module, "_brand_file", return_value=None):
         bare = report_html(_demo_result("x", 1), project="demo", now=_DEMO_NOW)
     assert "<img" not in bare and "Bancroftway" not in bare and '<span class="wordmark">codescan</span>' in bare
     assert "<title>Code Health report &#183; codescan</title>" in bare
+
+
+def _demo_policy(page: str) -> None:
+    """The scan-policy block: every scope with its count, whole-repository scopes, none without a policy."""
     scoped = [{"tool": "bandit", "rule_id": "B6*", "paths": ["agent"], "reason": "the agent execs tools", "count": 45},
               {"tool": "eslint-security", "rule_id": "security/detect-object-injection", "paths": [], "reason": "tooling", "count": 0}]
     html = report_html(_demo_result("x", 1, scoped=scoped), now=_DEMO_NOW)
     assert "<summary><b>Scan policy</b>: 2 declared scope(s) took 45 finding(s) out of the score</summary>" in html
     assert "<tr><td><code>bandit</code></td><td><code>B6*</code></td><td><code>agent</code></td><td>45</td><td>the agent execs tools</td></tr>" in html
     assert "<td><code>whole repository</code></td><td>0</td>" in html and "Scan policy" not in page
+
+
+def _demo_data_rows() -> None:
+    """The vulnerability-data row, with its age once old; no row when the tool that records it failed."""
+    from unittest.mock import patch
+
+    from . import settings as workflow_config
+
     with patch.object(workflow_config, "SCAN_DATA_MAX_AGE_DAYS", 14):
         assert "<li>Vulnerability data: as of 2026-12-18</li>" in report_html(_demo_result(), now=_DEMO_NOW)
         assert "<li>Vulnerability data: as of 2026-11-01 (49 days old)</li>" in report_html(_demo_result(as_of="2026-11-01"), now=_DEMO_NOW)
     failed = {**_demo_result(), "tools": [{"name": "trivy", "status": "failed", "db_version": None}]}
     html = report_html(failed, now=_DEMO_NOW)
     assert "<li>Tools that failed: trivy</li>" in html and "Vulnerability data" not in html
-    print("report self-check: ok")
 
 
 if __name__ == "__main__":

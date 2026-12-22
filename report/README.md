@@ -12,10 +12,14 @@ them keeps a copy.
 | `badges.py` | badges as shields.io endpoint JSON and as SVG (for private repositories): `status_badge`, `score_badge`, `svg_badge`, `write_badges` |
 | `report_text.py`, `redaction.py` | cleaning, clipping and secret redaction of untrusted text |
 | `sarif.py`, `severity.py` | SARIF 2.1.0 output, severity names and ranks |
+| `settings.py` | a scanner's settings table, read live from the environment or a bound view: `Table`, `csv_set` |
+| `cli.py` | the command lines' output helpers: `write_out`, `write_outputs`, `progress_line`, `manifest_date` |
+| `mcp_stdio.py` | the MCP servers' shared parts (needs `mcp`): `cap_findings`, `serve_stdio` |
+| `smoke.py` | the MCP smokes' stdio client and check runner: `StdioClient`, `run_checks`, `source_path` |
 
 Each module with logic has an assert-based self-check: `PYTHONPATH=src python -m ratifyr_report.page` (and
-`.scores`, `.badges`, `.report_text`, `.redaction`, `.sarif`). The images repo's `quality.yml` runs them
-under coverage with codescan's.
+`.scores`, `.badges`, `.report_text`, `.redaction`, `.sarif`, `.settings`, `.cli`, `.mcp_stdio`, `.smoke`). The
+images repo's `quality.yml` runs them under coverage with codescan's.
 
 ## How it is installed
 

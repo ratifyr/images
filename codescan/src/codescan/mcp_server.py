@@ -20,13 +20,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sys
 import threading
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
-from io import TextIOWrapper
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -34,12 +32,12 @@ import anyio
 import anyio.to_thread
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import report
 from .findings import FILE_CHARS, PROBLEM_CHARS, RULE_CHARS, findings_view, fix_text, in_folder, repo_text, rule_text
+from ratifyr_report.mcp_stdio import cap_findings, serve_stdio
 from ratifyr_report.report_text import clean_text, clip_middle
 from .scores import scan_data_status, vulnerability_data_as_of
 from ratifyr_report.severity import SEVERITY_ORDER
@@ -139,6 +137,7 @@ def _fingerprint(target: Path) -> str:
     from .scan import IO_WORKERS, file_list
 
     def entry(rel: str) -> str:
+        """One file's fingerprint line (path, size, modification time); empty when it cannot be read."""
         try:
             st = (target / rel).stat()
         except OSError:
@@ -166,14 +165,9 @@ def _freshness(result: Mapping[str, Any], now: datetime) -> tuple[str | None, st
 
 
 def _fit(view: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
-    """`view` with the findings worst first, at most FINDINGS_MAX of them and RESULT_CHARS of JSON in all (as
-    the tool returns it: json.dumps, no indent); `more` counts the rest."""
-    shown = findings[:FINDINGS_MAX]
-    view.update(findings=shown, more=len(findings) - len(shown))
-    while shown and len(json.dumps(view)) > RESULT_CHARS:
-        shown = shown[: max(len(shown) * 9 // 10, len(shown) - 1)]
-        view.update(findings=shown, more=len(findings) - len(shown))
-    return view
+    """`view` with the findings worst first, at most FINDINGS_MAX of them and RESULT_CHARS of JSON in all;
+    `more` counts the rest."""
+    return cap_findings(view, findings, FINDINGS_MAX, RESULT_CHARS)
 
 
 def scan_view(result: Mapping[str, Any], now: datetime, folder: str = "", sent: set[str] | None = None) -> dict[str, Any]:
@@ -387,61 +381,32 @@ def build_server() -> FastMCP:  # type: ignore[type-arg]
     return server
 
 
-class _Stdin:
-    """stdin's lines for the stdio transport. At end of input the app has closed the session: kill the
-    scanners and exit now, instead of waiting for a scan nobody will read."""
-
-    def __init__(self) -> None:
-        """Wrap the process's stdin, decoded as UTF-8 (a bad byte becomes U+FFFD, never an exception)."""
-        self._file = anyio.wrap_file(TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace"))
-
-    def __aiter__(self) -> AsyncIterator[str]:
-        """The lines, then the exit at end of input."""
-        return self._lines()
-
-    async def _lines(self) -> AsyncIterator[str]:
-        """Yield each line; at end of input, kill the scanners and exit."""
-        async for line in self._file:
-            yield line
-        _exit_now()
-
-
-def _exit_now() -> None:
-    """Kill the scanners and leave without waiting for worker threads."""
+def _kill_scanners() -> None:
+    """Kill the running scanners (at end of input: nobody will read the scan)."""
     from .scan import kill_running
 
     kill_running()
-    sys.stderr.flush()
-    os._exit(0)
 
 
 def main(root: Path = ROOT) -> int:
     """Serve over stdio until the app closes the session; `root` is the shared project folder."""
     global ROOT
     ROOT = root
-    protocol = os.fdopen(os.dup(1), "wb", buffering=0)
-    os.dup2(2, 1)  # fd 1 is stderr from here on: stray output never reaches the protocol stream
-    sys.stdout = TextIOWrapper(os.fdopen(1, "wb", buffering=0, closefd=False), encoding="utf-8", line_buffering=True)
-    server = build_server()
-
-    async def serve() -> None:
-        """The stdio transport on the saved protocol stream and the wrapped stdin."""
-        out = anyio.wrap_file(TextIOWrapper(protocol, encoding="utf-8", write_through=True))
-        async with stdio_server(stdin=_Stdin(), stdout=out) as (read, write):  # type: ignore[arg-type]
-            await server._mcp_server.run(read, write, server._mcp_server.create_initialization_options())  # noqa: SLF001
-
-    anyio.run(serve)
-    _exit_now()
-    return 0
+    return serve_stdio(build_server, _kill_scanners)
 
 
 def _demo() -> None:
     """Self-check of what the assistant reads: fix texts, order, caps, the folder guard (no scan, no server)."""
-    import tempfile
-    from unittest.mock import patch
+    _demo_fix_texts()
+    _demo_order()
+    _demo_summary()
+    _demo_target()
+    _demo_rounds()
+    print("mcp_server self-check: ok")
 
-    from .report import _DEMO_NOW, _demo_result
 
+def _demo_fix_texts() -> None:
+    """The fix text per finding kind, and the rule's clip."""
     vuln = {"category": "vulnerability", "package": {"name": "lodash", "fixed_version": "4.17.21"}}
     assert fix_text(vuln, None).startswith("Raise lodash to 4.17.21 or newer") and "Never edit a lock file" in fix_text(vuln, None)
     assert fix_text({"category": "vulnerability", "package": {"name": "x"}}, None).startswith("No fix exists yet")
@@ -454,6 +419,11 @@ def _demo() -> None:
     assert fix_text({**sast, "message": "XSS", "cwe": None}, None) == "Fix what rule r1 reports."
     assert rule_text("a" * 300).count("a") < RULE_CHARS and len(rule_text("a" * 300)) <= RULE_CHARS
 
+
+def _demo_order() -> None:
+    """Security first, worst first, each finding once; a sub-folder scan keeps the project's paths."""
+    from .report import _demo_result
+
     result = _demo_result("x", 3)
     for i, f in enumerate(result["findings"]):
         f.update(finding_key=f"k{i}", category="sast" if i else "complexity", severity="low" if i == 1 else "high")
@@ -464,6 +434,13 @@ def _demo() -> None:
     assert view[0]["fix"].endswith("rotate it.")
     in_api = findings_view(result, "api")  # a sub-folder scan: paths stay the project's
     assert [f["file"] for f in in_api][:2] == ["api/a.py", "api/src/x/f2.py"], in_api
+
+
+def _demo_summary() -> None:
+    """The caps, the summary, the stale-data and update hints, the minified files."""
+    from unittest.mock import patch
+
+    from .report import _DEMO_NOW, _demo_result
 
     many = _demo_result("y" * 150, FINDINGS_MAX + 40)
     for i, f in enumerate(many["findings"]):
@@ -485,6 +462,11 @@ def _demo() -> None:
     skipped = scan_view(built, _DEMO_NOW, "app")["summary"]["minified_files_not_linted"]
     assert skipped == {"count": 7, "examples": [f"app/web/dist/b{i}.js" for i in range(5)]}, skipped
 
+
+def _demo_target() -> None:
+    """The folder guard: the root and a sub-folder pass; .., an escape and a missing folder are refused."""
+    import tempfile
+
     global ROOT
     saved = ROOT
     with tempfile.TemporaryDirectory() as tmp:
@@ -500,8 +482,6 @@ def _demo() -> None:
                 raise AssertionError(f"{bad!r} was accepted")
         finally:
             ROOT = saved
-    _demo_rounds()
-    print("mcp_server self-check: ok")
 
 
 def _demo_rounds() -> None:
@@ -511,6 +491,7 @@ def _demo_rounds() -> None:
     from ratifyr_report.sarif import Finding
 
     def finding(i: int, severity: str = "high") -> Finding:
+        """A bandit finding numbered `i`."""
         return Finding(finding_key=f"k{i}", tool="bandit", rule_id=f"B{i}", severity=severity, raw_severity=severity,
                        file=f"/a{i}.py", line=i, message=f"problem {i}", category="sast", title=f"problem {i}")
 

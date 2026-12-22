@@ -20,6 +20,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ratifyr_report.cli import progress_line, write_outputs
+
 from . import launch, report, scan
 from .app import AppError
 from .app import read as read_app
@@ -34,14 +36,6 @@ def _json(path: str) -> Any:
         return json.loads(sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise InputError(f"{path}: not JSON ({exc.msg}, line {exc.lineno})") from exc
-
-
-def _write(text: str, out: str | None) -> None:
-    """Write to `out`, or to stdout without one."""
-    if out:
-        Path(out).write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -143,11 +137,6 @@ def _doc(args: argparse.Namespace) -> dict[str, Any]:
     return doc
 
 
-def _progress(event: dict[str, Any]) -> None:
-    """One --progress event as a JSON line on stderr, flushed at once."""
-    print(json.dumps(event), file=sys.stderr, flush=True)
-
-
 def _emit(result: dict[str, Any], args: argparse.Namespace) -> None:
     """The result in --format to --out, plus every side output asked for (SARIF, Markdown, badges)."""
     from ratifyr_report.badges import write_badges
@@ -160,17 +149,14 @@ def _emit(result: dict[str, Any], args: argparse.Namespace) -> None:
         "md": lambda: report.markdown(result),
         "html": lambda: report.report_html(result, project=str(targets[0].get("name") or "app")),
     }
-    _write(render[args.format](), args.out)
-    for fmt, path in (("sarif", args.sarif), ("md", args.md)):
-        if path:
-            Path(path).write_text(render[fmt](), encoding="utf-8")
+    write_outputs(render, args.format, args.out, {"sarif": args.sarif, "md": args.md})
     if args.badges:
         write_badges(args.badges, report.badges(result))
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     """scan: run the checks, write the outputs, exit 0 / 1 / 2."""
-    result = scan.run(_doc(args), progress=_progress if args.progress else None, active=args.active,
+    result = scan.run(_doc(args), progress=progress_line if args.progress else None, active=args.active,
                       allow_remote=args.allow_remote)
     _emit(result, args)
     return scan.exit_code(result, args.score_floor)

@@ -106,6 +106,13 @@ def zap_mode(urls: list[str], *, active: bool, allow_remote: bool) -> str:
 
 # ---- the document, worked out ----
 
+def _state_values(state: Mapping[str, Any]) -> list[str]:
+    """A storage state's cookie and localStorage values."""
+    out = [str(c.get("value")) for c in state.get("cookies") or [] if isinstance(c, dict)]
+    return out + [str(i.get("value")) for o in state.get("origins") or [] if isinstance(o, dict)
+                  for i in o.get("localStorage") or [] if isinstance(i, dict)]
+
+
 def secret_values(doc: Mapping[str, Any]) -> list[str]:
     """Every credential value in the document: bearer tokens (bare and as the header), cookie headers and each
     cookie's value, and the storage states' cookie and localStorage values."""
@@ -115,10 +122,7 @@ def secret_values(doc: Mapping[str, Any]) -> list[str]:
             out += [credential["bearer"], f"Bearer {credential['bearer']}"]
         if "cookie" in credential:
             out += [credential["cookie"], *(p.split("=", 1)[1] for p in credential["cookie"].split(";") if "=" in p)]
-        state = credential.get("storage_state") or {}
-        out += [str(c.get("value")) for c in state.get("cookies") or [] if isinstance(c, dict)]
-        out += [str(i.get("value")) for o in state.get("origins") or [] if isinstance(o, dict)
-                for i in o.get("localStorage") or [] if isinstance(i, dict)]
+        out += _state_values(credential.get("storage_state") or {})
     return [v.strip() for v in out if v and v.strip()]
 
 
@@ -172,10 +176,15 @@ def _routes(doc: Mapping[str, Any], has_ui: bool) -> tuple[list[str], list[str],
     pages = list(dict.fromkeys(pages)) or (["/"] if has_ui else [])
     if not any("touched" in r for r in doc["routes"]):
         touched = set(pages) | {split_method(a)[1] for a in apis}
+    pages.sort(key=lambda p: p not in touched)
+    return pages, apis, _seeds(lists, exclude), touched
+
+
+def _seeds(lists: dict[str, list[Any]], exclude: list[str]) -> list[dict[str, str]]:
+    """The seed rows from the lists _file_seed filled, every excluded path left out; `/` when none is left."""
     seeds = [s for s in probe.seed_rows(launch_routes=lists["launch"], api_routes=lists["api"], spec_routes=lists["spec"],
                                         rules=lists["rule"]) if not _excluded(s["path"], exclude)]
-    pages.sort(key=lambda p: p not in touched)
-    return pages, apis, seeds or [{"path": "/", "source": "launch"}], touched
+    return seeds or [{"path": "/", "source": "launch"}]
 
 
 def _page_states(doc: Mapping[str, Any], pages: list[str]) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
@@ -217,11 +226,15 @@ def _tls_hosts(doc: Mapping[str, Any], targets: list[dict[str, Any]]) -> list[st
     hosts = [urlsplit(t["base_url"]).hostname or "" for t in targets]
     hosts += [urlsplit(doc["identity"]["idp_origin"]).hostname or ""] if doc["identity"]["idp_origin"] else []
     for credential in doc["credentials"]:
-        state = credential.get("storage_state") or {}
-        hosts += [str(c.get("domain") or "").lstrip(".") if isinstance(c, dict) else "" for c in state.get("cookies") or []]
-        hosts += [(urlsplit(str(o.get("origin") or "")).hostname or "") if isinstance(o, dict) else ""
-                  for o in state.get("origins") or []]
+        hosts += _state_hosts(credential.get("storage_state") or {})
     return hosts
+
+
+def _state_hosts(state: Mapping[str, Any]) -> list[str]:
+    """The hosts a storage state holds cookies (a leading dot dropped) or storage for; an unreadable one is ""."""
+    hosts = [str(c.get("domain") or "").lstrip(".") if isinstance(c, dict) else "" for c in state.get("cookies") or []]
+    return hosts + [(urlsplit(str(o.get("origin") or "")).hostname or "") if isinstance(o, dict) else ""
+                    for o in state.get("origins") or []]
 
 
 def _write_ca(work: str, doc: Mapping[str, Any]) -> str | None:
@@ -369,14 +382,25 @@ _ROUTE_FIX = "Make the route work in the built app: no 5xx, no hang, no redirect
 def _route_findings(auth: dict[str, Any] | None, prod: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The signed-out probe's violations and errors (or that it proved nothing protected) and the route check's
     blocking rows."""
+    return _signed_out_findings(auth) + _route_check_findings(prod)
+
+
+def _signed_out_findings(auth: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The signed-out probe's violations and errors, or that it proved nothing protected; none when it failed."""
+    if not auth or auth.get("probe_error"):
+        return []
+    bad = [v for v in auth.get("verdicts") or [] if v["verdict"] in ("violation", "error")]
+    out = [_finding("routes_signed_out", f"{v['verdict']}-signed-out", "high", probe._violation_line(v),
+                    method=v["method"], url=v["url"], fix=_SIGN_IN_FIX) for v in bad]
+    if not bad and not auth.get("passed"):
+        out.append(_finding("routes_signed_out", "nothing-proven-protected", "medium",
+                            "No route was proven protected signed out", fix=_SIGN_IN_FIX))
+    return out
+
+
+def _route_check_findings(prod: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The route check's blocking rows, each saying how the route failed."""
     out = []
-    if auth and not auth.get("probe_error"):
-        bad = [v for v in auth.get("verdicts") or [] if v["verdict"] in ("violation", "error")]
-        out += [_finding("routes_signed_out", f"{v['verdict']}-signed-out", "high", probe._violation_line(v),
-                         method=v["method"], url=v["url"], fix=_SIGN_IN_FIX) for v in bad]
-        if not bad and not auth.get("passed"):
-            out.append(_finding("routes_signed_out", "nothing-proven-protected", "medium",
-                                "No route was proven protected signed out", fix=_SIGN_IN_FIX))
     for r in (prod or {}).get("rows") or []:
         if r["verdict"] in probe.BLOCKING:
             status = int(r.get("status") or 0)
@@ -557,6 +581,11 @@ def _demo_runs() -> None:
     assert clean["schema_version"] == 1 and clean["appscan_version"] == VERSION and len(clean["findings"]) == 1, clean["findings"]
     assert clean["summary"]["legs"] == {"route_security": 100, "accessibility": 96, "dast": 100, "performance": 90}, clean["summary"]
     assert exit_code(clean, score_floor=99) == 1 and exit_code(clean, score_floor=90) == 0
+    _demo_blocked(clean, lines)
+
+
+def _demo_blocked(clean: dict[str, Any], lines: list[str]) -> None:
+    """Exit 1 on a gating verdict; no planted value in any output of the clean or the blocked run."""
     lines.clear()
     blocked = run(_demo_doc(), executors=_leaky(violation=True), progress=lambda e: lines.append(json.dumps(e)), now=_DEMO_NOW)
     assert exit_code(blocked) == 1 and blocked["summary"]["gating"] == 1, blocked["summary"]
@@ -611,7 +640,7 @@ def _demo_overrides() -> None:
 
     run(_demo_doc(checks=["ui"], settings={"overrides": {"E2E_ROUTES_MAX": "3"}}), executors={"ui": reads})
     run(_demo_doc(checks=["ui"]), executors={"ui": reads})
-    assert seen == [3, settings.defaults()["E2E_ROUTES_MAX"]] and settings._bound is None, seen
+    assert seen == [3, settings.defaults()["E2E_ROUTES_MAX"]] and settings._TABLE._bound is None, seen
 
 
 def _demo_safety() -> None:

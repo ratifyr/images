@@ -7,10 +7,9 @@ result is already masked (scan.run); the page cleans, redacts and clips every st
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from collections.abc import Mapping
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ from typing import Any
 from jinja2 import PackageLoader
 from ratifyr_report import page
 from ratifyr_report.badges import score_badge, status_badge
+from ratifyr_report.cli import manifest_date
 from ratifyr_report.page import (
     CONTEXT_VALUE_CHARS, GENERATED_CHARS, ISSUE_FIX_CHARS, ISSUE_PROBLEM_CHARS, ISSUE_WHERE_CHARS, ISSUES_MAX, LABEL_CHARS,
     PROJECT_CHARS, SEVERITY_ICON, branded, display_code, display_plain, display_text, gauges_html, model_gauges, score_bar,
@@ -48,10 +48,7 @@ _CATEGORY = {"zap": "dast", "routes_signed_out": "access", "routes": "routes", "
 
 def build_date() -> str | None:
     """The day this appscan image was built (YYYY-MM-DD, from its manifest); None outside the image."""
-    try:
-        return date.fromisoformat(str(json.loads(MANIFEST.read_text(encoding="utf-8"))["built_at"])[:10]).isoformat()
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+    return manifest_date(MANIFEST)
 
 
 def _ranked(result: Mapping[str, Any]) -> list[dict[str, Any]]:

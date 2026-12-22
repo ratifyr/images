@@ -112,7 +112,8 @@ jobs:
       # dependencies, plus ruff and mypy with the settings in codescan/pyproject.toml (ratifyr's). The
       # modules that run scanners or serve over stdio are left out of the measure: the image's L0 selftest
       # and L1 smoke (release.yml) test those. The shared report package (report/, ratifyr_report: page,
-      # badges, SARIF, redaction, report text, generic scoring) is measured with it: codescan imports it.
+      # badges, SARIF, redaction, report text, generic scoring, and the settings table, CLI, MCP and smoke
+      # helpers codescan and appscan share) is measured with it: codescan imports it.
       - name: codescan's and ratifyr-report's self-checks under coverage, ruff, mypy
         working-directory: codescan
         env:
@@ -129,7 +130,8 @@ jobs:
                    codescan.design_static_checks "codescan.wcag_contrast --selfcheck" \
                    "codescan.unhandled_subscribe --selfcheck" \
                    ratifyr_report.badges ratifyr_report.page ratifyr_report.redaction ratifyr_report.report_text \
-                   ratifyr_report.sarif ratifyr_report.scores; do
+                   ratifyr_report.sarif ratifyr_report.scores ratifyr_report.settings ratifyr_report.cli \
+                   ratifyr_report.mcp_stdio ratifyr_report.smoke; do
             # shellcheck disable=SC2086  # $m is the module and, for two leaves, its --selfcheck flag
             .venv/bin/coverage run --branch -a -m $m
           done

@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ratifyr_report.badges import score_badge, status_badge, write_badges
+from ratifyr_report.cli import progress_line, write_out, write_outputs
 
 from .report import MANIFEST
 
@@ -130,14 +131,6 @@ def sarif(result: dict) -> dict:
     return doc
 
 
-def _write(text: str, out: str | None) -> None:
-    """Write to `out`, or to stdout without one."""
-    if out:
-        Path(out).write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
-
-
 def _parser() -> argparse.ArgumentParser:
     """The command line: scan, badge, smoke and the three info commands."""
     ap = argparse.ArgumentParser(prog="codescan")
@@ -206,7 +199,7 @@ def _cmd_badge(args: argparse.Namespace) -> int:
     if args.dir:
         _write_badges(result, args.dir)
     else:
-        _write(json.dumps(_badge(result)) + "\n", args.out)
+        write_out(json.dumps(_badge(result)) + "\n", args.out)
     return 0
 
 
@@ -267,24 +260,16 @@ def _emit(result: dict, args: argparse.Namespace) -> None:
         "md": lambda: _markdown(result),
         "html": lambda: _html(result, args.path),
     }
-    _write(render[args.format](), args.out)
-    for fmt, path in (("sarif", args.sarif), ("md", args.md)):
-        if path:
-            Path(path).write_text(render[fmt](), encoding="utf-8")
+    write_outputs(render, args.format, args.out, {"sarif": args.sarif, "md": args.md})
     if args.badge:
         Path(args.badge).write_text(json.dumps(_badge(result)) + "\n", encoding="utf-8")
     if args.badges:
         _write_badges(result, args.badges)
 
 
-def _progress_line(event: dict) -> None:
-    """One --progress event as a JSON line on stderr, flushed at once."""
-    print(json.dumps(event), file=sys.stderr, flush=True)
-
-
 def _progress(run: dict, _done: int, _total: int, _findings: list) -> None:
     """scan()'s per-tool callback under --progress: the finished tool's name, status, findings and time."""
-    _progress_line({"event": "tool", "tool": run["name"], "status": run["status"], "findings": run["findings"],
+    progress_line({"event": "tool", "tool": run["name"], "status": run["status"], "findings": run["findings"],
                     "duration_ms": run["duration_ms"]})
 
 
@@ -303,7 +288,7 @@ def _cmd_scan(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
         print(f"codescan: {exc}", file=sys.stderr)
         return 2
     if args.progress:
-        _progress_line({"event": "done", "gating": result["summary"]["gating"], "health": result["health"]["score"]})
+        progress_line({"event": "done", "gating": result["summary"]["gating"], "health": result["health"]["score"]})
     _emit(result, args)
     if result["summary"]["degraded"]:
         return 2

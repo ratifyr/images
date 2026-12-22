@@ -30,7 +30,6 @@ import argparse
 import http.server
 import json
 import os
-import queue
 import shutil
 import subprocess
 import sys
@@ -41,111 +40,34 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-STOP_SECONDS = 10
-CALL_SECONDS = 60
+from ratifyr_report.smoke import CALL_SECONDS, STOP_SECONDS, StdioClient, run_checks, source_path
+
 TOOLS = ["lighthouse", "probe_routes", "report", "scan", "ui_probe", "zap"]
 
 
-class _Client:
-    """A bare MCP client on the stubbed server's stdio: newline-delimited JSON-RPC; notifications kept in order."""
+def _client(*flags: str) -> StdioClient:
+    """`python -m appscan.smoke_mcp --serve <flags>` started, and a client on its stdio."""
+    import ratifyr_report
 
-    def __init__(self, *flags: str) -> None:
-        """Start `python -m appscan.smoke_mcp --serve <flags>` and a thread reading its output."""
-        import ratifyr_report
+    from . import report
 
-        from . import report
-
-        # Both packages' parent directories: one in the image's venv, two in a checkout (src, ../report/src).
-        path = os.pathsep.join(dict.fromkeys(str(Path(str(m.__file__)).resolve().parent.parent)
-                                             for m in (report, ratifyr_report)))
-        self.proc = subprocess.Popen([sys.executable, "-m", "appscan.smoke_mcp", "--serve", *flags],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, "PYTHONPATH": path})
-        self.notes: list[dict[str, Any]] = []
-        self._inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
-        self._last_id = 0
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self) -> None:
-        """Queue every message the server writes; None at end of its output."""
-        assert self.proc.stdout is not None
-        for line in self.proc.stdout:
-            self._inbox.put(json.loads(line))
-        self._inbox.put(None)
-
-    def send(self, method: str, params: dict[str, Any] | None = None, *, notify: bool = False) -> int:
-        """Write one request (or notification); returns the request id."""
-        msg: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            msg["params"] = params
-        if not notify:
-            self._last_id += 1
-            msg["id"] = self._last_id
-        assert self.proc.stdin is not None
-        self.proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
-        self.proc.stdin.flush()
-        return self._last_id
-
-    def wait(self, until: Callable[[dict[str, Any]], bool], timeout: float) -> dict[str, Any]:
-        """Read until a message satisfies `until`; notifications on the way are kept in self.notes."""
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                msg = self._inbox.get(timeout=max(0.0, deadline - time.monotonic()))
-            except queue.Empty:
-                raise TimeoutError(f"no answer within {timeout} s") from None
-            if msg is None:
-                raise EOFError("the server closed its output")
-            if "id" not in msg:
-                self.notes.append(msg)
-            if until(msg):
-                return msg
-
-    def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = CALL_SECONDS) -> dict[str, Any]:
-        """One request and its result."""
-        rid = self.send(method, params)
-        msg = self.wait(lambda m: m.get("id") == rid and "method" not in m, timeout)
-        if "error" in msg:
-            raise RuntimeError(f"{method}: {msg['error']}")
-        return dict(msg["result"])
-
-    def tool(self, name: str, args: dict[str, Any], progress: str | None = None,
-             timeout: float = CALL_SECONDS) -> tuple[bool, str]:
-        """(is an error, the text) of one tool call, with `progress` as its progress token when given."""
-        params: dict[str, Any] = {"name": name, "arguments": args}
-        if progress:
-            params["_meta"] = {"progressToken": progress}
-        result = self.call("tools/call", params, timeout)
-        return bool(result.get("isError")), "".join(c.get("text", "") for c in result["content"])
-
-    def start(self) -> dict[str, Any]:
-        """The MCP handshake; returns the server's initialize result."""
-        from mcp.types import LATEST_PROTOCOL_VERSION
-
-        info = self.call("initialize", {"protocolVersion": LATEST_PROTOCOL_VERSION, "capabilities": {},
-                                        "clientInfo": {"name": "appscan-smoke", "version": "1"}})
-        self.send("notifications/initialized", notify=True)
-        return info
-
-    def close(self) -> float:
-        """End the input (the app closed the session); seconds until the server exited, inf if it did not."""
-        assert self.proc.stdin is not None
-        self.proc.stdin.close()
-        began = time.monotonic()
-        try:
-            self.proc.wait(timeout=STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
-            return float("inf")
-        return time.monotonic() - began
+    proc = subprocess.Popen([sys.executable, "-m", "appscan.smoke_mcp", "--serve", *flags], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, env={**os.environ, "PYTHONPATH": source_path(report, ratifyr_report)})
+    return StdioClient(proc, "appscan-smoke")
 
 
-def _session(*flags: str, run: Callable[[_Client], list[str]]) -> list[str]:
+def _tool(c: StdioClient, name: str, args: dict[str, Any], progress: str | None = None) -> tuple[bool, str]:
+    """(is an error, the text) of one tool call."""
+    error, texts = c.tool(name, args, progress)
+    return error, "".join(texts)
+
+
+def _session(*flags: str, run: Callable[[StdioClient], list[str]]) -> list[str]:
     """`run` on a fresh stubbed server (initialize names it and its version), then end of input, which must end
     the server within STOP_SECONDS."""
     from . import mcp_server
 
-    c = _Client(*flags)
+    c = _client(*flags)
     try:
         info = c.start()["serverInfo"]
         fails = [] if info["name"] in ("ratifyr appscan", "appscan") and info["version"] == mcp_server.VERSION else [
@@ -156,16 +78,16 @@ def _session(*flags: str, run: Callable[[_Client], list[str]]) -> list[str]:
     return fails + ([f"end of input: server still running after {STOP_SECONDS} s"] if seconds > STOP_SECONDS else [])
 
 
-def _view(c: _Client, fails: list[str], label: str, args: dict[str, Any], progress: str | None = None) -> dict[str, Any]:
+def _view(c: StdioClient, fails: list[str], label: str, args: dict[str, Any], progress: str | None = None) -> dict[str, Any]:
     """A scan's answer as JSON; a tool error is recorded in `fails` (and an empty view returned)."""
-    error, text = c.tool("scan", args, progress)
+    error, text = _tool(c, "scan", args, progress)
     if error:
         fails.append(f"{label}: tool error {text[:300]}")
         return {"summary": {"checks": {}}}
     return dict(json.loads(text))
 
 
-def _tools_checks(c: _Client) -> list[str]:
+def _tools_checks(c: StdioClient) -> list[str]:
     """tools/list: exactly the six tools, and no tool argument that could name a host."""
     tools = c.call("tools/list")["tools"]
     names = sorted(t["name"] for t in tools)
@@ -174,7 +96,7 @@ def _tools_checks(c: _Client) -> list[str]:
         [f"a tool takes a host list: {params}"] if any("host" in p or "allow" in p for p in params) else [])
 
 
-def _scan_checks(c: _Client) -> list[str]:
+def _scan_checks(c: StdioClient) -> list[str]:
     """Handshake, tools/list, scans (progress, ZAP's mode, the local names) and report."""
     from . import mcp_server, scan
 
@@ -190,13 +112,13 @@ def _scan_checks(c: _Client) -> list[str]:
         fails.append(f"active=true on this machine: zap {attack['summary']['checks'].get('zap')!r} (want it to attack)")
     for url in ("http://[::1]:1", "http://host.docker.internal:1/app"):
         _view(c, fails, f"scan {url}", {"target_url": url, "checks": ["routes"]})
-    error, text = c.tool("report", {})
+    error, text = _tool(c, "report", {})
     if error or not text.startswith("# appscan: http://host.docker.internal:1/app") or mcp_server.REPORT_COMMAND not in text:
         fails.append(f"report: error={error}, {text[:200]!r}")
     return fails
 
 
-def _refusal_checks(c: _Client) -> list[str]:
+def _refusal_checks(c: StdioClient) -> list[str]:
     """Every refused URL through scan; one bad URL through each other tool; an extra allow_host argument; a
     route that is not a path."""
     from .mcp_server import REFUSED
@@ -210,13 +132,13 @@ def _refusal_checks(c: _Client) -> list[str]:
               ("ui_probe", {"url": "http://localhost@evil.com/"}, "user name or password"),
               ("probe_routes", {"base_url": "http://localhost:1", "routes": ["@evil.com"]}, "routes[0].path: must match")]
     for name, args, why in calls:
-        error, text = c.tool(name, args)
+        error, text = _tool(c, name, args)
         if not error or why not in text:
             fails.append(f"{name} {args}: error={error}, {text[:200]!r} (want a refusal with {why!r})")
     return fails
 
 
-def _allow_host_checks(c: _Client) -> list[str]:
+def _allow_host_checks(c: StdioClient) -> list[str]:
     """A host from --allow-host: scanned, passively even with active=true; its subdomains refused."""
     from .mcp_server import PASSIVE
 
@@ -224,13 +146,13 @@ def _allow_host_checks(c: _Client) -> list[str]:
     view = _view(c, fails, "allowed host", {"target_url": "https://staging.example.test", "checks": ["zap"], "active": True})
     if PASSIVE not in view["summary"]["checks"].get("zap", ""):
         fails.append(f"--allow-host host: zap {view['summary']['checks'].get('zap')!r} (want passive)")
-    error, text = c.tool("scan", {"target_url": "https://a.staging.example.test"})
+    error, text = _tool(c, "scan", {"target_url": "https://a.staging.example.test"})
     if not error or "a.staging.example.test is not" not in text:
         fails.append(f"a subdomain of an allowed host: error={error}, {text[:200]!r}")
     return fails
 
 
-def _cancel_checks(c: _Client) -> list[str]:
+def _cancel_checks(c: StdioClient) -> list[str]:
     """A scan whose ZAP stub sleeps in a real program: a heartbeat, then cancel; the program is killed (the next
     scan starts within STOP_SECONDS) and the stopped scan is never kept for `report`."""
     rid = c.send("tools/call", {"name": "scan", "arguments": {"target_url": "http://localhost:1"},
@@ -240,7 +162,7 @@ def _cancel_checks(c: _Client) -> list[str]:
     c.send("notifications/cancelled", {"requestId": rid, "reason": "smoke"}, notify=True)
     began = time.monotonic()
     while True:
-        error, text = c.tool("scan", {"target_url": "http://localhost:1", "checks": ["routes"]}) if (
+        error, text = _tool(c, "scan", {"target_url": "http://localhost:1", "checks": ["routes"]}) if (
             time.monotonic() - began < STOP_SECONDS) else (True, "timed out")
         if not error or "already running" not in text:
             break
@@ -253,27 +175,37 @@ BYPASS = "<-loopback>;127.0.0.1;[::1];host.docker.internal;localhost;staging.exa
 ZAP_EXCLUDED = {r"127\.0\.0\.1", r"\[?::1\]?", r"host\.docker\.internal", "localhost", r"staging\.example\.test"}
 
 
+def _browser_contained(argv: list[str]) -> bool:
+    """Lighthouse's one --chrome-flags sends every host but the allowed ones to the dead proxy."""
+    from .mcp_server import DEAD_PROXY
+
+    chrome = [a for a in argv if a.startswith("--chrome-flags=")]
+    return len(chrome) == 1 and chrome[0].endswith(f" --proxy-server={DEAD_PROXY} --proxy-bypass-list={BYPASS}")
+
+
+def _zap_contained(argv: list[str]) -> bool:
+    """ZAP's -config options turn the dead proxy on and exclude exactly the allowed hosts from it."""
+    key = "network.connection.httpProxy"
+    options = [argv[i + 1] for i, a in enumerate(argv) if a == "-config"]
+    return ({f"{key}.enabled=true", f"{key}.host=127.0.0.1", f"{key}.port=9"} <= set(options)
+            and {o.split("=", 1)[1] for o in options if ").host=" in o} == ZAP_EXCLUDED)
+
+
 def _launched(name: str, argv: list[str], env: dict[str, str]) -> list[str]:
     """What is wrong with one recorded program's command and APPSCAN_* environment."""
     from .mcp_server import DEAD_PROXY
 
-    key = "network.connection.httpProxy"
-    options = [argv[i + 1] for i, a in enumerate(argv) if a == "-config"]
-    chrome = [a for a in argv if a.startswith("--chrome-flags=")]
     wrong = {
         "environment": env != {"APPSCAN_PROXY_SERVER": DEAD_PROXY, "APPSCAN_PROXY_BYPASS": BYPASS},
         "curl follows redirects itself": name == "curl" and (
             "-L" in argv or "--max-redirs" in argv or not argv[argv.index("-w") + 1].endswith("%{redirect_url}")),
-        "browser flags": name == "lighthouse" and (
-            len(chrome) != 1 or not chrome[0].endswith(f" --proxy-server={DEAD_PROXY} --proxy-bypass-list={BYPASS}")),
-        "proxy options": name == "zap.sh" and (
-            not {f"{key}.enabled=true", f"{key}.host=127.0.0.1", f"{key}.port=9"} <= set(options)
-            or {o.split("=", 1)[1] for o in options if ").host=" in o} != ZAP_EXCLUDED),
+        "browser flags": name == "lighthouse" and not _browser_contained(argv),
+        "proxy options": name == "zap.sh" and not _zap_contained(argv),
     }
     return [f"{name}: {what}: {argv} {env}" for what, bad in wrong.items() if bad]
 
 
-def _launcher_checks(c: _Client, record: Path) -> list[str]:
+def _launcher_checks(c: StdioClient, record: Path) -> list[str]:
     """What each program a scan starts receives (scan._App stands in for the image, recording each command):
     curl follows no redirect itself, Lighthouse's browser and the node scripts get the dead proxy with exactly
     the allowed hosts bypassing it, ZAP gets it through -config; a refused URL starts nothing at all."""
@@ -292,7 +224,7 @@ def _launcher_checks(c: _Client, record: Path) -> list[str]:
     for name, args in (("scan", {"target_url": "http://127.0.0.2:1"}), ("zap", {"url": "http://a.staging.example.test", "active": True}),
                        ("lighthouse", {"url": "http://localhost.evil.com/"}), ("ui_probe", {"url": "http://0x7f.0.0.1/"}),
                        ("probe_routes", {"base_url": "http://localhost@evil.com", "routes": ["/"]})):
-        error, _text = c.tool(name, args)
+        error, _texts = c.tool(name, args)
         if not error:
             fails.append(f"{name} {args}: not refused")
     if record.read_text(encoding="utf-8"):
@@ -311,6 +243,8 @@ def _containment_checks() -> list[str]:
     hits: list[str] = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        """The app and the other host, told apart by their server."""
+
         def do_GET(self) -> None:  # noqa: N802 -- the stdlib's name
             """/away redirects to the other host; that host records every request."""
             if self.server is other:
@@ -366,16 +300,7 @@ def check() -> list[str]:
             ("mcp/cancel", lambda: _session("--slow", run=_cancel_checks)),
             ("mcp/containment", _containment_checks),
         ]
-        fails: list[str] = []
-        for label, run in groups:
-            try:
-                found = run()
-            except Exception as exc:  # noqa: BLE001 -- a broken server is a smoke failure, not a crash
-                found = [f"{type(exc).__name__}: {exc}"]
-            fails += [f"{label}: {msg}" for msg in found]
-            if not found:
-                print(f"ok   {label}")
-    return fails
+        return run_checks(groups)
 
 
 def _serve(argv: list[str]) -> int:

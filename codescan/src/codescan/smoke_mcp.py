@@ -14,12 +14,10 @@ from __future__ import annotations
 
 import json
 import os
-import queue
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -27,97 +25,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-STOP_SECONDS = 10
+from ratifyr_report.smoke import STOP_SECONDS, StdioClient, run_checks, source_path
+
 SCAN_SECONDS = 1800
 PAGE_BYTES = 16_000
 _GIT = shutil.which("git") or "/usr/bin/git"
 _GIT_ENV = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
 
 
-class _Client:
-    """A bare MCP client on the server's stdio: newline-delimited JSON-RPC; notifications kept in order."""
-
-    def __init__(self, root: Path) -> None:
-        """Start `codescan mcp --root <root>` and a thread reading its output."""
-        self.proc = subprocess.Popen([sys.executable, "-m", "codescan", "mcp", "--root", str(root)],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self.notes: list[dict[str, Any]] = []
-        self._inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
-        self._last_id = 0
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self) -> None:
-        """Queue every message the server writes; None at end of its output."""
-        assert self.proc.stdout is not None
-        for line in self.proc.stdout:
-            self._inbox.put(json.loads(line))
-        self._inbox.put(None)
-
-    def send(self, method: str, params: dict[str, Any] | None = None, *, notify: bool = False) -> int:
-        """Write one request (or notification); returns the request id."""
-        msg: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            msg["params"] = params
-        if not notify:
-            self._last_id += 1
-            msg["id"] = self._last_id
-        assert self.proc.stdin is not None
-        self.proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
-        self.proc.stdin.flush()
-        return self._last_id
-
-    def wait(self, until: Callable[[dict[str, Any]], bool], timeout: float) -> dict[str, Any]:
-        """Read until a message satisfies `until`; notifications on the way are kept in self.notes."""
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                msg = self._inbox.get(timeout=max(0.0, deadline - time.monotonic()))
-            except queue.Empty:
-                raise TimeoutError(f"no answer within {timeout} s") from None
-            if msg is None:
-                raise EOFError("the server closed its output")
-            if "id" not in msg:
-                self.notes.append(msg)
-            if until(msg):
-                return msg
-
-    def call(self, method: str, params: dict[str, Any] | None = None, timeout: float = 60) -> dict[str, Any]:
-        """One request and its result."""
-        rid = self.send(method, params)
-        msg = self.wait(lambda m: m.get("id") == rid and "method" not in m, timeout)
-        if "error" in msg:
-            raise RuntimeError(f"{method}: {msg['error']}")
-        return msg["result"]
-
-    def tool(self, name: str, progress: str | None = None, timeout: float = SCAN_SECONDS) -> tuple[bool, list[str]]:
-        """(is an error, the text parts) of one tool call, with `progress` as its progress token when given."""
-        params: dict[str, Any] = {"name": name, "arguments": {}}
-        if progress:
-            params["_meta"] = {"progressToken": progress}
-        result = self.call("tools/call", params, timeout)
-        return bool(result.get("isError")), [c["text"] for c in result["content"]]
-
-    def start(self) -> dict[str, Any]:
-        """The MCP handshake; returns the server's initialize result."""
-        from mcp.types import LATEST_PROTOCOL_VERSION
-
-        info = self.call("initialize", {"protocolVersion": LATEST_PROTOCOL_VERSION, "capabilities": {},
-                                        "clientInfo": {"name": "codescan-smoke", "version": "1"}})
-        self.send("notifications/initialized", notify=True)
-        return info
-
-    def close(self) -> float:
-        """End the input (the app closed the session); seconds until the server exited, inf if it did not."""
-        assert self.proc.stdin is not None
-        self.proc.stdin.close()
-        began = time.monotonic()
-        try:
-            self.proc.wait(timeout=STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
-            return float("inf")
-        return time.monotonic() - began
+def _client(root: Path) -> StdioClient:
+    """`codescan mcp --root <root>` started, and a client on its stdio."""
+    proc = subprocess.Popen([sys.executable, "-m", "codescan", "mcp", "--root", str(root)],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    return StdioClient(proc, "codescan-smoke")
 
 
 def _git(tree: Path, *args: str) -> None:
@@ -172,15 +92,15 @@ def _scanner_pids(server: int) -> list[int]:
     return alive
 
 
-def _scan_checks(c: _Client, cli: dict[str, Any]) -> list[str]:
+def _scan_checks(c: StdioClient, cli: dict[str, Any]) -> list[str]:
     """tools/list, then a full scan (against the CLI's counts) and the report page from it."""
     names = sorted(t["name"] for t in c.call("tools/list")["tools"])
     fails = [] if names == ["report", "scan"] else [f"tools/list: {names} (want ['report', 'scan'])"]
-    error, texts = c.tool("scan", progress="full")
+    error, texts = c.tool("scan", progress="full", timeout=SCAN_SECONDS)
     sent: list[dict[str, Any]] = []
     while not error and (view := json.loads(texts[0]))["still_running"]:  # rounds: collect until every scanner is done
         sent += view["findings"]
-        error, texts = c.tool("scan")
+        error, texts = c.tool("scan", timeout=SCAN_SECONDS)
     if error:
         return [*fails, f"scan failed: {texts}"]
     view["findings"] = sent + view["findings"]
@@ -204,7 +124,7 @@ def _view_checks(view: dict[str, Any], cli: dict[str, Any], notes: list[dict[str
     return fails
 
 
-def _report_checks(c: _Client) -> list[str]:
+def _report_checks(c: StdioClient) -> list[str]:
     """`report` from the cached scan: an ASCII page under the bound with the lockup, footer and score."""
     fails = []
     error, texts = c.tool("report", timeout=60)  # no file changed: the cached scan, so well within a minute
@@ -216,7 +136,7 @@ def _report_checks(c: _Client) -> list[str]:
     return fails
 
 
-def _cancel_checks(c: _Client) -> list[str]:
+def _cancel_checks(c: StdioClient) -> list[str]:
     """A scan cancelled after its first finished scanner: no scanner left within STOP_SECONDS, and `report`
     still answers from the earlier full scan, never from the stopped one (its tools all 'failed')."""
     rid = c.send("tools/call", {"name": "scan", "arguments": {}, "_meta": {"progressToken": "cancel"}})
@@ -286,11 +206,9 @@ def _hash_seed_checks() -> list[str]:
 
     from . import report
 
-    # Both packages' parent directories: one in the image's venv, two in a checkout (src, ../report/src).
-    root = os.pathsep.join(dict.fromkeys(str(Path(str(m.__file__)).resolve().parent.parent) for m in (report, ratifyr_report)))
     digests = {
         subprocess.run([sys.executable, "-c", "from codescan.report import _demo_digest; print(_demo_digest())"],
-                       env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": root}, capture_output=True, text=True,
+                       env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": source_path(report, ratifyr_report)}, capture_output=True, text=True,
                        check=True).stdout.strip()
         for seed in ("0", "1", "4242")
     }
@@ -299,14 +217,13 @@ def _hash_seed_checks() -> list[str]:
 
 def check(smoke_dir: Path, vuln: dict[str, Any], clean: dict[str, Any]) -> list[str]:
     """Every MCP check; returns the failures (and prints an ok line per group that passed)."""
-    fails: list[str] = []
     with tempfile.TemporaryDirectory(prefix="codescan-mcp-") as tmp_name:
         tmp = Path(tmp_name)
         groups: list[tuple[str, Callable[[], list[str]]]] = []
 
         def over_stdio() -> list[str]:
             """The handshake, the scan and report checks, cancel, and end of input on one server."""
-            c = _Client(_checkout(smoke_dir / "vuln", tmp))
+            c = _client(_checkout(smoke_dir / "vuln", tmp))
             try:
                 info = c.start()["serverInfo"]
                 found = [f"initialize: server name {info['name']!r}"] if info["name"] != "ratifyr codescan" else []
@@ -318,7 +235,7 @@ def check(smoke_dir: Path, vuln: dict[str, Any], clean: dict[str, Any]) -> list[
         def empty_folder() -> list[str]:
             """A scan of an empty folder is a tool error with the plain message."""
             (tmp / "empty").mkdir()
-            c = _Client(tmp / "empty")
+            c = _client(tmp / "empty")
             try:
                 c.start()
                 error, texts = c.tool("scan", timeout=60)
@@ -328,12 +245,4 @@ def check(smoke_dir: Path, vuln: dict[str, Any], clean: dict[str, Any]) -> list[
 
         groups += [("mcp/stdio", over_stdio), ("mcp/empty", empty_folder),
                    ("mcp/in-process", lambda: _in_process_checks(tmp, clean)), ("report/hash-seeds", _hash_seed_checks)]
-        for label, run in groups:
-            try:
-                found = run()
-            except Exception as exc:  # noqa: BLE001 -- a broken server is a smoke failure, not a crash
-                found = [f"{type(exc).__name__}: {exc}"]
-            fails += [f"{label}: {msg}" for msg in found]
-            if not found:
-                print(f"ok   {label}")
-    return fails
+        return run_checks(groups)

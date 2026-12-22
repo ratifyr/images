@@ -9,17 +9,12 @@ adds later cannot hide from ratifyr's Org Settings.
 """
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from typing import Any
 
+from ratifyr_report.settings import Table, csv_set
+
 _T, _C = "/opt/ratifyr/tools", "/opt/ratifyr/codescan"
-
-
-def _csv_set(value: str) -> frozenset[str]:
-    """A comma-separated list as a set of its non-empty, trimmed items."""
-    return frozenset(x.strip() for x in value.split(",") if x.strip())
-
 
 # name: (env var, default text, parser). Read from the environment at each access.
 _ENV: dict[str, tuple[str, str, Callable[[str], Any]]] = {
@@ -27,7 +22,7 @@ _ENV: dict[str, tuple[str, str, Callable[[str], Any]]] = {
     "LIZARD_HIGH_CCN": ("LIZARD_HIGH_CCN", "25", int),
     "MAX_DUPLICATION_PERCENT": ("QUALITY_MAX_DUPLICATION_PERCENT", "3.0", float),
     "DOC_COVERAGE_MIN_PERCENT": ("DOC_COVERAGE_MIN_PERCENT", "50.0", float),
-    "AIDW_DEV_DEPENDENCY_GROUPS": ("AIDW_DEV_DEPENDENCY_GROUPS", "dev,devDependencies,optional-dev", _csv_set),
+    "AIDW_DEV_DEPENDENCY_GROUPS": ("AIDW_DEV_DEPENDENCY_GROUPS", "dev,devDependencies,optional-dev", csv_set),
     "SECURITY_SEVERITY_FLOOR": ("SECURITY_SEVERITY_FLOOR", "medium", str),
     # semgrep's per-rule limit (`--timeout`, with `--timeout-threshold 0`).
     "SEMGREP_RULE_TIMEOUT_SECONDS": ("AIDW_SEMGREP_RULE_TIMEOUT_SECONDS", "30", int),
@@ -73,7 +68,8 @@ _FIXED: dict[str, Any] = {
     "SECRET_SCAN_TOOLS": frozenset({"gitleaks"}),
 }
 
-NAMES: frozenset[str] = frozenset(_ENV) | frozenset(_FIXED)
+_TABLE = Table(_ENV, _FIXED)
+NAMES: frozenset[str] = _TABLE.names
 
 # The settings ratifyr tunes when it runs the CLI in its scan box (box mode), each with the environment
 # variable it passes (`docker exec -e`): its live Org Settings (config._SETTINGS, the same env names) and the
@@ -89,30 +85,19 @@ RATIFYR_TUNED: dict[str, str] = {name: _ENV[name][0] for name in (
     "HEALTH_WEIGHT_MAINTAINABILITY", "SCAN_DATA_MAX_AGE_DAYS", "SEMGREP_RULES_DIR", "OSV_DB_DIR", "TRIVY_DB_DIR",
 )}
 
-_bound: Any = None
-
-
-def bind(view: Any) -> None:
-    """Read every setting from `view` (an object whose attributes are ratifyr's live settings) from now on.
-    `bind(None)` returns to this table."""
-    global _bound
-    _bound = view
+# bind(view): read every setting from `view` (an object whose attributes are ratifyr's live settings) from now
+# on; bind(None) returns to this table.
+bind = _TABLE.bind
 
 
 def __getattr__(name: str) -> Any:
     """A setting's live value: the bound view's, else its environment variable or this image's default."""
-    if name not in NAMES:
-        raise AttributeError(name)
-    if _bound is not None:
-        return getattr(_bound, name)
-    if name in _FIXED:
-        return _FIXED[name]
-    env, default, parse = _ENV[name]
-    return parse(os.environ.get(env, default))
+    return _TABLE.get(name)
 
 
 def _demo() -> None:
     """Unbound defaults, an env override, strict binding, unbinding."""
+    import os
     import types
     from unittest import mock
 
