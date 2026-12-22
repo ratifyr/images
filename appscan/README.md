@@ -9,9 +9,12 @@ ratifyr appscan checks a web app while it runs. Start your app, point appscan at
 |---|---|---|
 | `routes_signed_out` | curl | pages and API routes that answer without sign-in when they should not |
 | `routes` | curl | routes that are broken: a 5xx error, no answer, a redirect loop |
-| `zap` | OWASP ZAP | security problems: missing security headers, injection, cross-site scripting and more |
 | `lighthouse` | Lighthouse | accessibility and performance scores, and the accessibility problems behind them |
 | `ui` | Playwright and Chromium | pages that break on a phone or tablet: content wider than the screen, clipped text, tap targets on top of each other |
+| `zap` | OWASP ZAP | security problems: missing security headers, injection, cross-site scripting and more |
+
+The checks run in this order. ZAP comes last, so its active scan never writes to the app before the browser
+checks measure it.
 
 It is free for any project; you do not need ratifyr. The result is one JSON document, with SARIF for GitHub
 code scanning, a Markdown summary, an HTML report page and six badges made from it.
@@ -70,13 +73,18 @@ prints its schema. Every key but `schema_version` and `targets` is optional:
   "schema_version": 1,
   "targets": [{"name": "web", "url": "http://localhost:3000", "tier": "ui"},
               {"name": "api", "url": "http://localhost:5000", "tier": "api", "openapi": "/swagger/v1/swagger.json"}],
-  "routes": [{"path": "/orders/[id]", "access": "signed_in"}, {"path": "/api/orders", "method": "POST", "tier": "api"}],
+  "routes": [{"path": "/orders/[id]", "access": "signed_in"}, {"path": "/reports", "credential": "reader"},
+             {"path": "/about", "credential": null}, {"path": "/api/orders", "method": "POST", "tier": "api"}],
   "anonymous": ["/", "/about"],
   "exclude": ["/admin/**", "/logout"],
-  "checks": ["routes_signed_out", "routes", "zap", "lighthouse", "ui"],
+  "credentials": [{"name": "admin", "tier": "ui", "storage_state": {"cookies": [], "origins": []}},
+                  {"name": "reader", "tier": "ui", "storage_state": {"cookies": [], "origins": []}},
+                  {"name": "service", "tier": "api", "bearer": "…"}],
+  "checks": ["routes_signed_out", "routes", "lighthouse", "ui", "zap"],
   "settings": {"deadline_seconds": 2400,
                "lighthouse": {"a11y_min": 90, "perf_min": 0},
-               "zap": {"budget_seconds": 900, "minutes": {"spider": 2, "passive_wait": 1, "active": 3}}}
+               "zap": {"budget_seconds": 900, "minutes": {"spider": 2, "passive_wait": 1, "active": 3}},
+               "overrides": {"E2E_ROUTES_MAX": 20, "AUTH_GATE_MAX_PROBES": 400}}
 }
 ```
 
@@ -86,8 +94,15 @@ prints its schema. Every key but `schema_version` and `targets` is optional:
 - `exclude`: paths the scan never requests, such as a sign-out link or an admin page. Each is an exact path,
   or a prefix ending in `/*` or `/**`. A path holds only letters, digits and `. _ ~ -`; it matches in any
   case, raw or percent-encoded, and applies to both of ZAP's passes (signed out and signed in).
+- `credentials`: how to sign in, as a `cookie`, a `bearer` token or a Playwright `storage_state`, any number per
+  tier (`ui` or `api`), each with a `name` unique on its tier. The first of a tier is its default: the route
+  check and ZAP send it. Lighthouse and the UI probe open each page with its route's `credential` (a name on
+  the route's tier; `null` opens it signed out), or with the tier's default when the route names none. The
+  values never appear in any output.
 - `settings`: score floors and time limits. `deadline_seconds` (default 2400) caps the whole scan; ZAP stops
-  after `budget_seconds` (default 900).
+  after `budget_seconds` (default 900). `overrides` sets any other appscan setting by its name (the names in
+  `settings.py`, read as their environment variable would be), for this scan only; the named fields above
+  win over an override of the same setting.
 
 `--routes FILE` adds `routes`, `anonymous` and `exclude` from a file to any scan, such as your `appscan.json`.
 
@@ -106,7 +121,7 @@ Next.js web app on a .NET API:
       "build": {"prod": "dotnet publish -c Release -o {out}"},
       "start": {"dev": "dotnet run", "prod": "cd {out} && dotnet Api.dll"},
       "port_env": "ASPNETCORE_URLS", "port_format": "http://127.0.0.1:{port}",
-      "env": {"WEB_ORIGIN": "{url:web}"},
+      "env": {"WEB_ORIGIN": "{origin:web}"},
       "ready": {"path": "/health", "status": 200},
       "openapi": "/swagger/v1/swagger.json"
     },
@@ -128,8 +143,10 @@ Next.js web app on a .NET API:
 
 - `processes`: each part of the app. `cwd` is its folder from the top of the repository, `tier` is `ui` or
   `api`, `start.prod` starts it (`start.dev` with `--profile dev`), `build` builds it first.
-- In a command or an `env` value, `{port}` is the process's port, `{url:api}` the URL of the process named
-  `api`, and `{out}` its build folder. `port_env` names the variable the process reads its port from
+- In a command or an `env` value, `{port}` is the process's port, `{out}` its build folder, `{url:api}` the
+  URL another server calls the process named `api` at (`http://127.0.0.1:<port>`), and `{origin:web}` the
+  origin a browser opens `web` at (`http://localhost:<port>`): use it where the app compares an origin, such
+  as a CORS origin or `AUTH_URL`. `port_env` names the variable the process reads its port from
   (`port_format` shapes the value).
 - `depends_on` starts another process first. `ready` is the path (and status) that means "started"; without
   it, any answer at `/` will do. `primary` marks the target scanned first.

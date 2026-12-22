@@ -21,9 +21,9 @@
         "ca_pem": {"type": "string", "description": "A PEM certificate the route probes trust (a self-signed identity provider)."}
       }
     },
-    "credentials": {"type": "array", "items": {"$ref": "#/$defs/credential"}},
+    "credentials": {"type": "array", "items": {"$ref": "#/$defs/credential"}, "description": "How to sign in, any number per tier. The first of a tier is its default: the route check and ZAP send it, and a route without a credential of its own opens with it."},
     "design": {"type": ["object", "null"], "description": "The brand checks of the UI probe (ratifyr's DESIGN.md snapshot); null for the responsive checks only."},
-    "checks": {"type": "array", "items": {"enum": ["routes_signed_out", "routes", "zap", "lighthouse", "ui"]}},
+    "checks": {"type": "array", "items": {"enum": ["routes_signed_out", "routes", "lighthouse", "ui", "zap"]}, "description": "The checks to run (all when left out). They run in this order whatever the list's: ZAP last, so its active scan never writes to the app before the browser checks measure it."},
     "settings": {"$ref": "#/$defs/settings"}
   },
   "$defs": {
@@ -51,14 +51,15 @@
         "access": {"enum": ["anonymous", "signed_in", "roles"]},
         "roles": {"type": "array", "items": {"type": "string"}},
         "source": {"enum": ["launch", "api", "rule", "rule_write", "param", "spec"]},
-        "touched": {"type": "boolean", "description": "Findings on a touched route block. With no route marked, every route counts as touched."}
+        "touched": {"type": "boolean", "description": "Findings on a touched route block. With no route marked, every route counts as touched."},
+        "credential": {"type": ["string", "null"], "description": "The name of the credential on the route's tier that Lighthouse and the UI probe open it with; null opens it signed out. Left out: the tier's default credential, when there is one."}
       }
     },
     "credential": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "name": {"type": "string"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Unique on its tier; needed when the tier has more than one credential. A route's credential names it."},
         "tier": {"enum": ["ui", "api"]},
         "cookie": {"type": "string", "minLength": 1, "description": "The whole Cookie header value: name=value; name2=value2."},
         "bearer": {"type": "string", "minLength": 1, "description": "The token sent as Authorization: Bearer."},
@@ -101,6 +102,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {"route_security": {"$ref": "#/$defs/weight"}, "accessibility": {"$ref": "#/$defs/weight"}, "dast": {"$ref": "#/$defs/weight"}, "performance": {"$ref": "#/$defs/weight"}}
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": {"type": ["string", "number", "array"], "items": {"type": "string"}},
+          "description": "Any appscan setting by its name (appscan.settings, such as E2E_ROUTES_MAX or AUTH_GATE_MAX_PROBES; not the image's paths), for this scan only. A value is read as that setting's environment variable would be: a string, a number, or a list (joined with commas). An unknown name or a value the setting cannot read is refused. This block's named fields win over an override of the same setting."
         }
       }
     },

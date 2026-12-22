@@ -38,8 +38,14 @@ class Step(TypedDict):
 
 
 def url(port: int) -> str:
-    """A local process's base URL."""
+    """A local process's base URL, for server-to-server calls ({url:x}) and the scan."""
     return f"http://127.0.0.1:{port}"
+
+
+def origin(port: int) -> str:
+    """A local process's browser-facing origin ({origin:x}): where a browser opens it, as a CORS origin or
+    AUTH_URL must name it."""
+    return f"http://localhost:{port}"
 
 
 def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int] | None = None,
@@ -52,7 +58,7 @@ def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int]
     port = {name: given.get(name, port_base + i) for i, name in enumerate(processes)}
 
     def filled(text: str, name: str) -> str:
-        """`text` with {port}, {out} and {url:x} replaced for process `name`."""
+        """`text` with {port}, {out}, {url:x} and {origin:x} replaced for process `name`."""
         def one(match: Any) -> str:
             """One placeholder's value."""
             key = match.group(1)
@@ -60,7 +66,8 @@ def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int]
                 return str(port[name])
             if key == "out":
                 return f"{out}/{name}"
-            return url(port[key[4:]])
+            kind, other = key.split(":", 1)
+            return (origin if kind == "origin" else url)(port[other])
         return PLACEHOLDER.sub(one, text)
 
     steps: list[Step] = []
@@ -211,14 +218,15 @@ def _demo() -> None:
     api, web = plan(_example(), out="/o")
     assert (api["name"], web["name"]) == ("api", "web"), "web depends on api"
     assert api["build"] == "dotnet publish -c Release -o /o/api" and api["start"] == "cd /o/api && dotnet Api.dll"
-    assert api["env"] == {"WEB_ORIGIN": "http://127.0.0.1:3101", "ASPNETCORE_URLS": "http://127.0.0.1:3100"}
-    assert web["env"] == {"API_BASE_URL": "http://127.0.0.1:3100", "HOME_DIR": "${HOME}/x", "PORT": "3101"}
+    assert api["env"] == {"WEB_ORIGIN": "http://localhost:3101", "ASPNETCORE_URLS": "http://127.0.0.1:3100"}, "{origin:}: the browser's"
+    assert web["env"] == {"API_BASE_URL": "http://127.0.0.1:3100", "AUTH_URL": "http://localhost:3101", "HOME_DIR": "${HOME}/x",
+                          "PORT": "3101"}, "{url:} server to server; a process may name its own origin"
     assert web["start"] == "npx next start -p 3101" and web["build"] == "npm run build"
     assert web["ready"] == {"url": "http://127.0.0.1:3101/", "status": None} and web["primary"]
     assert api["openapi"] == "/swagger/v1/swagger.json" and web["depends_on"] == ["api"]
     dev_api, dev_web = plan(_example(), profile="dev", ports={"web": 8080}, port_base=4000)
     assert dev_api["start"] == "dotnet run" and dev_api["build"] is None and dev_api["port"] == 4000
-    assert dev_web["url"] == "http://127.0.0.1:8080" and dev_api["env"]["WEB_ORIGIN"] == "http://127.0.0.1:8080"
+    assert dev_web["url"] == "http://127.0.0.1:8080" and dev_api["env"]["WEB_ORIGIN"] == "http://localhost:8080"
     assert [t["name"] for t in targets([api, web])["targets"]] == ["web", "api"], "primary first"
 
     cyclic = _example()

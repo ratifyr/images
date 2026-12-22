@@ -1,11 +1,16 @@
 """One appscan scan: the input document's checks against the running app, in order, inside one deadline.
 
 The checks, in order: routes_signed_out (the signed-out probe, probe.check_auth), routes (the production route
-check, probe.check_prod_routes), zap (zap.run_zap), lighthouse (lighthouse.run_lighthouse) and ui (the
-responsive and brand probe, ui_probe.measure_ui_probe). Each runs in a thread joined with what is left of the
-deadline: a check still running when it passes is `timed_out`, the checks before it keep their results, and
-every process any check starts is killed at the deadline (runner.bounded). A check's status: ok, failed (it
-could not measure), skipped (not asked for), not_applicable (nothing to check) or timed_out.
+check, probe.check_prod_routes), lighthouse (lighthouse.run_lighthouse), ui (the responsive and brand probe,
+ui_probe.measure_ui_probe, each signed-in page first followed to where it lands) and zap (zap.run_zap), last so
+its active scan never writes to the app before the browser checks measure it. The route check and ZAP sign in
+with each tier's default credential; Lighthouse and the UI probe open each page with its route's own saved
+session (input.py).
+
+Each check runs in a thread joined with what is left of the deadline: a check still running when it passes is
+`timed_out`, the checks before it keep their results, and every process any check starts is killed at the
+deadline (runner.bounded). A check's status: ok, failed (it could not measure), skipped (not asked for),
+not_applicable (nothing to check) or timed_out.
 
 Safety: active ZAP only against this machine (a loopback address, localhost, or host.docker.internal, the
 Docker host). Any other host needs `allow_remote`, and is then scanned passively unless `active` is also set.
@@ -69,7 +74,8 @@ class Scan:
     anonymous: list[str]
     seeds: list[dict[str, str]]
     touched: set[str]
-    storage_state: dict[str, Any] | None
+    storage_state: dict[str, Any] | None  # the ui tier's default saved session
+    states: dict[str, dict[str, Any]]  # each page's saved session; a page opened signed out has none
     idp_origin: str
     idp_port: int | None
     local_tls: bool  # every target and the IdP are this machine: the browsers may skip certificate checks
@@ -117,7 +123,8 @@ def secret_values(doc: Mapping[str, Any]) -> list[str]:
 
 
 def _credential(doc: Mapping[str, Any], tier: str) -> dict[str, str] | None:
-    """The tier's credential as a header ({kind, header_value}); a storage state alone gives its local cookies."""
+    """The tier's default credential (its first) as a header ({kind, header_value}); a storage state alone gives
+    its local cookies."""
     found = next((c for c in doc["credentials"] if c["tier"] == tier), None)
     if not found:
         return None
@@ -171,6 +178,21 @@ def _routes(doc: Mapping[str, Any], has_ui: bool) -> tuple[list[str], list[str],
     return pages, apis, seeds or [{"path": "/", "source": "launch"}], touched
 
 
+def _page_states(doc: Mapping[str, Any], pages: list[str]) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    """(the ui tier's default saved session, each page's own): a route's credential by name, none for null, the
+    default when it names none. A page written by two routes takes the first one's."""
+    ui = {c.get("name"): c.get("storage_state") or None for c in doc["credentials"] if c["tier"] == "ui"}
+    default = next(iter(ui.values()), None)
+    chosen: dict[str, Any] = {}
+    for route in doc["routes"]:
+        state = default
+        if "credential" in route:
+            state = None if route["credential"] is None else ui.get(route["credential"])
+        for path in concrete_paths(route["path"]):
+            chosen.setdefault(path, state)
+    return default, {p: s for p in pages if (s := chosen.get(p, default))}
+
+
 def _scan(doc: dict[str, Any], run: Runner, scan_id: str, ca_bundle: str | None, zap_active: bool) -> Scan:
     """The Scan every check reads."""
     targets = [{"name": t["name"], "base_url": t["url"], "tier": t["tier"], "credential": _credential(doc, t["tier"]),
@@ -181,10 +203,10 @@ def _scan(doc: dict[str, Any], run: Runner, scan_id: str, ca_bundle: str | None,
     anonymous = list(doc["anonymous"]) + [p for r in doc["routes"] if r["access"] == "anonymous" for p in concrete_paths(r["path"])]
     idp_origin = doc["identity"]["idp_origin"]
     idp = urlsplit(idp_origin)
-    ui_state = next((c.get("storage_state") for c in doc["credentials"] if c["tier"] == "ui" and c.get("storage_state")), None)
+    ui_state, states = _page_states(doc, pages)
     return Scan(doc=doc, run=run, scan_id=scan_id, ca_bundle=ca_bundle, zap_active=zap_active, targets=targets, base=base,
                 services=[t["base_url"] for t in targets if t["base_url"] != base], pages=pages, apis=apis,
-                anonymous=anonymous, seeds=seeds, touched=touched, storage_state=ui_state, idp_origin=idp_origin,
+                anonymous=anonymous, seeds=seeds, touched=touched, storage_state=ui_state, states=states, idp_origin=idp_origin,
                 idp_port=idp.port if idp.hostname and probe.is_local_host(idp.hostname) else None,
                 local_tls=all(map(is_this_machine, _tls_hosts(doc, targets))))
 
@@ -240,11 +262,11 @@ def _check_zap(s: Scan) -> tuple[str, Any, str]:
     return ("ok" if record["status"] == "complete" else "failed"), record, reason
 
 
-def _browser_routes(s: Scan) -> tuple[list[str], dict[str, Any] | None]:
-    """The pages a browser check opens (lighthouse_routes' rule: signed in with a saved session, else the
-    anonymous ones when there is an IdP) and each one's saved session."""
+def _browser_routes(s: Scan) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """The pages a browser check opens (lighthouse_routes' rule: every page with a default saved session, else
+    the anonymous ones when there is an IdP) and each one's own saved session (none: signed out)."""
     routes = lighthouse.lighthouse_routes(s.pages, s.anonymous, "saved" if s.storage_state else None, s.idp_origin)
-    return routes, ({r: s.storage_state for r in routes} if s.storage_state else None)
+    return routes, {r: s.states[r] for r in routes if r in s.states}
 
 
 def _check_lighthouse(s: Scan) -> tuple[str, Any, str]:
@@ -259,9 +281,11 @@ def _check_lighthouse(s: Scan) -> tuple[str, Any, str]:
 
 
 def _check_ui(s: Scan) -> tuple[str, Any, str]:
-    """The responsive and brand probe over the pages."""
+    """The responsive and brand probe over the pages, each signed-in one under the path it lands on."""
     routes, states = _browser_routes(s)
-    record = ui_probe.measure_ui_probe(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states,
+    landed = ui_probe.landed_routes(s.run, base=s.base, routes=routes, storage_states=states, public=s.anonymous,
+                                    ca_bundle=s.ca_bundle)
+    record = ui_probe.measure_ui_probe(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states, landed=landed,
                                        touched=s.touched, design=s.doc["design"], ignore_tls_errors=s.local_tls)
     return ("failed" if record["status"] == "not_measured" else "ok"), record, record["reason"]
 
@@ -567,13 +591,27 @@ def _demo_deadline() -> None:
 
     started = time.monotonic()
     with mock.patch(f"{__name__}.GRACE_SECONDS", 0.1):
-        late = run(_demo_doc(), executors={**_leaky(), "zap": hang}, deadline_seconds=1.5, now=_DEMO_NOW)
+        late = run(_demo_doc(), executors={**_leaky(), "lighthouse": hang}, deadline_seconds=1.5, now=_DEMO_NOW)
     release.set()
     assert time.monotonic() - started < 10, "the deadline held"
     statuses = {c: e["status"] for c, e in late["checks"].items()}
-    assert statuses == {"routes_signed_out": "ok", "routes": "ok", "zap": "timed_out", "lighthouse": "timed_out", "ui": "timed_out"}, statuses
-    assert late["auth_check"] is not None and late["prod_routes"] is not None and late["zap"] is None
-    assert "before it started" in late["checks"]["ui"]["reason"] and exit_code(late) == 2
+    assert statuses == {"routes_signed_out": "ok", "routes": "ok", "lighthouse": "timed_out", "ui": "timed_out", "zap": "timed_out"}, statuses
+    assert late["auth_check"] is not None and late["prod_routes"] is not None and late["lighthouse"] is None and late["zap"] is None
+    assert "before it started" in late["checks"]["zap"]["reason"] and exit_code(late) == 2
+
+
+def _demo_overrides() -> None:
+    """settings.overrides hold for their own scan only: a check reads them, the next scan and the CLI do not."""
+    seen: list[int] = []
+
+    def reads(s: Scan) -> tuple[str, Any, str]:
+        """Records the route cap this scan reads."""
+        seen.append(settings.E2E_ROUTES_MAX)
+        return "ok", None, ""
+
+    run(_demo_doc(checks=["ui"], settings={"overrides": {"E2E_ROUTES_MAX": "3"}}), executors={"ui": reads})
+    run(_demo_doc(checks=["ui"]), executors={"ui": reads})
+    assert seen == [3, settings.defaults()["E2E_ROUTES_MAX"]] and settings._bound is None, seen
 
 
 def _demo_safety() -> None:
@@ -616,7 +654,7 @@ def _demo_routes() -> None:
                                                          "/x": "spec", "/api/notes": "rule_write"}, s.seeds
     assert s.base == "http://127.0.0.1:3100" and s.services == ["http://127.0.0.1:3101"], (s.base, s.services)
     assert s.targets[1]["credential"] == {"kind": "bearer", "header_value": f"Bearer {_BEARER_VALUE}"}, s.targets
-    assert s.storage_state is not None and s.idp_port is None
+    assert s.storage_state is not None and s.idp_port is None and set(s.states) == {"/notes/1", "/about", "/x"}
     bare = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}],
                                   "identity": {"idp_origin": "https://localhost:9400"},
                                   "credentials": [{"storage_state": {"cookies": [{"name": "a", "value": "bbbb", "domain": "localhost"}]}}]}),
@@ -640,6 +678,21 @@ def _demo_routes() -> None:
         assert not mixed.local_tls, ("a session for another host keeps certificate checks on", state)
 
 
+def _demo_personas() -> None:
+    """Named credentials: the route check and ZAP send each tier's first; a page opens with its route's own
+    saved session, signed out for null, the tier default without one; every value is a secret."""
+    admin, reader = ({"cookies": [{"name": "s", "value": v, "domain": "127.0.0.1"}]} for v in ("admin-aaaa", "reader-aaaa"))
+    doc = scan_input.load(_demo_doc(
+        credentials=[{"name": "admin", "storage_state": admin}, {"name": "reader", "storage_state": reader},
+                     {"tier": "api", "bearer": _BEARER_VALUE}],
+        routes=[{"path": "/", "credential": "reader"}, {"path": "/admin"}, {"path": "/about", "credential": None}]))
+    s = _scan(doc, runners.local, "s", None, True)
+    assert s.targets[0]["credential"] == {"kind": "cookie", "header_value": "s=admin-aaaa"}, "the tier default"
+    routes, states = _browser_routes(s)
+    assert routes == ["/", "/admin", "/about"] and states == {"/": reader, "/admin": admin}, states
+    assert {"admin-aaaa", "reader-aaaa", _BEARER_VALUE} <= set(secret_values(doc))
+
+
 def _demo_excluded() -> None:
     """One exclude rule (ZAP's): any case, under the path, dot segments resolved, percent-encoded characters, a
     sibling prefix kept, and a path outside the route-pattern grammar still excluded (it once failed open)."""
@@ -656,14 +709,17 @@ def _demo_excluded() -> None:
 
 
 class _App:
-    """A Runner stand-in for the whole image: curl answers from a tiny app, zap.sh writes a clean report,
-    Lighthouse and the UI probe print clean reports. Records each program it ran."""
+    """A Runner stand-in for the whole image: curl answers from a tiny app (a signed-in request for a path in
+    `lands` redirected there), zap.sh writes a clean report, Lighthouse and the UI probe print clean reports.
+    Records each program it ran, and what each got on stdin."""
 
-    def __init__(self) -> None:
+    def __init__(self, lands: dict[str, str] | None = None) -> None:
         """Nothing run yet."""
+        self.lands = lands or {}
         self.ran: list[str] = []
         self.argv: list[list[str]] = []
         self.cacert: list[bool] = []
+        self.stdin: dict[str, bytes | None] = {}
 
     def __call__(self, argv: Any, *, stdin: bytes | None = None, timeout: float | None = None, env: Any = None) -> Any:
         """Answers one program."""
@@ -672,12 +728,14 @@ class _App:
         name = os.path.basename(argv[0]) if argv[0] != "node" else os.path.basename(argv[1])
         self.ran.append(name)
         self.argv.append(list(argv))
+        self.stdin[name] = stdin
         if name == "curl":
             url = argv[argv.index("--url") + 1]
             self.cacert.append("--cacert" in argv and os.path.exists(argv[argv.index("--cacert") + 1]))
             path = urlsplit(url).path
             status = 404 if "__aidw" in path else 200 if ("-H" in argv or path in ("/", "/about")) else 401
-            return Ran(0, f"{status} {url}", "")
+            final = url.replace(path, self.lands[path]) if "-H" in argv and path in self.lands else url
+            return Ran(0, f"{status} {final}", "")
         if name == "zap.sh":
             home = argv[argv.index("-dir") + 1]
             for file, text in (("zap.json", '{"site": [{"@name": "x", "alerts": []}]}'), ("zap-sites.yaml", "[]")):
@@ -692,13 +750,17 @@ class _App:
 
 def _demo_real_checks() -> None:
     """The real checks through a stand-in image: every check ok, a perfect score, exit 0, the CA file used and
-    removed."""
-    app = _App()
+    removed; ZAP after the browser checks; a signed-in page that redirects goes into the UI probe as the page it
+    lands on."""
+    app = _App(lands={"/notes/1": "/home"})
     result = run(_demo_doc(), runner=app, now=_DEMO_NOW)
     assert {c: e["status"] for c, e in result["checks"].items()} == dict.fromkeys(CHECKS, "ok"), result["checks"]
     assert result["summary"]["score"] == 100 and exit_code(result) == 0, result["summary"]
     assert result["auth_check"]["passed"] and result["prod_routes"]["passed"] and result["zap"]["status"] == "complete"
     assert set(app.ran) == {"curl", "zap.sh", "lighthouse.mjs", "ui-probe.mjs"} and all(app.cacert), (set(app.ran), app.cacert)
+    assert app.ran.index("lighthouse.mjs") < app.ran.index("ui-probe.mjs") < app.ran.index("zap.sh"), app.ran
+    probed = json.loads(app.stdin["ui-probe.mjs"] or b"{}")["routes"]
+    assert [r["path"] for r in probed] == ["/home", "/about"] and probed[0]["storageState"], probed
     assert result["lighthouse"]["boot"] == "production" and result["ui_probe"]["status"] == "passed"
     signed_in = [a for a in app.argv if a[0] == "node" and a[1].endswith("lighthouse.mjs")]
     assert signed_in and all(a[-1] == "--ignore-certificate-errors" for a in signed_in), "local: the IdP's own CA"
@@ -712,8 +774,10 @@ def _demo() -> None:
     _demo_runs()
     _demo_broken()
     _demo_deadline()
+    _demo_overrides()
     _demo_safety()
     _demo_routes()
+    _demo_personas()
     _demo_excluded()
     _demo_real_checks()
     print("scan self-check: ok")

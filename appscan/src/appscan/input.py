@@ -3,7 +3,12 @@ schema cannot say, then filled with its defaults. Also the small JSON Schema sub
 so the schema a user reads (`appscan schema input`) is exactly the one a scan enforces.
 
 In a scan every setting comes from the document's `settings` block over this image's defaults, never from the
-environment (settings_view).
+environment (settings_view): `settings.overrides` sets any appscan.settings name by its environment text, and
+the block's named fields win over it.
+
+Credentials: several per tier, each named (a name is unique on its tier); the first of a tier is its default,
+which the route check and ZAP send. A route's `credential` names one on the route's tier, null for signed out;
+without one, a route opens with its tier's default.
 
 `python -m appscan.input`.
 """
@@ -22,7 +27,8 @@ from urllib.parse import urlsplit
 from . import settings
 from .zap_plan import _exclude_regex, filter_pattern_problem
 
-CHECKS = ("routes_signed_out", "routes", "zap", "lighthouse", "ui")
+# The run order: ZAP last, so its active scan never writes to the app before the browser checks measure it.
+CHECKS = ("routes_signed_out", "routes", "lighthouse", "ui", "zap")
 DEFAULT_DEADLINE_SECONDS = 2400
 HEADER_KINDS = ("cookie", "bearer")
 
@@ -155,17 +161,52 @@ def _target_rules(targets: list[dict[str, Any]]) -> list[str]:
 
 
 def _credential_rules(credentials: list[dict[str, Any]]) -> list[str]:
-    """A credential is one header kind (cookie or bearer), with or without a storage state; one per tier."""
+    """A credential is one header kind (cookie or bearer), with or without a storage state. A tier with more
+    than one names each, and a name is unique on its tier."""
     found = []
-    tiers = [c.get("tier", "ui") for c in credentials]
+    names: dict[str, list[Any]] = {}
     for i, credential in enumerate(credentials):
+        names.setdefault(credential.get("tier", "ui"), []).append(credential.get("name"))
         kinds = [k for k in HEADER_KINDS if k in credential]
         if len(kinds) > 1:
             found.append(f"credentials[{i}]: holds both cookie and bearer: give each credential one kind")
         elif not kinds and "storage_state" not in credential:
             found.append(f"credentials[{i}]: holds no cookie, bearer or storage_state")
-    found += [f"credentials: two for the {t} tier: give one per tier" for t in sorted({t for t in tiers if tiers.count(t) > 1})]
+    for tier, given in sorted(names.items()):
+        if len(given) > 1 and None in given:
+            found.append(f"credentials: the {tier} tier has {len(given)}: name each one (the first is its default)")
+        found += [f"credentials: the name {n!r} is used twice on the {tier} tier"
+                  for n in sorted({n for n in given if n is not None and given.count(n) > 1})]
     return found
+
+
+def _route_credential_rules(doc: Mapping[str, Any]) -> list[str]:
+    """A route's credential names one on the route's tier (null: signed out)."""
+    default_tier = "ui" if any(t.get("tier", "ui") == "ui" for t in doc["targets"]) else "api"
+    named = {(c.get("tier", "ui"), c.get("name")) for c in doc.get("credentials") or []}
+    found = []
+    for i, route in enumerate(doc.get("routes") or []):
+        tier, name = route.get("tier") or default_tier, route.get("credential")
+        if name is not None and (tier, name) not in named:
+            found.append(f"routes[{i}].credential: no {tier} credential is named {name!r}")
+    return found
+
+
+def _overrides(doc: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """settings.overrides, each value read by its name's own parser as if it were the environment's text (a
+    list joined with commas): (the values, the problems)."""
+    values: dict[str, Any] = {}
+    found = []
+    for name, raw in ((doc.get("settings") or {}).get("overrides") or {}).items():
+        if name not in settings._ENV:
+            found.append(f"settings.overrides.{name}: no such setting (a scan sets appscan.settings' names, such as "
+                         "E2E_ROUTES_MAX; the image's paths are fixed)")
+            continue
+        try:
+            values[name] = settings._ENV[name][2](",".join(raw) if isinstance(raw, list) else str(raw))
+        except ValueError as exc:
+            found.append(f"settings.overrides.{name}: {exc}")
+    return values, found
 
 
 def _path_rules(doc: Mapping[str, Any]) -> list[str]:
@@ -209,7 +250,8 @@ def load(doc: Any) -> dict[str, Any]:
     root = schema("input")
     found = problems(doc, root, root)
     if not found:
-        found = _target_rules(doc["targets"]) + _credential_rules(doc.get("credentials") or []) + _path_rules(doc)
+        found = (_target_rules(doc["targets"]) + _credential_rules(doc.get("credentials") or [])
+                 + _route_credential_rules(doc) + _path_rules(doc) + _overrides(doc)[1])
     if found:
         raise InputError("\n".join(found))
     return _defaults(doc)
@@ -224,9 +266,9 @@ def _dig(block: Mapping[str, Any], path: tuple[str, ...]) -> Any:
 
 
 def settings_view(doc: Mapping[str, Any]) -> SimpleNamespace:
-    """The settings a scan binds (settings.bind): this image's defaults (the environment ignored) with the
-    document's settings block over them."""
-    values = settings.defaults()
+    """The settings a scan binds (settings.bind): this image's defaults (the environment ignored), the
+    document's settings.overrides over them, and the settings block's named fields over those."""
+    values = {**settings.defaults(), **_overrides(doc)[0]}
     for path, name in SETTINGS.items():
         value = _dig(doc.get("settings") or {}, path)
         if value is not None:
@@ -247,17 +289,21 @@ def _example() -> dict[str, Any]:
         "schema_version": 1,
         "targets": [{"name": "web", "url": "http://127.0.0.1:3101/", "tier": "ui"},
                     {"name": "api", "url": "http://127.0.0.1:3102", "tier": "api", "openapi": "/swagger/v1/swagger.json"}],
-        "routes": [{"path": "/orders/[id]", "method": "get", "tier": "ui", "access": "roles", "roles": ["admin"], "source": "rule"}],
+        "routes": [{"path": "/orders/[id]", "method": "get", "tier": "ui", "access": "roles", "roles": ["admin"], "source": "rule"},
+                   {"path": "/reports", "credential": "reader"}, {"path": "/about", "credential": None}],
         "anonymous": ["/", "/about"],
         "exclude": ["/signin-oidc", "/api/auth/**"],
         "identity": {"idp_origin": "https://localhost:3190", "ca_pem": "demo certificate"},
         "credentials": [{"name": "widest", "tier": "ui", "cookie": "session=demo-cookie-aaaa", "storage_state": {}},
+                        {"name": "reader", "tier": "ui", "storage_state": {}},
                         {"name": "widest", "tier": "api", "bearer": "demo-bearer-aaaa"}],
         "design": {},
-        "checks": ["routes_signed_out", "routes", "zap", "lighthouse", "ui"],
+        "checks": ["routes_signed_out", "routes", "lighthouse", "ui", "zap"],
         "settings": {"lighthouse": {"a11y_min": 90, "perf_min": 0, "blocking_audits": ["color-contrast"]},
                      "zap": {"minutes": {"spider": 2, "passive_wait": 1, "active": 3}, "heap_mb": 1024,
                              "safe_methods_only": False, "filters": [{"rule_id": "10038", "path": "/api/**"}]},
+                     "overrides": {"E2E_ROUTES_MAX": 5, "AIDW_ZAP_LOG_TAIL_CHARS": "800", "APP_SCAN_WEIGHT_DAST": 0.5,
+                                   "LIGHTHOUSE_BLOCKING_AUDITS": ["target-size"], "LIGHTHOUSE_A11Y_MIN": 70},
                      "deadline_seconds": 2400},
     }
 
@@ -278,16 +324,24 @@ def _demo() -> None:
     assert doc["targets"][0] == {"name": "web", "url": "http://127.0.0.1:3101", "tier": "ui"}, doc["targets"]
     assert doc["routes"][0] == {"path": "/orders/[id]", "method": "GET", "tier": "ui", "access": "roles", "roles": ["admin"],
                                 "source": "rule"}, doc["routes"]
-    assert doc["design"] is None and doc["checks"] == list(CHECKS) and doc["credentials"][1]["tier"] == "api"
+    assert doc["design"] is None and doc["checks"] == list(CHECKS) and doc["credentials"][2]["tier"] == "api"
+    assert [r.get("credential", "absent") for r in doc["routes"]] == ["absent", "reader", None], "absent: the tier default"
     bare = load({"schema_version": 1, "targets": [{"url": "https://staging.example.com"}], "checks": ["zap", "ui"],
                  "routes": [{"path": "/x", "method": "post"}]})
     assert bare["targets"] == [{"name": "target-1", "url": "https://staging.example.com", "tier": "ui"}], bare
-    assert bare["checks"] == ["zap", "ui"] and bare["routes"][0]["method"] == "POST" and bare["identity"]["idp_origin"] == ""
+    assert bare["checks"] == ["ui", "zap"] and bare["routes"][0]["method"] == "POST" and bare["identity"]["idp_origin"] == ""
     view = settings_view(doc)
-    assert view.LIGHTHOUSE_BLOCKING_AUDITS == frozenset({"color-contrast"}) and view.AIDW_ZAP_SPIDER_MINUTES == 2
-    assert view.E2E_ROUTES_MAX == settings.defaults()["E2E_ROUTES_MAX"] and set(vars(view)) == settings.NAMES
+    assert view.LIGHTHOUSE_BLOCKING_AUDITS == frozenset({"color-contrast"}) and view.AIDW_ZAP_SPIDER_MINUTES == 2, "a named field wins"
+    assert (view.E2E_ROUTES_MAX, view.AIDW_ZAP_LOG_TAIL_CHARS, view.APP_SCAN_WEIGHT_DAST, view.LIGHTHOUSE_A11Y_MIN) == (5, 800, 0.5, 90)
+    assert set(vars(view)) == settings.NAMES and settings_view(bare).E2E_ROUTES_MAX == settings.defaults()["E2E_ROUTES_MAX"]
     assert deadline_seconds(doc) == 2400 and deadline_seconds(bare) == DEFAULT_DEADLINE_SECONDS
     example = _example()
+    ui_only = [{"cookie": "a=demo-1"}]
+
+    def overriding(**values: Any) -> dict[str, Any]:
+        """The example with these settings.overrides."""
+        return {**example, "settings": {"overrides": values}}
+
     cases = [
         ({**example, "colour": "red"}, "the document: unknown key 'colour'"),
         ({**example, "targets": [{"url": "ftp://127.0.0.1"}]}, "targets[0].url: must match ^https?://"),
@@ -296,7 +350,18 @@ def _demo() -> None:
         ({**example, "credentials": [{"cookie": "session=demo-cookie-aaaa", "bearer": "demo-bearer-aaaa"}]},
          "credentials[0]: holds both cookie and bearer"),
         ({**example, "credentials": [{"tier": "api"}]}, "credentials[0]: holds no cookie, bearer or storage_state"),
-        ({**example, "credentials": [{"cookie": "a=demo-1"}, {"cookie": "a=demo-2"}]}, "two for the ui tier"),
+        ({**example, "credentials": [{"cookie": "a=demo-1"}, {"cookie": "a=demo-2"}]}, "the ui tier has 2: name each one"),
+        ({**example, "credentials": [{"name": "a", "cookie": "a=demo-1"}, {"name": "a", "cookie": "a=demo-2"}]},
+         "the name 'a' is used twice on the ui tier"),
+        ({**example, "credentials": ui_only, "routes": [{"path": "/x", "credential": "reader"}]},
+         "routes[0].credential: no ui credential is named 'reader'"),
+        ({**example, "routes": [{"path": "/api/x", "tier": "api", "credential": "reader"}]},
+         "routes[0].credential: no api credential is named 'reader'"),
+        (overriding(ZAP_DIR="/opt/zap"), "settings.overrides.ZAP_DIR: no such setting"),
+        (overriding(NOT_A_SETTING=1), "settings.overrides.NOT_A_SETTING: no such setting"),
+        (overriding(AIDW_ZAP_ACTIVE_MINUTES=0), "settings.overrides.AIDW_ZAP_ACTIVE_MINUTES: invalid literal for pos_int()"),
+        (overriding(E2E_ROUTES_MAX="many"), "settings.overrides.E2E_ROUTES_MAX: invalid literal for int()"),
+        (overriding(E2E_ROUTES_MAX=True), "settings.overrides.E2E_ROUTES_MAX: must be string or number or array"),
         ({**example, "schema_version": True}, "schema_version: must be one of 1"),
         ({**example, "exclude": ["/a/*/b"]}, "exclude[0]: must match"),
         ({**example, "exclude": ["/a b"]}, "exclude[0]: must match"),

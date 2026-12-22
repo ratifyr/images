@@ -23,7 +23,7 @@ inputs:
     description: Build and start the app from `app-file` on this runner, scan it, then stop it.
     default: "false"
   checks:
-    description: Optional comma-separated subset of routes_signed_out, routes, zap, lighthouse, ui.
+    description: Optional comma-separated subset of routes_signed_out, routes, lighthouse, ui, zap.
     default: ""
   allow-remote:
     description: Allow a target that is not this runner (a deployed staging app). ZAP then only watches unless `active` is true.

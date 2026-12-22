@@ -421,7 +421,7 @@ def build_server() -> FastMCP:  # type: ignore[type-arg]
     @server.tool(name="scan", title="Scan a running app", annotations=hints("Scan a running app", writes=True),
                  structured_output=False)
     async def scan_tool(ctx: Context, target_url: Annotated[str, Field(description=_URL)],  # type: ignore[type-arg]
-                   checks: Annotated[list[str] | None, Field(description="Some of routes_signed_out, routes, zap, lighthouse, ui; all when left out.")] = None,
+                   checks: Annotated[list[str] | None, Field(description="Some of routes_signed_out, routes, lighthouse, ui, zap; all when left out.")] = None,
                    active: Annotated[bool, Field(description="Let ZAP attack the app (only on this machine). Off: ZAP only watches.")] = False) -> str:
         """Checks the running app at target_url: routes that answer without sign-in, ZAP's security findings,
         accessibility and performance, and pages that break on a phone. Takes minutes; tell the user first."""

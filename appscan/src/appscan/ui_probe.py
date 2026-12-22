@@ -6,6 +6,11 @@ A finding on a route marked touched blocks; anywhere else it is advisory (the sc
 `touched` flag it is given), and `color` never blocks. Which routes are touched, the screenshots of failing
 pages and the static design checks are the caller's.
 
+The probe refuses a signed-in route that redirects (a dead session redirects too), so landed_routes first asks
+where each signed-in route lands: one GET with its session's app cookies, redirects followed, through the same
+runner and curl as the route probes (ratifyr opened the page in a browser: a redirect the page's own script
+makes after it loads is not seen here, and that route is then reported as before).
+
 The record (ratifyr's `ui_probe`, without run_id and lap): {status passed|failed|not_measured, reason,
 blocking, advisory, viewports[{viewport, status, measured, blocking, advisory}], screenshots, errors,
 routes_checked, over_cap, notices}. A probe that measured nothing is not_measured with the reason, never a
@@ -18,6 +23,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
 import urllib.parse
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -25,8 +32,9 @@ from typing import Any
 from ratifyr_report import redaction
 
 from . import settings
-from .probe import Ran, Runner
-from .routes import is_plumbing, matches_patterns
+from .probe import (AUTH_GATE_MIN_CURL_TIMEOUT_SECONDS, Ran, Runner, _write_header, cookie_header_for_app, is_local_host,
+                    probe_batch)
+from .routes import is_plumbing, matches_patterns, probe_url
 from .zap_report import truncate_middle
 
 # (width, height, mobile): ratifyr's design_static_checks.RESPONSIVE_VIEWPORTS.
@@ -36,16 +44,47 @@ CLOSE_SECONDS = 5  # the probe's own CLOSE_TIMEOUT_MS, paid on top of the budget
 EXEC_MARGIN_SECONDS = 60  # node and the browser starting and stopping around the scan
 
 
-def landed_route(route: str, page_url: str | None, port: int | None, public: list[str]) -> str:
-    """The path a signed-in `route` should be scanned as. The probe refuses a signed-in route that redirects,
-    since a dead session redirects too, so `/` landing on `/dashboard` goes in as `/dashboard`. Stays `route`
-    when the page left this app (the IdP) or landed on sign-in plumbing or a public page (`public`: a dead
-    session's sign-in page), which the probe then reports. Pure."""
+def _same_app(url: urllib.parse.SplitResult, base: urllib.parse.SplitResult) -> bool:
+    """Whether `url` is on the app at `base`: the same port, and the same host or both this machine (127.0.0.1
+    and localhost are one app). Pure."""
+    host, home = url.hostname or "", base.hostname or ""
+    return url.port == base.port and (host == home or (is_local_host(host) and is_local_host(home)))
+
+
+def landed_route(route: str, page_url: str | None, base: str, public: list[str]) -> str:
+    """The path a signed-in `route` of the app at `base` should be scanned as. The probe refuses a signed-in
+    route that redirects, since a dead session redirects too, so `/` landing on `/dashboard` goes in as
+    `/dashboard`. Stays `route` when the page left this app (the IdP) or landed on sign-in plumbing or a public
+    page (`public`: a dead session's sign-in page), which the probe then reports. Pure."""
     url = urllib.parse.urlsplit(page_url or "")
     path = url.path.rstrip("/") or "/"
-    if url.port != port or is_plumbing(path) or matches_patterns(path, public):
+    if not _same_app(url, urllib.parse.urlsplit(base)) or is_plumbing(path) or matches_patterns(path, public):
         return route
     return route if path == (route.split("?")[0].rstrip("/") or "/") else path
+
+
+def landed_routes(run: Runner, *, base: str, routes: list[str], storage_states: Mapping[str, dict[str, Any]] | None,
+                  public: list[str], ca_bundle: str | None = None) -> dict[str, str]:
+    """Where each signed-in route among the first E2E_ROUTES_MAX lands (landed_route): one GET with its saved
+    session's app cookies, redirects followed, as the route probes send it. A route whose session holds no app
+    cookie keeps its path, and so does every route when curl cannot start (the probe then reports a redirect
+    itself)."""
+    timeout = max(settings.AUTH_GATE_CURL_TIMEOUT_SECONDS, AUTH_GATE_MIN_CURL_TIMEOUT_SECONDS)
+    home = tempfile.mkdtemp(prefix="appscan-land-")  # 0700: its header files carry the sessions
+    landed: dict[str, str] = {}
+    try:
+        for index, route in enumerate(routes[:settings.E2E_ROUTES_MAX]):
+            cookie = cookie_header_for_app(json.dumps((storage_states or {}).get(route) or {}))
+            if cookie:
+                header = _write_header(home, index, {"kind": "cookie", "header_value": cookie})
+                [(_status, final)] = probe_batch(run, [("GET", probe_url(base, route))], timeout=timeout,
+                                                 header_file=header, ca_bundle=ca_bundle)
+                landed[route] = landed_route(route, final, base, public)
+    except RuntimeError:
+        return {}
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    return landed
 
 
 def probe_routes(routes: list[str], sessions: Mapping[str, Any], landed: dict[str, str],
@@ -198,13 +237,16 @@ def _demo_input() -> dict[str, Any]:
     payload."""
     from unittest import mock
 
-    assert landed_route("/", "http://localhost:3000/dashboard?tab=1", 3000, []) == "/dashboard"
-    assert landed_route("/", "http://localhost:3000/", 3000, []) == "/"
-    assert landed_route("/notes/", "http://localhost:3000/notes", 3000, []) == "/notes/", "the same page keeps its own spelling"
-    assert landed_route("/", "https://localhost:9400/t/authorize", 3000, []) == "/", "the IdP: the probe reports it"
-    assert landed_route("/", "http://localhost:3000/signin", 3000, []) == "/", "plumbing"
-    assert landed_route("/admin", "http://localhost:3000/login", 3000, ["/login"]) == "/admin", "a public page says nothing"
-    assert landed_route("/", None, 3000, []) == "/" and landed_route("/", "", 3000, []) == "/"
+    app = "http://127.0.0.1:3000"
+    assert landed_route("/", "http://localhost:3000/dashboard?tab=1", app, []) == "/dashboard", "localhost is 127.0.0.1"
+    assert landed_route("/", "http://localhost:3000/", app, []) == "/"
+    assert landed_route("/notes/", "http://localhost:3000/notes", app, []) == "/notes/", "the same page keeps its own spelling"
+    assert landed_route("/", "https://localhost:9400/t/authorize", app, []) == "/", "the IdP: the probe reports it"
+    assert landed_route("/", "http://localhost:3000/signin", app, []) == "/", "plumbing"
+    assert landed_route("/admin", "http://localhost:3000/login", app, ["/login"]) == "/admin", "a public page says nothing"
+    assert landed_route("/", None, app, []) == "/" and landed_route("/", "", app, []) == "/"
+    assert landed_route("/", "https://login.example.com/authorize", "https://app.example.com", []) == "/", "another host"
+    assert landed_route("/", "https://app.example.com/home", "https://app.example.com", []) == "/home"
     merged = probe_routes(["/", "/dashboard", "/about"], {"/": {"cookies": []}, "/dashboard": {"cookies": []}, "/about": None},
                           {"/": "/dashboard", "/dashboard": "/dashboard"}, {"/"})
     assert merged == [{"path": "/dashboard", "storageState": {"cookies": []}, "touched": True},
@@ -271,10 +313,51 @@ def _demo_measure() -> None:
     assert plain.payload["design"] is None, "design None: the responsive checks only"
 
 
+class _Curl:
+    """A Runner stand-in for curl: answers `status final_url` from `lands` (path -> final path, else the path
+    itself), keeping each request's URL and credential header file text; `raises` makes curl fail to start."""
+
+    def __init__(self, lands: dict[str, str], raises: bool = False) -> None:
+        """Keeps where each path lands."""
+        self.lands, self.raises = lands, raises
+        self.asked: list[tuple[str, str]] = []
+
+    def __call__(self, argv: Sequence[str], *, stdin: bytes | None = None, timeout: float | None = None,
+                 env: Mapping[str, str] | None = None) -> Ran:
+        """Answers one curl."""
+        if self.raises:
+            raise OSError("curl: not found")
+        url = urllib.parse.urlsplit(argv[list(argv).index("--url") + 1])
+        with open(argv[list(argv).index("-H") + 1][1:], encoding="utf-8") as handle:
+            self.asked.append((url.path, handle.read().strip()))
+        return Ran(0, f"200 http://localhost:{url.port}{self.lands.get(url.path, url.path)}", "")
+
+
+def _demo_landed() -> None:
+    """Each signed-in route is asked for once with its own session's app cookies; a route without one, or
+    past the cap, is not; a fault keeps every route's own path."""
+    from unittest import mock
+
+    def state(value: str, domain: str = "127.0.0.1") -> dict[str, Any]:
+        """A saved session with one cookie."""
+        return {"cookies": [{"name": "s", "value": value, "domain": domain}]}
+
+    states = {"/": state("admin"), "/reports": state("reader"), "/far": state("x", "example.com"), "/late": state("late")}
+    curl = _Curl({"/": "/dashboard", "/reports": "/signin"})
+    with mock.patch.dict(os.environ, {"AIDW_E2E_ROUTES_MAX": "4"}):
+        landed = landed_routes(curl, base="http://127.0.0.1:3100", routes=["/", "/about", "/reports", "/far", "/late"],
+                               storage_states=states, public=[])
+    assert landed == {"/": "/dashboard", "/reports": "/reports"}, landed
+    assert curl.asked == [("/", "Cookie: s=admin"), ("/reports", "Cookie: s=reader")], curl.asked
+    broken = landed_routes(_Curl({}, raises=True), base="http://127.0.0.1:3100", routes=["/"], storage_states=states, public=[])
+    assert broken == {} and landed_routes(curl, base="http://h", routes=["/"], storage_states=None, public=[]) == {}
+
+
 def _demo() -> None:
-    """Self-check: the input, the status and viewport rows, the run."""
+    """Self-check: the input, the status and viewport rows, the run, the landing."""
     _demo_status(_demo_input())
     _demo_measure()
+    _demo_landed()
     print("ui_probe self-check: ok")
 
 

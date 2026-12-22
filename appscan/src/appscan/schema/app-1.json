@@ -29,7 +29,7 @@
     "exclude": {"type": "array", "items": {"type": "string", "pattern": "^(/[A-Za-z0-9._~-]+)+/?(/\\*\\*?)?$"}}
   },
   "$defs": {
-    "command": {"type": "string", "minLength": 1, "description": "A shell command, run from cwd. Placeholders: {port}, {url:<process>}, {out}."},
+    "command": {"type": "string", "minLength": 1, "description": "A shell command, run from cwd. Placeholders: {port}, {out}, {url:<process>} (http://127.0.0.1:<its port>, for server-to-server calls) and {origin:<process>} (http://localhost:<its port>, where the browser opens it: a CORS origin, AUTH_URL)."},
     "process": {
       "type": "object",
       "additionalProperties": false,
@@ -42,7 +42,7 @@
         "start": {"type": "object", "additionalProperties": false, "required": ["prod"], "properties": {"dev": {"$ref": "#/$defs/command"}, "prod": {"$ref": "#/$defs/command"}}},
         "port_env": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "The variable the process reads its port from."},
         "port_format": {"type": "string", "description": "port_env's value; default {port}."},
-        "env": {"type": "object", "additionalProperties": {"type": "string"}},
+        "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Variables the process starts with. A value may hold the command's placeholders: {url:api} for a server's call to the process api, {origin:web} for the browser-facing origin of web (WEB_ORIGIN, AUTH_URL)."},
         "depends_on": {"type": "array", "items": {"type": "string"}},
         "ready": {"type": "object", "additionalProperties": false, "properties": {"path": {"type": "string", "pattern": "^/"}, "status": {"type": "integer", "minimum": 100, "maximum": 599}}},
         "openapi": {"type": "string", "pattern": "^/"}

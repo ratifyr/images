@@ -1,6 +1,11 @@
 """The start file (appscan.json, schema/app-1.json): loaded and checked against the published schema, then for
-what a schema cannot say -- a depends_on naming no process or going round in a cycle, a {url:x} naming no
-process, more than one primary process. `appscan check-app` prints every problem.
+what a schema cannot say -- a depends_on naming no process or going round in a cycle, a {url:x} or {origin:x}
+naming no process, more than one primary process. `appscan check-app` prints every problem.
+
+{url:x} is process x's server-to-server URL (http://127.0.0.1:<port>), {origin:x} its browser-facing origin
+(http://localhost:<port>: the browser opens the app there, so a CORS origin or AUTH_URL must say localhost).
+Neither orders the processes (every port is chosen before any starts), so a process may name itself or one that
+depends on it.
 
 `python -m appscan.app`.
 """
@@ -17,7 +22,7 @@ from .input import problems, schema
 
 # The placeholders a command, an env value or port_format may hold. Any other brace (a shell's ${VAR}) is
 # left alone.
-PLACEHOLDER = re.compile(r"\{(port|out|url:[^}]*)\}")
+PLACEHOLDER = re.compile(r"\{(port|out|(?:url|origin):[^}]*)\}")
 _NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -57,7 +62,7 @@ def _rules(app: Mapping[str, Any]) -> list[str]:
                   if d not in processes]
         for text in _texts(process):
             found += [f"processes.{name}: {{{m}}} names no process" for m in PLACEHOLDER.findall(text)
-                      if m.startswith("url:") and m[4:] not in processes]
+                      if ":" in m and m.split(":", 1)[1] not in processes]
     primary = [n for n, p in processes.items() if p.get("primary")]
     if len(primary) > 1:
         found.append(f"processes: more than one primary process ({', '.join(primary)}): mark one")
@@ -100,10 +105,11 @@ def _example() -> dict[str, Any]:
             "api": {"cwd": "apps/api", "tier": "api", "build": {"prod": "dotnet publish -c Release -o {out}"},
                     "start": {"dev": "dotnet run", "prod": "cd {out} && dotnet Api.dll"},
                     "port_env": "ASPNETCORE_URLS", "port_format": "http://127.0.0.1:{port}",
-                    "env": {"WEB_ORIGIN": "{url:web}"}, "openapi": "/swagger/v1/swagger.json"},
+                    "env": {"WEB_ORIGIN": "{origin:web}"}, "openapi": "/swagger/v1/swagger.json"},
             "web": {"cwd": "apps/web", "tier": "ui", "primary": True, "build": {"prod": "npm run build"},
                     "start": {"dev": "npm run dev", "prod": "npx next start -p {port}"}, "port_env": "PORT",
-                    "env": {"API_BASE_URL": "{url:api}", "HOME_DIR": "${HOME}/x"}, "depends_on": ["api"]},
+                    "env": {"API_BASE_URL": "{url:api}", "AUTH_URL": "{origin:web}", "HOME_DIR": "${HOME}/x"},
+                    "depends_on": ["api"]},
         },
         "config": [{"name": "AzureAd__ClientId", "required_at_startup": True, "placeholder_ok": True}],
         "routes": [{"path": "/orders/[id]", "access": "signed_in"}],
@@ -137,6 +143,8 @@ def _demo() -> None:
     cases = [
         (lambda p: p["api"].update(depends_on=["web"]), "depends_on goes round in a cycle among: api, web"),
         (lambda p: p["web"]["env"].update(X="{url:worker}"), "processes.web: {url:worker} names no process"),
+        (lambda p: p["api"].update(port_format="{origin:db}"), "processes.api: {origin:db} names no process"),
+        (lambda p: p["web"]["start"].update(prod="next start {origin:}"), "processes.web: {origin:} names no process"),
         (lambda p: p["web"].update(depends_on=["db"]), "processes.web.depends_on: no process named 'db'"),
         (lambda p: p["api"]["start"].pop("prod"), "processes.api.start: missing required key 'prod'"),
         (lambda p: p["api"].update(primary=True), "more than one primary process (api, web)"),
