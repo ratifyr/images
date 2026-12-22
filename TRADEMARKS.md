@@ -11,12 +11,13 @@ you may use them.
 ## You may
 
 - **Run the images as they ship.** codescan's report carries the Bancroftway lockup and the line
-  "ratifyr codescan · Built by Bancroftway Systems". Keep them in any copy you run.
+  "ratifyr codescan · Built by Bancroftway Systems", and its badges carry the Bancroftway mark. Keep them in
+  any copy you run.
 - **Pass on unmodified copies.** Redistribute the images or this repository unmodified, brand files
   included, together with this file.
 - **Fork and change the code.** If your change alters how codescan scans or scores, delete
   `report/src/ratifyr_report/brand/`: codescan then writes its report under the plain name "codescan",
-  with no lockup and no attribution.
+  with no lockup and no attribution, and its badges without the mark.
 - **Say what is true.** State in plain text that your tool is based on, or works with, ratifyr's
   codescan.
 

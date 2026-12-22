@@ -31,6 +31,6 @@ A change here is released with codescan: bump `pyproject.toml` here and codescan
 
 ## Brand
 
-`src/ratifyr_report/brand/` holds the Bancroftway lockups the page shows. They are not under the MIT
-License: see `brand/NOTICE` and [TRADEMARKS.md](../TRADEMARKS.md). Without them the page renders unbranded,
-under the scanner's plain name.
+`src/ratifyr_report/brand/` holds the Bancroftway lockups the page shows and the mark the badges show. They
+are not under the MIT License: see `brand/NOTICE` and [TRADEMARKS.md](../TRADEMARKS.md). Without them the page
+and the badges render unbranded, under the scanner's plain name.
