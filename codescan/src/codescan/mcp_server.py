@@ -40,9 +40,9 @@ from pydantic import Field
 
 from . import report
 from .findings import FILE_CHARS, PROBLEM_CHARS, RULE_CHARS, findings_view, fix_text, in_folder, repo_text, rule_text
-from .report_text import clean_text, clip_middle
+from ratifyr_report.report_text import clean_text, clip_middle
 from .scores import scan_data_status, vulnerability_data_as_of
-from .severity import SEVERITY_ORDER
+from ratifyr_report.severity import SEVERITY_ORDER
 
 ROOT = Path("/src")
 VERSION = report.VERSION
@@ -508,7 +508,7 @@ def _demo_rounds() -> None:
     """Rounds: a round returns the finished scanners' findings once each and names what still runs; the last
     round leaves out what earlier rounds sent but its summary counts everything."""
     from .report import _DEMO_NOW, _demo_result
-    from .sarif import Finding
+    from ratifyr_report.sarif import Finding
 
     def finding(i: int, severity: str = "high") -> Finding:
         return Finding(finding_key=f"k{i}", tool="bandit", rule_id=f"B{i}", severity=severity, raw_severity=severity,

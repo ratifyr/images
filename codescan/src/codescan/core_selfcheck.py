@@ -80,8 +80,8 @@ from .health import (
     measure,
 )
 from .rules import is_platform_artifact_rule
-from .sarif import Finding
-from .severity import SEVERITY_ORDER
+from ratifyr_report.sarif import Finding
+from ratifyr_report.severity import SEVERITY_ORDER
 from .tools import TOOLS, TOOLS_BY_NAME
 
 

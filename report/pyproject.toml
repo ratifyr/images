@@ -1,0 +1,37 @@
+# The ratifyr-report Python package: the report page, gauges, text hygiene, SARIF, redaction, severity,
+# the category scoring and the badges every ratifyr scanner shares (codescan, appscan, ratifyr's Metrics
+# Report). The images copy src/ratifyr_report into their venvs (codescan/Dockerfile); this file lets
+# ratifyr install the same code as a uv git dependency (subdirectory "report"), at the same commit as
+# ratifyr-codescan (ratifyr's CI checks the bytes against both images).
+[project]
+name = "ratifyr-report"
+version = "1.0.0"
+description = "The report page, badges and shared text, SARIF and scoring helpers of ratifyr's scanners (ratifyr/images)"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = ["jinja2>=3.1"]
+
+[build-system]
+# No upper bound, the floor ratifyr builds with: see codescan/pyproject.toml.
+requires = ["uv_build>=0.13.9"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "ratifyr_report"
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E741"]
+
+[tool.mypy]
+python_version = "3.12"
+platform = "linux"
+files = ["src/ratifyr_report"]
+
+# As ratifyr had it (its ignore list held src.sarif). Fix the module, delete the line.
+[[tool.mypy.overrides]]
+module = ["ratifyr_report.sarif"]
+ignore_errors = true

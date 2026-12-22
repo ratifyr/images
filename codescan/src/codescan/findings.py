@@ -8,9 +8,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from .core import SECURITY_CATEGORIES
-from .redaction import redact_text
-from .report_text import clean_text, clip, clip_middle
-from .severity import SEVERITY_ORDER
+from ratifyr_report.redaction import redact_text
+from ratifyr_report.report_text import clean_text, clip, clip_middle
+from ratifyr_report.severity import SEVERITY_ORDER
 
 PROBLEM_CHARS = 300
 FIX_CHARS = 400

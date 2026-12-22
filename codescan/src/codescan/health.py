@@ -16,8 +16,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from . import settings as workflow_config
 from .core import SECURITY_CATEGORIES
-from .sarif import Finding
-from .severity import SEVERITY_ORDER
+from ratifyr_report.sarif import Finding
+from ratifyr_report.severity import SEVERITY_ORDER
 
 
 # Which SECURITY_CATEGORIES findings feed the GRADED security measure (worst_open_severity /

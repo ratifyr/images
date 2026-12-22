@@ -93,10 +93,13 @@ RUN set -eux; V=/opt/ratifyr/codescan/venv B=/opt/ratifyr/codescan/bandit; \
       [ -s "/out/licenses/$t/LICENSE" ] || { set -- "/out/licenses/$t"/*; cp "$1" "/out/licenses/$t/LICENSE"; }; \
     done; \
     find "$V" "$B" -name '__pycache__' -prune -exec rm -rf {} +; chmod -R a+rX,go-w "$B"
-COPY codescan/src/codescan /opt/ratifyr/codescan/codescan-src
+# The package and the shared report package it imports (report/: page, badges, SARIF, brand).
+COPY codescan/src/codescan /opt/ratifyr/codescan/src/codescan
+COPY report/src/ratifyr_report /opt/ratifyr/codescan/src/ratifyr_report
 RUN set -eux; site="$(/opt/ratifyr/codescan/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"; \
-    find /opt/ratifyr/codescan/codescan-src -name '__pycache__' -prune -exec rm -rf {} +; \
-    mv /opt/ratifyr/codescan/codescan-src "$site/codescan"; chmod -R a+rX,go-w /opt/ratifyr/codescan/venv
+    find /opt/ratifyr/codescan/src -name '__pycache__' -prune -exec rm -rf {} +; \
+    mv /opt/ratifyr/codescan/src/codescan /opt/ratifyr/codescan/src/ratifyr_report "$site/"; \
+    rmdir /opt/ratifyr/codescan/src; chmod -R a+rX,go-w /opt/ratifyr/codescan/venv
 
 # ---- Node scanners: node binary + one integrity-pinned npm tree (eslint-security toolchain and jscpd) ----
 FROM ${NODE_IMAGE} AS nodetools

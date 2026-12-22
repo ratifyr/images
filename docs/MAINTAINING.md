@@ -62,7 +62,9 @@ and Docker Hub as `:YYYY.MM.DD`, `:vX.Y.Z` and `:latest`, attaches SLSA Build **
 `cosign verify ghcr.io/ratifyr/<image>@<digest> --certificate-identity-regexp '^https://github.com/ratifyr/images/' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
 or `gh attestation verify oci://ghcr.io/ratifyr/<image>@<digest> --owner ratifyr`.
 
-A codescan release: set the new version in `codescan/server.json` (both places) and `report.VERSION` (the report and the MCP server show it),
+A codescan release: set the new version in `codescan/server.json` (both places), `codescan/pyproject.toml` and
+`report.VERSION` (the report and the MCP server show it); a change under `report/` (the shared `ratifyr-report`
+package the image installs beside codescan) also bumps `report/pyproject.toml` and needs a codescan release,
 push, then run `daily-rebuild.yml` with `codescan_version=vX.Y.Z`. After the codescan build passes, its
 `mcp-registry` job publishes `server.json` to the MCP Registry (`mcp-registry.yml`, GitHub OIDC, no secret).
 

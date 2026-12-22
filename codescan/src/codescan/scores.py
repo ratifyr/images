@@ -1,14 +1,7 @@
-"""Report categories and the Code Health one. ratifyr imports this module: its App Health and Framework
-categories are built with the same row, blend and basis rules, and its Metrics Report renders the Code
-Health category built here. Pure: no I/O, no clock. Every weight is read live from settings at the point
-of use.
-
-Row status vocabulary:
-  * measured        -- a real number.
-  * not_applicable  -- does not apply by design (nothing to measure). Its weight is redistributed over
-                       the measured rows.
-  * not_measured    -- required, but the measurement is missing (a tool failed). It makes the whole
-                       category "not measured": breaking a measurement can never raise a score.
+"""The Code Health category, built with ratifyr_report.scores' row, blend and basis rules (the shared
+package every report scores with); ratifyr's Metrics Report renders the Code Health category built here.
+Also the top-issue text and the vulnerability data's date and age. Pure: no I/O, no clock. Every weight
+is read live from settings at the point of use.
 
 Self-check: `python -m codescan.scores`.
 """
@@ -22,18 +15,12 @@ from typing import Any, Protocol
 
 from . import settings as workflow_config
 from .health import SECURITY_GRADING_CATEGORIES
-from .redaction import redact_text
-from .report_text import clean_text, clip, clip_middle, neutralize_github, round_half_up
-
-Row = dict  # {"key","label","value": str,"score": int|None,"status","scored": bool}
-Category = dict  # {"key","label","score","status","basis","rows","issues": {"items","more"},"context"}
-
-MEASURED = "measured"
-NOT_MEASURED = "not_measured"
-NOT_APPLICABLE = "not_applicable"
-
-NOT_MEASURED_TEXT = "not measured"
-NOT_APPLICABLE_TEXT = "n/a"
+from ratifyr_report.redaction import redact_text
+from ratifyr_report.report_text import clean_text, clip, clip_middle, neutralize_github
+from ratifyr_report.scores import (
+    MEASURED, NOT_APPLICABLE, NOT_APPLICABLE_TEXT, NOT_MEASURED, NOT_MEASURED_TEXT, Category, Row, category, clamped,
+    row,
+)
 
 # Code Health's fixed rows (key, label, scored), in display order. A row is never omitted: the builder
 # emits exactly these, and a report renders them as "not measured" when the category is missing.
@@ -50,68 +37,6 @@ COMPLEXITY_RULE_ID = "high-cyclomatic-complexity"
 TOP_ISSUES = 3
 ISSUE_CHARS = 120
 ISSUE_LOCATION_CHARS = 60
-
-
-def row(key: str, label: str, value: str, score: int | None, status: str, *, scored: bool = True) -> Row:
-    """One scored row of a category: its key, label, displayed value, 0-100 score, status and whether it counts."""
-    return {"key": key, "label": label, "value": value, "score": score, "status": status, "scored": scored}
-
-
-def clamped(value: float) -> int:
-    """A raw score rounded half-up and clamped to 0..100."""
-    return max(0, min(100, round_half_up(value)))
-
-
-def blend(rows: Sequence[Row], weights: Mapping[str, float]) -> tuple[float | None, str]:
-    """Weighted mean of the measured scored rows' integers, weights renormalized over them."""
-    scored = [r for r in rows if r["scored"]]
-    if any(r["status"] == NOT_MEASURED for r in scored):
-        return None, NOT_MEASURED
-    measured = [r for r in scored if r["status"] == MEASURED]
-    if not measured:
-        return None, NOT_APPLICABLE
-    used = {r["key"]: max(float(weights.get(r["key"]) or 0.0), 0.0) for r in measured}
-    total = sum(used.values())
-    if total <= 0:
-        return None, NOT_MEASURED  # every applicable weight set to 0: nothing defensible to report
-    return sum(r["score"] * used[r["key"]] for r in measured) / total, MEASURED
-
-
-def score_category(rows: list[Row], weights: Mapping[str, float]) -> tuple[int | None, str]:
-    """(score, status). not_applicable rows redistribute; a scored not_measured row makes the score
-    None/"not_measured"; all rows not_applicable gives None/"not_applicable". ROUND_HALF_UP."""
-    raw, status = blend(rows, weights)
-    return (None if raw is None else clamped(raw)), status
-
-
-def basis(status: str, rows: Sequence[Row], measured_text: str) -> str:
-    """The category's one-line basis: which scored rows could not be measured, 'Nothing to score', or
-    `measured_text` when it was measured."""
-    if status == NOT_MEASURED:
-        missing = [r["label"] for r in rows if r["scored"] and r["status"] == NOT_MEASURED]
-        return "Not measured: " + ", ".join(missing) + " could not be measured"
-    if status == NOT_APPLICABLE:
-        return "Nothing to score"
-    return measured_text
-
-
-def category(
-    key: str, label: str, rows: list[Row], weights: Mapping[str, float], measured_text: str,
-    *, multiplier: float = 1.0, issues: Sequence[str] = (), total_issues: int = 0,
-    context: Sequence[dict[str, str]] = (),
-) -> Category:
-    """A report category: the weighted blend of its rows (times `multiplier`, clamped), its status and basis,
-    the rows, the first issues with a count of the rest, and context lines."""
-    raw, status = blend(rows, weights)
-    return {
-        "key": key, "label": label,
-        "score": None if raw is None else clamped(raw * multiplier),
-        "status": status,
-        "basis": basis(status, rows, measured_text),
-        "rows": rows,
-        "issues": {"items": list(issues), "more": max(total_issues - len(issues), 0)},
-        "context": list(context),
-    }
 
 
 # --- Code Health -------------------------------------------------------------------------------
@@ -357,17 +282,9 @@ def _demo() -> None:
     from datetime import timezone
     from unittest.mock import patch
 
-    from .sarif import Finding
+    from ratifyr_report.sarif import Finding
 
-    _demo_not_measured(*_demo_golden())
-    # The generic blend: n/a redistributes, a scored not_measured row voids the score, unscored rows never count.
-    rows = [row("a", "A", "", 80, MEASURED), row("b", "B", "n/a", None, NOT_APPLICABLE), row("c", "C", "", 10, MEASURED, scored=False)]
-    assert score_category(rows, {"a": 1.0, "b": 9.0, "c": 9.0}) == (80, MEASURED)
-    assert score_category([*rows, row("d", "D", "", None, NOT_MEASURED)], {"a": 1.0})[1] == NOT_MEASURED
-    assert score_category([rows[1]], {"b": 1.0}) == (None, NOT_APPLICABLE)
-    assert score_category(rows, {"a": 0.0}) == (None, NOT_MEASURED), "every applicable weight 0"
-    assert basis(NOT_MEASURED, [row("d", "Dup", "", None, NOT_MEASURED)], "x") == "Not measured: Dup could not be measured"
-    assert category("k", "K", rows, {"a": 1.0}, "m", multiplier=0.5, issues=["i"], total_issues=4)["issues"] == {"items": ["i"], "more": 3}
+    _demo_not_measured(*_demo_golden())  # the generic blend's own cases: ratifyr_report.scores
     # issue_text: the location survives a long title or path; neutralized before the clip.
     f = Finding(finding_key="k", tool="semgrep", rule_id="r", severity="high", raw_severity="ERROR", file="src/a.ts",
                 line=3, message="m", title="t")

@@ -234,5 +234,5 @@ def _demo() -> None:
     print("redaction self-check: ok")
 
 
-if __name__ == "__main__":  # pragma: no cover -- cd agent && <venv>/python -m src.redaction
+if __name__ == "__main__":  # pragma: no cover -- PYTHONPATH=src python -m ratifyr_report.redaction
     _demo()

@@ -11,7 +11,7 @@ Stdlib only, pure. Grapheme handling approximates UAX #29 without a third-party 
 character plus its combining marks / emoji modifiers / tag characters, a ZWJ and whatever it joins,
 and a regional-indicator PAIR always stay together.
 
-Self-check: `python -m codescan.report_text`.
+Self-check: `python -m ratifyr_report.report_text`.
 """
 
 from __future__ import annotations

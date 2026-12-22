@@ -22,52 +22,28 @@ import os
 import sys
 from pathlib import Path
 
-from .report import MANIFEST
-from .report_text import round_half_up
+from ratifyr_report.badges import score_badge, status_badge, write_badges
 
+from .report import MANIFEST
 
 
 def _badge(result: dict) -> dict:
     """The codescan badge: passed, N gating, or incomplete (self-reported)."""
     s = result["summary"]
-    if s["degraded"]:
-        message, color = f"incomplete ({', '.join(s['degraded'])})", "lightgrey"
-    elif s["gating"]:
-        message, color = f"{s['gating']} gating · self-reported", "red"
-    else:
-        message, color = "passed · self-reported", "brightgreen"
-    return {"schemaVersion": 1, "label": "codescan", "message": message, "color": color}
-
-
-def _score_color(score: float) -> str:
-    """shields.io colour for a 0-100 score."""
-    for floor, color in ((90, "brightgreen"), (80, "green"), (70, "yellowgreen"), (60, "yellow"), (40, "orange")):
-        if score >= floor:
-            return color
-    return "red"
+    return status_badge("codescan", s["gating"], s["degraded"])
 
 
 def _health_badges(result: dict) -> dict[str, dict]:
     """health.json and one badge per leg; an unmeasured score is a grey 'unmeasured'."""
     health = result.get("health") or {}
-    out = {}
-    for name, label, value in [("health", "code health", health.get("score"))] + [
-            (leg, leg, (health.get("subscores") or {}).get(leg))
-            for leg in ("security", "maintainability", "complexity", "duplication")]:
-        if value is None:
-            message, color = "unmeasured · self-reported", "lightgrey"
-        else:  # rounded half-up, as the report's rows are
-            message, color = f"{round_half_up(value)}/100 · self-reported", _score_color(round_half_up(value))
-        out[name] = {"schemaVersion": 1, "label": label, "message": message, "color": color}
-    return out
+    legs = ("security", "maintainability", "complexity", "duplication")
+    return {"health": score_badge("code health", health.get("score")),
+            **{leg: score_badge(leg, (health.get("subscores") or {}).get(leg)) for leg in legs}}
 
 
 def _write_badges(result: dict, directory: str) -> None:
     """Write codescan.json, health.json and one JSON per leg into `directory`."""
-    d = Path(directory)
-    d.mkdir(parents=True, exist_ok=True)
-    for name, badge in {"codescan": _badge(result), **_health_badges(result)}.items():
-        (d / f"{name}.json").write_text(json.dumps(badge) + "\n", encoding="utf-8")
+    write_badges(directory, {"codescan": _badge(result), **_health_badges(result)})
 
 
 def _health_floor_failed(result: dict, floor: int | None) -> bool:
@@ -129,7 +105,7 @@ def _markdown(result: dict) -> str:
 
 def sarif(result: dict) -> dict:
     """SARIF 2.1.0 for a scan result, through the copied agent writer."""
-    from .sarif import findings_to_sarif
+    from ratifyr_report.sarif import findings_to_sarif
     doc = findings_to_sarif([{"rule_id": f["rule_id"], "severity": f["severity"], "title": f["title"], "path": f["file"],
                               "line": f["line"], "finding_key": f["finding_key"], "tool": f["tool"],
                               "category": f["category"]} for f in result["findings"]])

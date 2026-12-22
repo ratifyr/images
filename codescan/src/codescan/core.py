@@ -26,8 +26,8 @@ from urllib.parse import unquote
 from . import sast_parsers
 from .rules import is_bypass_rule, is_platform_artifact_rule
 from . import settings as workflow_config
-from .sarif import Finding, parse_sarif
-from .severity import SEMGREP_SEVERITY_MAP, SEVERITY_ORDER, meets_or_exceeds
+from ratifyr_report.sarif import Finding, parse_sarif
+from ratifyr_report.severity import SEMGREP_SEVERITY_MAP, SEVERITY_ORDER, meets_or_exceeds
 
 ParseResult = tuple[list[Finding], dict[str, Any]]
 

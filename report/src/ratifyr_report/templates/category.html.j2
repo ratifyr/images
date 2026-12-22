@@ -1,7 +1,8 @@
 {#
-  One report category: its rows, its top issues, its context lines and its evidence blocks. codescan's
-  Code Health report and ratifyr's Metrics Report both include it, with `c` (the category view,
-  report.category_view), `key` (its key) and STATUS (the environment's global) in the context.
+  One report category: its rows, its top issues, its context lines and its evidence blocks. The shared
+  report page (page.html.j2: codescan's and appscan's reports) and ratifyr's Metrics Report all include
+  it, with `c` (the category view, page.category_view), `key` (its key) and STATUS (the environment's
+  global) in the context.
   A page with its own issue table (codescan's) sets own_issue_table, which drops the short issue list.
   The fragment rules of a report hold here: GitHub renders it as one raw HTML block, so no blank line
   and no line starting with 4 spaces; only GitHub-kept tags (h2/h3, table/tr/th/td, ul/li, b/i, code,

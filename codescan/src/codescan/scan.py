@@ -25,7 +25,7 @@ from . import settings
 from .exceptions import disclosure, split_findings
 from .health import measure
 from .scores import code_health_category
-from .severity import SEVERITY_ORDER
+from ratifyr_report.severity import SEVERITY_ORDER
 from .core import (
     _NON_APPLICATION_DIR_NAMES,
     Finding,

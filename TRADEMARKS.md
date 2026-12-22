@@ -4,7 +4,7 @@ The MIT License in [LICENSE](LICENSE) covers the code in this repository. It doe
 or logos.
 
 "ratifyr", "Bancroftway" and "Bancroftway Systems", and their logos and lockups, are trademarks of
-Bancroftway Systems LLC. The brand files in `codescan/src/codescan/brand/` are not under the MIT
+Bancroftway Systems LLC. The brand files in `report/src/ratifyr_report/brand/` are not under the MIT
 License (their `NOTICE` says so). The MIT License grants no right in our trademarks; this page says how
 you may use them.
 
@@ -15,7 +15,7 @@ you may use them.
 - **Pass on unmodified copies.** Redistribute the images or this repository unmodified, brand files
   included, together with this file.
 - **Fork and change the code.** If your change alters how codescan scans or scores, delete
-  `codescan/src/codescan/brand/`: codescan then writes its report under the plain name "codescan",
+  `report/src/ratifyr_report/brand/`: codescan then writes its report under the plain name "codescan",
   with no lockup and no attribution.
 - **Say what is true.** State in plain text that your tool is based on, or works with, ratifyr's
   codescan.

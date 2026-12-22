@@ -1,12 +1,13 @@
 {#
-  codescan's Code Health report fragment (report.build_report's model as `r`): the body of
-  report.standalone_html, and Markdown-safe the same way ratifyr's Metrics Report is (one raw HTML
-  block: no blank line, no line starting with 4 spaces, no style or class; autoescape is the only
-  escaping). The category block is the one ratifyr's Metrics Report renders (category.html.j2).
+  A scanner's report fragment (the page model as `r`): the body of ratifyr_report.page.standalone_html,
+  and Markdown-safe the same way ratifyr's Metrics Report is (one raw HTML block: no blank line, no line
+  starting with 4 spaces, no style or class; autoescape is the only escaping). The model carries the
+  page's own words -- r.title, r.header.subject, r.issues.more_note, r.measured_note -- and r.main, the
+  key of the category shown in full (category.html.j2, the block ratifyr's Metrics Report renders too).
 #}
-<h2>Code Health report</h2>
+<h2>{{ r.title }}</h2>
 <ul>
-<li><code>{{ r.header.project }}</code> · {{ r.header.files }} files scanned · generated {{ r.header.generated_at }} by {{ r.header.made_by }}</li>
+<li><code>{{ r.header.project }}</code> · {{ r.header.subject }} · generated {{ r.header.generated_at }} by {{ r.header.made_by }}</li>
 {% if r.header.update_notice %}
 <li>{{ r.header.update_notice }}</li>
 {% endif %}
@@ -31,7 +32,7 @@
 </table>
 {% if r.issues.more %}
 <ul>
-<li>+{{ r.issues.more }} more. A codescan scan lists them all.</li>
+<li>+{{ r.issues.more }} more. {{ r.issues.more_note }}</li>
 </ul>
 {% endif %}
 {% else %}
@@ -39,9 +40,9 @@
 <li>No open issues</li>
 </ul>
 {% endif %}
-{% set key = "code_health" %}
+{% set key = r.main %}
 {% set own_issue_table = true %}
-{% set c = r.categories.code_health %}
+{% set c = r.categories[r.main] %}
 {% include "category.html.j2" %}
 <ul>
 <li>{{ r.measured_note }}</li>

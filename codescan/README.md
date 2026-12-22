@@ -77,14 +77,17 @@ here in 2026-12; change them here.
 |---|---|
 | `core.py` | scanner parsers, deduplication, path rules, gating, scan-policy application, the scanners' commands |
 | `health.py` | the Code Health score (the one scorer; ratifyr calls it) |
-| `scores.py`, `report.py`, `report_text.py`, `templates/` | the Code Health report: rows, top issues, scan-policy and scan-data blocks, the page |
+| `scores.py`, `report.py` | the Code Health report: rows, top issues, scan-policy and scan-data blocks |
 | `rules.py`, `sast_parsers.py` | stdlib-only leaves (bypass and platform-artifact rules, SAST parsers) that ratifyr's workspace copies |
-| `policy.py`, `sarif.py`, `severity.py`, `redaction.py`, `exceptions.py` | scan policy, SARIF, severities, secret redaction, documented exceptions |
+| `policy.py`, `exceptions.py` | scan policy, documented exceptions |
 | `settings.py` | every tunable and install path; ratifyr binds its live config (`settings.bind`) |
 | `scan.py`, `tools.py`, `mcp_server.py`, `__main__.py` | running the scanners in a container, the MCP server, the CLI |
 
-`brand/` holds the Bancroftway lockup the report shows. It is not under the MIT License: see
-`brand/NOTICE` and [TRADEMARKS.md](../TRADEMARKS.md).
+The page itself (shell, gauges, CSS, templates), the badges, SARIF, severities, secret redaction, report
+text and the generic scoring parts live in the shared package [`ratifyr-report`](../report/README.md)
+(`report/src/ratifyr_report`), which the image installs beside codescan. Its `brand/` holds the Bancroftway
+lockup the report shows. It is not under the MIT License: see `brand/NOTICE` and
+[TRADEMARKS.md](../TRADEMARKS.md).
 
 The rule packs also answer at `/opt/aidw/semgrep-rules` (a symlink): semgrep prefixes rule ids with the
 `--config` path, and the agent's ids, finding keys and scan-policy scopes read

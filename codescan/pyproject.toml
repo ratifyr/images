@@ -4,11 +4,11 @@
 # the image ratifyr pins (ratifyr's CI checks it).
 [project]
 name = "ratifyr-codescan"
-version = "1.0.5"
+version = "1.1.0"
 description = "codescan's scan core, Code Health report and MCP server (ratifyr/images)"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["jinja2>=3.1"]
+dependencies = ["jinja2>=3.1", "ratifyr-report"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.30"]
@@ -23,6 +23,11 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-name = "codescan"
 
+# The shared report package, beside this one in the repo. ratifyr names its own source for it (the same
+# images commit), as uv needs for a dependency of a git dependency.
+[tool.uv.sources]
+ratifyr-report = { path = "../report" }
+
 # ratifyr's own lint and type settings (agent/pyproject.toml), so the code reads the same in both repos.
 [tool.ruff]
 target-version = "py312"
@@ -35,9 +40,10 @@ ignore = ["E741"]
 python_version = "3.12"
 platform = "linux"  # the image's platform: os.killpg and signal.SIGKILL exist there
 files = ["src/codescan"]
+mypy_path = "../report/src"  # ratifyr_report, the shared package (report/pyproject.toml types it)
 
 # The scan core as ratifyr had it: ratifyr's shrinking ignore list held it (src.repo_scan, src.sarif).
-# Fix a module, delete its line.
+# Fix a module, delete its line. ratifyr_report.sarif: mypy follows the import into report/src.
 [[tool.mypy.overrides]]
-module = ["codescan.core", "codescan.health", "codescan.sarif"]
+module = ["codescan.core", "codescan.health", "ratifyr_report.sarif"]
 ignore_errors = true

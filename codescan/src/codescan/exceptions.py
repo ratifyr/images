@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .sarif import Finding
+from ratifyr_report.sarif import Finding
 
 
 def load_exceptions(path: Path, now: datetime | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

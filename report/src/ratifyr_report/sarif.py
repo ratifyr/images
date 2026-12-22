@@ -190,7 +190,7 @@ def findings_to_sarif(findings: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _demo() -> None:
-    """`cd agent && uv run python -m src.sarif`."""
+    """Self-check: `PYTHONPATH=src python -m ratifyr_report.sarif`."""
     secret = "A" * 48
     findings = [
         {"rule_id": "py.eval", "severity": "high", "title": f"eval of input near {secret}", "path": "app.py", "line": 3,
