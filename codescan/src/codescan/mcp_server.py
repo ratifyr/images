@@ -290,7 +290,8 @@ def _current(target: Path) -> _Run | None:
 
 async def _wait(run: _Run, ctx: Context, seconds: float | None) -> None:  # type: ignore[type-arg]
     """Wait until `run` finishes or `seconds` pass (None: no limit), with one progress notification per
-    finished scanner. Cancelled: the scanners are killed."""
+    finished scanner. Cancelled: the scanners are killed and the stopped run is never collected (`report`
+    then answers from the last full scan)."""
     from .scan import kill_running
 
     deadline = None if seconds is None else anyio.current_time() + seconds
@@ -309,6 +310,7 @@ async def _wait(run: _Run, ctx: Context, seconds: float | None) -> None:  # type
                 return
             await anyio.sleep(0.25)
     except anyio.get_cancelled_exc_class():
+        run.collected = True
         kill_running()
         raise
 
