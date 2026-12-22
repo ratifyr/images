@@ -1,15 +1,14 @@
 """The route probes: the batch HTTP prober, the signed-out probe and the production route check (moved from
 ratifyr's gates/prod_routes.py, gates/auth_gate.py and e2e_nodes' production route check).
 
-`probe_batch` sends many HTTP probes through ONE shell command: a loop reads `METHOD URL` lines from stdin and
-prints one `status final_url` line per probe, in order. The URLs ride stdin, never the command, and `-q` stays
-curl's first argument (it alone stops curl reading a .curlrc). A credential, when given, is a header FILE in a
-0700 temp directory (`-H @file`), so its value is in no process's argv. The whole batch runs under ONE
-`timeout` (AIDW_ROUTE_PROBE_BATCH_SECONDS): an app that hangs every route costs that budget, and the lines
-printed before the kill survive (a route with no line reads 0).
+`probe_batch` sends many HTTP probes, one curl per probe, each an argument list (no shell): `-q` stays curl's
+first argument (it alone stops curl reading a .curlrc), and curl prints one `status final_url` line. A
+credential, when given, is a header FILE in a 0700 temp directory (`-H @file`), so its value is in no
+process's argv. The whole batch shares ONE budget (AIDW_ROUTE_PROBE_BATCH_SECONDS): an app that hangs every
+route costs that budget, the answers before it ran out survive, and a probe it cut off reads 0.
 
-The command runs through a `Runner` (a callable that runs a shell command and returns its exit code and
-output), so this module never starts a process itself.
+Every process runs through a `Runner` (appscan.runner.local in a scan, a stand-in in the self-checks), so
+this module never starts a process itself.
 
 Signed-out probe (`check_auth`), classification is allowlist-of-proof, not blocklist:
   * protected route/API: PASS only on 401/403, or a redirect chain that leaves the app for an external
@@ -34,11 +33,13 @@ Production route check (`check_prod_routes`, `verdicts`): generic rules, no fram
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
-import shlex
 import shutil
 import tempfile
+import time
+from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple, Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -50,23 +51,27 @@ from .zap_plan import CREDENTIAL_HEADERS
 
 
 class Ran(NamedTuple):
-    """What a shell command left: its exit code and its output."""
+    """What a process left: its exit code and its output."""
 
     returncode: int
     stdout: str
     stderr: str
 
 
-class Runner(Protocol):
-    """Runs one shell command (stdin bytes optional) within `timeout` seconds and returns what it left."""
+# A process its runner killed at its timeout exits with this code, as under coreutils' `timeout`.
+TIMED_OUT = 124
 
-    def __call__(self, command: str, *, stdin: bytes | None = None, timeout: float | None = None) -> Ran:
-        """Run `command`."""
+
+class Runner(Protocol):
+    """Runs one program -- an argument list, never a shell -- with optional stdin bytes and extra environment
+    variables, kills it at `timeout` seconds (exit TIMED_OUT), and returns what it left. Raises OSError when
+    the program cannot start."""
+
+    def __call__(self, argv: Sequence[str], *, stdin: bytes | None = None, timeout: float | None = None,
+                 env: Mapping[str, str] | None = None) -> Ran:
+        """Run `argv`."""
         ...
 
-
-# The outer bound on a command past its own in-command `timeout` (ratifyr's SANDBOX_DOCKER_TIMEOUT_SECONDS).
-RUN_MARGIN_SECONDS = 30
 
 # Code floors that the AUTH_GATE_MAX_PROBES and AUTH_GATE_CURL_TIMEOUT_SECONDS settings can only raise. Without
 # them a cap of 1 let one 401 "verify" an app whose other routes answer signed out, and a 1-second curl turned a
@@ -74,7 +79,6 @@ RUN_MARGIN_SECONDS = 30
 AUTH_GATE_MIN_PROBES = 40
 AUTH_GATE_MIN_CURL_TIMEOUT_SECONDS = 15
 
-_LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]", "::1")
 # No real app serves this; a 200 for it means the server answers 200 for EVERYTHING (an SPA shell).
 _CATCHALL_PROBE_PATH = "/__aidw_auth_probe__/no-such-route"
 
@@ -85,57 +89,70 @@ MUST_EXIST = frozenset({"rule"})
 # Seed sources, strongest first: a route keeps its first.
 SEED_SOURCES = ("launch", "api", "rule", "rule_write", "param", "spec")
 
-_SENTINEL = "aidw-probe-batch"  # printed first: its absence means the command never ran the loop
-# Run under `timeout <budget> bash -c <this>` (_run): stdin passes through to the loop.
-_LOOP = (
-    "echo " + _SENTINEL + "; "
-    'while IFS=" " read -r m u; do '
-    'if [ "$m" = GET ]; then set --; else set -- -X "$m"; fi; '
-    "r=$(curl -q -s -L --max-redirs 5 {extra}--max-time {timeout} \"$@\" -o /dev/null "
-    "-w '%{{http_code}} %{{url_effective}}' --url \"$u\" 2>/dev/null) || true; "
-    'printf "%s\\n" "${{r:-000 $u}}"; '
-    "done"
-)
+
+def is_local_host(host: str) -> bool:
+    """Whether `host` (a URL's hostname: lowercased, no brackets) is this machine: localhost, or a loopback
+    or unspecified address."""
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
 
 
 def _encoded(url: str) -> str:
     """The URL with spaces and control characters percent-encoded (existing escapes kept), so one probe is
-    always exactly one stdin line and one curl argument."""
+    always exactly one curl argument."""
     return quote(url, safe=":/?#[]@!$&'()*+,;=%~")
+
+
+def _curl(method: str, url: str, *, timeout: int, header_file: str | None, ca_bundle: str | None) -> list[str]:
+    """One probe's curl: `-q` first, redirects followed (at most 5), the CA and the credential header file when
+    given, `-X` for any method but GET, and only `status final_url` printed."""
+    return ["curl", "-q", "-s", "-L", "--max-redirs", "5", *(["--cacert", ca_bundle] if ca_bundle else []),
+            *(["-H", f"@{header_file}"] if header_file else []), "--max-time", str(timeout),
+            *([] if method == "GET" else ["-X", method]), "-o", "/dev/null",
+            "-w", "%{http_code} %{url_effective}", "--url", url]
+
+
+def _answer(stdout: str, url: str) -> tuple[int, str]:
+    """(status, final_url) from curl's one line; 0 with the probe's own URL when it printed none."""
+    parts = (stdout or "").strip().split(None, 1)
+    try:
+        status = int(parts[0]) if parts else 0
+    except ValueError:
+        status = 0
+    return status, parts[1].strip() if len(parts) > 1 else url
 
 
 def _run(run: Runner, probes: list[tuple[str, str]], *, timeout: int, header_file: str | None,
          ca_bundle: str | None) -> list[tuple[int, str]]:
-    """Runs one batch of probes in a single command and returns (status, final_url) per probe in order; a probe
-    with no answer line reads 0 with its own URL. Raises RuntimeError when the batch printed no sentinel, which
-    means the command itself never ran."""
-    extra = (f"--cacert {shlex.quote(ca_bundle)} " if ca_bundle else "") + (
-        f"-H @{shlex.quote(header_file)} " if header_file else "")
-    budget = settings.AIDW_ROUTE_PROBE_BATCH_SECONDS
-    result = run(
-        f"timeout {budget} bash -c {shlex.quote(_LOOP.format(extra=extra, timeout=timeout))}",
-        stdin="".join(f"{method} {url}\n" for method, url in probes).encode(), timeout=budget + RUN_MARGIN_SECONDS,
-    )
-    lines = (result.stdout or "").splitlines()
-    if not lines or lines[0].strip() != _SENTINEL:
-        raise RuntimeError(f"the route probe batch did not run (exit {result.returncode})")
+    """(status, final_url) per probe, in order, one curl each, all within ONE budget
+    (AIDW_ROUTE_PROBE_BATCH_SECONDS): a curl still running when it ends is killed, and a probe it never
+    reached reads 0 with its own URL. Raises RuntimeError when curl cannot start: the batch never ran."""
+    end = time.monotonic() + settings.AIDW_ROUTE_PROBE_BATCH_SECONDS
     out: list[tuple[int, str]] = []
-    for index, (_method, url) in enumerate(probes):
-        parts = lines[index + 1].split(None, 1) if index + 1 < len(lines) else []
+    for method, url in probes:
+        left = end - time.monotonic()
+        if left <= 0:
+            out.append((0, url))
+            continue
         try:
-            status = int(parts[0]) if parts else 0
-        except ValueError:
-            status = 0
-        out.append((status, parts[1].strip() if len(parts) > 1 else url))
+            ran = run(_curl(method, url, timeout=timeout, header_file=header_file, ca_bundle=ca_bundle), timeout=left)
+        except OSError as exc:
+            raise RuntimeError(f"the route probe batch did not run: {exc}") from exc
+        out.append(_answer(ran.stdout, url))
     return out
 
 
 def probe_batch(run: Runner, probes: list[tuple[str, str]], *, timeout: int, header_file: str | None = None,
                 ca_bundle: str | None = None, retry: bool = False) -> list[tuple[int, str]]:
     """(status, final_url) for each (method, url) probe, in order, following redirects; 0 = no answer. One
-    command; with `retry`, ONE re-probe of the unanswered ones (a development server compiling a page on its
-    first hit answers the second time -- a production server compiles nothing, so its check never retries).
-    Raises RuntimeError when the command produced no output at all -- a platform fault, never an app's
+    budget; with `retry`, ONE re-probe of the unanswered ones under a second budget (a development server
+    compiling a page on its first hit answers the second time -- a production server compiles nothing, so its
+    check never retries). Raises RuntimeError when curl cannot start -- a platform fault, never an app's
     unanswered routes; callers record it as a check that could not run."""
     if not probes:
         return []
@@ -159,7 +176,7 @@ def _left_app(final_url: str, idp_port: int | None) -> bool:
         return False
     parts = urlsplit(final_url)
     final_host = (parts.hostname or "").lower()
-    if final_host and final_host not in _LOCAL_HOSTS:
+    if final_host and not is_local_host(final_host):
         return True
     return idp_port is not None and parts.port == idp_port
 
@@ -515,34 +532,40 @@ def check_prod_routes(run: Runner, scan_id: str, *, targets: list[dict[str, Any]
 
 # ---- self-check ----
 
-class _Batch:
-    """A Runner stand-in for the probe loop: answers each `METHOD URL` stdin line from `answer` after the
-    sentinel (a line it answers None gets no line, as when the batch ran out), or prints nothing when silent.
-    Records each call, and the header file's text while it exists."""
+def _arg(argv: Sequence[str], flag: str, default: str = "") -> str:
+    """The value after `flag` in a curl argv, or `default` when the flag is absent."""
+    return argv[list(argv).index(flag) + 1] if flag in argv else default
 
-    def __init__(self, answer: Any, *, silent: bool = False) -> None:
+
+class _Batch:
+    """A Runner stand-in for curl: answers each probe from `answer(method, url)` ("status final", or None for
+    no output, as when curl was killed), or cannot start at all when `dead`. Records each call, and the
+    header file's text while it exists."""
+
+    def __init__(self, answer: Any, *, dead: bool = False) -> None:
         """Keeps the (method, url) -> "status final" | None answer function."""
-        self.answer, self.silent = answer, silent
+        self.answer, self.dead = answer, dead
         self.calls: list[dict[str, Any]] = []
         self.headers: list[str] = []
 
-    def __call__(self, command: str, *, stdin: bytes | None = None, timeout: float | None = None) -> Ran:
+    def __call__(self, argv: Sequence[str], *, stdin: bytes | None = None, timeout: float | None = None,
+                 env: Mapping[str, str] | None = None) -> Ran:
         """Records the call and answers it."""
-        self.calls.append({"command": command, "stdin": stdin, "timeout": timeout})
-        loop = shlex.split(command)[4]
-        if " -H @" in loop:
-            with open(shlex.split(loop.split(" -H @", 1)[1])[0], encoding="utf-8") as handle:
+        if self.dead:
+            raise FileNotFoundError("curl")
+        self.calls.append({"argv": list(argv), "stdin": stdin, "timeout": timeout, "url": _arg(argv, "--url")})
+        if "-H" in argv:
+            with open(_arg(argv, "-H")[1:], encoding="utf-8") as handle:
                 self.headers.append(handle.read())
-        if self.silent:
-            return Ran(1, "", "")
-        rows = [line.split(" ", 1) for line in (stdin or b"").decode().splitlines()]
-        out = [_SENTINEL, *(a for a in (self.answer(m, u) for m, u in rows) if a is not None)]
-        return Ran(0, "\n".join(out) + "\n", "")
+        said = self.answer(_arg(argv, "-X", "GET"), _arg(argv, "--url"))
+        return Ran(0 if said else TIMED_OUT, said or "", "")
 
 
 def _demo_probe_batch() -> None:
-    """probe_batch: ONE command, `METHOD URL` lines on stdin, one `status final` line back per probe, in order;
-    a probe with no line reads 0; unanswered probes are re-probed once with `retry`."""
+    """probe_batch: one curl per probe (an argv, no shell), one `status final` back each, in order; a probe
+    with no answer reads 0; unanswered probes are re-probed once with `retry`; one budget for the batch."""
+    from unittest import mock
+
     queues = {
         "GET http://127.0.0.1:3000/": ["200 http://127.0.0.1:3000/"],
         "POST http://127.0.0.1:5000/api/notes": ["401 http://127.0.0.1:5000/api/notes"],
@@ -557,24 +580,38 @@ def _demo_probe_batch() -> None:
     assert got == [(200, "http://127.0.0.1:3000/"), (401, "http://127.0.0.1:5000/api/notes"),
                    (200, "http://127.0.0.1:3000/slow"), (404, "http://127.0.0.1:3000/a%20b"),
                    (0, "http://127.0.0.1:3000/gone")], got
-    first, retry = batch.calls
-    assert (retry["stdin"] or b"").decode().splitlines() == ["GET http://127.0.0.1:3000/slow", "GET http://127.0.0.1:3000/gone"]
-    inner = shlex.split(first["command"])[4]  # timeout <budget> bash -c <the loop>
-    assert "curl -q " in inner and inner.index("curl -q") < inner.index("--max-time"), "-q is curl's FIRST argument"
-    assert "--max-time 15 " in inner and "--cacert '/home/u/ca b.pem' " in inner and " -H @" not in inner, inner
-    assert "127.0.0.1" not in first["command"], "URLs ride stdin, never the command"
-    # The whole batch runs under one budget read live; the outer bound is the budget plus the margin.
-    assert first["command"].startswith(f"timeout {settings.AIDW_ROUTE_PROBE_BATCH_SECONDS} bash -c "), first["command"]
-    assert first["timeout"] == settings.AIDW_ROUTE_PROBE_BATCH_SECONDS + RUN_MARGIN_SECONDS
+    assert [c["url"] for c in batch.calls[5:]] == ["http://127.0.0.1:3000/slow", "http://127.0.0.1:3000/gone"], "the retry"
+    first = batch.calls[0]["argv"]
+    assert first[:2] == ["curl", "-q"] and first[-2:] == ["--url", "http://127.0.0.1:3000/"], "-q is curl's FIRST argument"
+    assert _arg(first, "--max-time") == "15" and _arg(first, "--cacert") == "/home/u/ca b.pem" and "-H" not in first, first
+    assert _arg(first, "-w") == "%{http_code} %{url_effective}" and "-X" not in first and _arg(first, "--max-redirs") == "5"
+    assert _arg(batch.calls[1]["argv"], "-X") == "POST"
+    assert all(0 < (c["timeout"] or 0) <= settings.AIDW_ROUTE_PROBE_BATCH_SECONDS for c in batch.calls), "the budget bounds each"
+    clock = [0.0]
+
+    def slow(argv: Sequence[str], **_kw: Any) -> Ran:
+        """A curl that takes 200 s of the batch's budget and then answers 200."""
+        slow.timeouts.append(_kw.get("timeout"))  # type: ignore[attr-defined]
+        clock[0] += 200
+        return Ran(0, f"200 {_arg(argv, '--url')}", "")
+    slow.timeouts = []  # type: ignore[attr-defined]
+    with mock.patch.object(time, "monotonic", lambda: clock[0]), \
+            mock.patch.dict(os.environ, {"AIDW_ROUTE_PROBE_BATCH_SECONDS": "300"}):
+        cut = probe_batch(slow, [("GET", "http://h/a"), ("GET", "http://h/b"), ("GET", "http://h/c")], timeout=15)
+    assert cut == [(200, "http://h/a"), (200, "http://h/b"), (0, "http://h/c")], "past the budget: 0, never run"
+    assert slow.timeouts == [300, 100], slow.timeouts  # type: ignore[attr-defined]
     once = _Batch(lambda _m, _u: None)
     assert probe_batch(once, [("GET", "http://127.0.0.1:3000/gone")], timeout=15) == [(0, "http://127.0.0.1:3000/gone")]
-    assert len(once.calls) == 1, "without retry (a production server): one command"
+    assert len(once.calls) == 1, "without retry (a production server): one curl"
     try:
-        probe_batch(_Batch(None, silent=True), [("GET", "http://127.0.0.1:3000/")], timeout=15)
-        raise AssertionError("a batch with no output must raise")
+        probe_batch(_Batch(None, dead=True), [("GET", "http://127.0.0.1:3000/")], timeout=15)
+        raise AssertionError("a batch whose curl cannot start must raise")
     except RuntimeError:
         pass
-    assert probe_batch(_Batch(None), [], timeout=15) == [], "empty batch: no command"
+    assert probe_batch(_Batch(None), [], timeout=15) == [], "empty batch: no curl"
+    assert _answer("garbage", "http://u") == (0, "http://u") and _answer("", "http://u") == (0, "http://u")
+    assert is_local_host("127.0.0.2") and is_local_host("::1") and is_local_host("localhost")
+    assert not is_local_host("host.docker.internal") and not is_local_host("10.0.0.1") and not is_local_host("localhost.evil.com")
 
 
 def _demo_classifier() -> None:
@@ -603,19 +640,19 @@ def _demo_classifier() -> None:
 
 
 def _demo_check_auth_exec() -> None:
-    """One command probes the catch-all and every route, the CA bundle passed through, URLs on stdin only; an
-    SPA shell; the plumbing never probed."""
+    """The catch-all first, then every route, the CA bundle passed through, each URL one argument; an SPA shell;
+    the plumbing never probed."""
     every = _Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x")
     odd = ("/docs/python3", "/api/npx", "/files/tmp/x", "/x?p=/tmp/y")
     check_auth(every, "t", base="http://localhost:3000", routes=list(odd), api_routes=[], service_urls=[],
                anonymous_routes=[], ca_bundle="/home/u/ca b.pem")
-    lines = (every.calls[-1]["stdin"] or b"").decode().splitlines()
-    assert lines[0] == f"GET http://localhost:3000{_CATCHALL_PROBE_PATH}" and len(lines) == 1 + len(odd), lines
-    for path in odd:
-        assert f"GET http://localhost:3000{path}" in lines and path not in every.calls[-1]["command"], path
+    urls = [c["url"] for c in every.calls]
+    assert urls == [f"http://localhost:3000{p}" for p in (_CATCHALL_PROBE_PATH, *odd)], urls
+    assert all(_arg(c["argv"], "--cacert") == "/home/u/ca b.pem" for c in every.calls)
+    del every.calls[:]
     check_auth(every, "t", base="http://localhost:3000/", routes=["/"], api_routes=[], service_urls=[], anonymous_routes=[])
-    assert "--cacert" not in every.calls[-1]["command"]
-    assert (every.calls[-1]["stdin"] or b"").decode().splitlines()[1] == "GET http://localhost:3000/", "a trailing slash on base"
+    assert "--cacert" not in every.calls[-1]["argv"]
+    assert every.calls[1]["url"] == "http://localhost:3000/", "a trailing slash on base"
     spa = check_auth(_Batch(lambda _m, _u: "200 http://127.0.0.1:3000/"), "t", base="http://localhost:3000",
                      routes=["/", "/signin"], api_routes=["/api/orders"], service_urls=["http://127.0.0.1:5000"],
                      anonymous_routes=[], ca_bundle="/b.pem")
@@ -677,12 +714,12 @@ def _demo_check_auth_evidence() -> None:
     assert "/orders ended in a redirect loop signed out" in check("302 http://127.0.0.1:3000/x")["feedback"]
     twice = _Batch(lambda _m, _u: "000 http://127.0.0.1:3000/x")
     check("", twice)
-    assert len(twice.calls) == 2, "one batch, then one retry of the unanswered probes"
+    assert len(twice.calls) == 6, "every probe (the catch-all and two routes), then one retry of each unanswered"
     floored_run = _Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x")
     with mock.patch.dict(os.environ, {"AIDW_AUTH_GATE_MAX_PROBES": "1", "AIDW_AUTH_GATE_CURL_TIMEOUT_SECONDS": "1"}):
         floored = check("", floored_run)
     assert floored["passed"] and floored["dropped_over_cap"] == 0 and floored["probed"] == 2, floored
-    assert "--max-time 15 " in shlex.split(floored_run.calls[-1]["command"])[4]
+    assert _arg(floored_run.calls[-1]["argv"], "--max-time") == "15"
     many = check_auth(_Batch(lambda _m, _u: "401 http://127.0.0.1:3000/x"), "t", base="http://localhost:3000",
                       routes=[f"/p{i}" for i in range(120)], api_routes=[], service_urls=[], anonymous_routes=[])
     assert (many["probed"], many["dropped_over_cap"]) == (120, 0)
@@ -692,8 +729,8 @@ def _demo_check_auth_evidence() -> None:
     assert (capped["probed"], capped["dropped_over_cap"]) == (41, 9) and "9 probe(s) dropped over the 41 cap" in capped["feedback"]
     redaction.register_secrets("t-dead", "SECRET-VALUE-1")
 
-    def dead(command: str, *, stdin: bytes | None = None, timeout: float | None = None) -> Ran:
-        """A runner whose command never ran, with a secret in its error."""
+    def dead(argv: Sequence[str], **_kw: Any) -> Ran:
+        """A runner whose program never started, with a secret in its error."""
         raise OSError("exec failed near SECRET-VALUE-1")
     try:
         gone = check_auth(dead, "t-dead", base="http://localhost:3000", routes=["/"], api_routes=[], service_urls=[],
@@ -812,9 +849,9 @@ def _demo_prod_routes(seeds: list[dict[str, str]]) -> list[dict[str, Any]]:
     assert all(r["final"].split("?")[0] == r["final"] for r in pr["rows"]), "finals keep origin + path only"
     assert "http://127.0.0.1:3101/notes/<redacted>" in {r["final"] for r in pr["rows"]}, "finals are masked"
     assert not pr["passed"], pr
-    assert len(run.calls) == 2 and all(" -H @" in shlex.split(c["command"])[4] for c in run.calls), run.calls
-    assert run.headers == [f"Authorization: {token}\n", f"Cookie: {cookie}\n"], run.headers
-    assert not any("ROUTES" in c["command"] for c in run.calls), "no credential in argv"
+    assert len(run.calls) == 14 and all("-H" in c["argv"] for c in run.calls), run.calls
+    assert set(run.headers) == {f"Authorization: {token}\n", f"Cookie: {cookie}\n"}, run.headers
+    assert not any("ROUTES" in " ".join(c["argv"]) for c in run.calls), "no credential in argv"
     assert made and not os.path.exists(made[0]), "the header directory is removed"
     return targets
 
@@ -838,7 +875,7 @@ def _demo_prod_limits(seeds: list[dict[str, str]], targets: list[dict[str, Any]]
     none = check_prod_routes(_prod_batch(), "t", targets=[], target_error="no production boot to scan (failed)",
                              seeds=seeds, ca_bundle=None, unchecked=[])
     assert none["status"] == "failed" and "no production boot" in none["reason"], none
-    broken = check_prod_routes(_Batch(None, silent=True), "t", targets=bare, target_error="", seeds=seeds,
+    broken = check_prod_routes(_Batch(None, dead=True), "t", targets=bare, target_error="", seeds=seeds,
                                ca_bundle=None, unchecked=[])
     assert broken["status"] == "failed" and "could not run" in broken["reason"], broken
 

@@ -18,11 +18,8 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
-import shutil
-import tempfile
 import urllib.parse
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from ratifyr_report import redaction
@@ -51,7 +48,7 @@ def landed_route(route: str, page_url: str | None, port: int | None, public: lis
     return route if path == (route.split("?")[0].rstrip("/") or "/") else path
 
 
-def probe_routes(routes: list[str], sessions: dict[str, str | None], landed: dict[str, str],
+def probe_routes(routes: list[str], sessions: Mapping[str, Any], landed: dict[str, str],
                  touched: set[str]) -> list[dict[str, Any]]:
     """The probe's `routes`: each path once, under the path it opens on, touched when any route that lands
     there is. Pure."""
@@ -114,27 +111,20 @@ def probe_viewports(viewports: list[dict[str, Any]], measured: dict[str, int], b
 
 
 def _run_probe(run: Runner, masked: Any, payload: dict[str, Any]) -> tuple[Ran, dict[str, Any] | None]:
-    """Writes the input to a 0700 temp directory, runs js/ui-probe.mjs on it, and returns what it left with its
-    masked report (None when it printed none). The directory is removed."""
-    input_dir = tempfile.mkdtemp(prefix="appscan-ui-probe-")
-    try:
-        path = os.path.join(input_dir, "ui-probe.json")
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle)
-        script = shlex.quote(f"{settings.JS_DIR}/ui-probe.mjs")
-        ran = run(f"NODE_PATH={shlex.quote(settings.NODE_MODULES_DIR)} node {script} {shlex.quote(path)}",
-                  timeout=exec_timeout(payload))
-    finally:
-        shutil.rmtree(input_dir, ignore_errors=True)
+    """Runs js/ui-probe.mjs with its input on stdin (saved sessions included, so nothing lands in a file) and
+    returns what it left with its masked report (None when it printed none)."""
+    ran = run(["node", f"{settings.JS_DIR}/ui-probe.mjs"], stdin=json.dumps(payload).encode(),
+              timeout=exec_timeout(payload), env={"NODE_PATH": settings.NODE_MODULES_DIR})
     return ran, probe_output(masked(ran.stdout or ""))
 
 
 def measure_ui_probe(run: Runner, scan_id: str, *, base: str, routes: list[str],
-                     storage_states: dict[str, str] | None = None, landed: dict[str, str] | None = None,
+                     storage_states: Mapping[str, dict[str, Any]] | None = None, landed: dict[str, str] | None = None,
                      touched: Iterable[str] = (), design: dict[str, Any] | None = None,
                      notices: Iterable[str] = ()) -> dict[str, Any]:
     """Probe the app at `base` over the first E2E_ROUTES_MAX `routes` (the caller puts touched ones first; the
-    rest is counted in `over_cap`) and return the record. `storage_states` maps a route to its saved session,
+    rest is counted in `over_cap`) and return the record. `storage_states` maps a route to its saved session (a
+    Playwright storage state),
     `landed` a signed-in route to the path it opens on (landed_route), `touched` names the routes whose
     findings block, `design` turns the brand checks on, `notices` are the caller's design notes. Everything
     the probe prints is masked with the secrets registered under `scan_id`."""
@@ -181,22 +171,20 @@ def _finding(check: str, severity: str = "advisory", route: str = "/about", view
 
 
 class _Probe:
-    """A Runner stand-in for js/ui-probe.mjs: keeps the input it was given (and whether the file was there),
-    then prints `stdout` or raises `raises`."""
+    """A Runner stand-in for js/ui-probe.mjs: keeps the input it was given on stdin, then prints `stdout` or
+    raises `raises`."""
 
     def __init__(self, stdout: str = "", raises: Exception | None = None) -> None:
         """Keeps what to print or raise."""
         self.stdout, self.raises = stdout, raises
-        self.calls: list[tuple[str, float | None]] = []
+        self.calls: list[dict[str, Any]] = []
         self.payload: dict[str, Any] = {}
-        self.path = ""
 
-    def __call__(self, command: str, *, stdin: bytes | None = None, timeout: float | None = None) -> Ran:
-        """Records the command, reads its input file, and answers."""
-        self.calls.append((command, timeout))
-        self.path = shlex.split(command)[-1]
-        with open(self.path, encoding="utf-8") as handle:
-            self.payload = json.load(handle)
+    def __call__(self, argv: Sequence[str], *, stdin: bytes | None = None, timeout: float | None = None,
+                 env: Mapping[str, str] | None = None) -> Ran:
+        """Records the call, reads its input, and answers."""
+        self.calls.append({"argv": list(argv), "timeout": timeout, "env": env})
+        self.payload = json.loads(stdin or b"{}")
         if self.raises:
             raise self.raises
         return Ran(0, self.stdout, "")
@@ -214,9 +202,9 @@ def _demo_input() -> dict[str, Any]:
     assert landed_route("/", "http://localhost:3000/signin", 3000, []) == "/", "plumbing"
     assert landed_route("/admin", "http://localhost:3000/login", 3000, ["/login"]) == "/admin", "a public page says nothing"
     assert landed_route("/", None, 3000, []) == "/" and landed_route("/", "", 3000, []) == "/"
-    merged = probe_routes(["/", "/dashboard", "/about"], {"/": "a.json", "/dashboard": "a.json", "/about": None},
+    merged = probe_routes(["/", "/dashboard", "/about"], {"/": {"cookies": []}, "/dashboard": {"cookies": []}, "/about": None},
                           {"/": "/dashboard", "/dashboard": "/dashboard"}, {"/"})
-    assert merged == [{"path": "/dashboard", "storageState": "a.json", "touched": True},
+    assert merged == [{"path": "/dashboard", "storageState": {"cookies": []}, "touched": True},
                       {"path": "/about", "storageState": None, "touched": False}], merged
     with mock.patch.dict(os.environ, {"AIDW_UI_PROBE_TIMEOUT_SECONDS": "20"}):
         payload = probe_input("http://localhost:3100/", merged, None)
@@ -241,7 +229,7 @@ def _demo_status(payload: dict[str, Any]) -> None:
 
 
 def _demo_measure() -> None:
-    """The run: the input written to a temp file that is removed, the command, the record; the cap counted;
+    """The run: the input on stdin, the argv, the record; the cap counted;
     secrets masked; whatever measured nothing is not_measured with its reason."""
     from unittest import mock
 
@@ -252,18 +240,19 @@ def _demo_measure() -> None:
     try:
         with mock.patch.dict(os.environ, {"AIDW_E2E_ROUTES_MAX": "2"}):
             out = measure_ui_probe(probe, "s-ui", base="http://localhost:3100", routes=["/polls/1", "/about", "/a", "/b"],
-                                   storage_states={"/polls/1": "s.json"}, touched=["/polls/1"], notices=["note SECRET-1234"])
+                                   storage_states={"/polls/1": {"cookies": []}}, touched=["/polls/1"], notices=["note SECRET-1234"])
     finally:
         redaction.forget_secrets("s-ui")
     assert (out["status"], out["reason"], out["routes_checked"], out["over_cap"]) == ("failed", "", 2, 2), out
     assert [f["check"] for f in out["blocking"]] == ["overflow"] and [f["check"] for f in out["advisory"]] == ["color"]
     assert out["errors"] == ["/x at 320x640: HTTP 500 near <redacted>"] and out["notices"] == ["note <redacted>"], out
     assert [r["status"] for r in out["viewports"]] == ["failed", "passed", "not_measured"] and out["screenshots"] == []
-    assert probe.payload["routes"] == [{"path": "/polls/1", "storageState": "s.json", "touched": True},
+    assert probe.payload["routes"] == [{"path": "/polls/1", "storageState": {"cookies": []}, "touched": True},
                                        {"path": "/about", "storageState": None, "touched": False}], probe.payload
-    command, timeout = probe.calls[0]
-    assert command.startswith("NODE_PATH=/opt/ratifyr/appscan/node/lib/node_modules node /opt/ratifyr/appscan/js/ui-probe.mjs "), command
-    assert timeout == exec_timeout(probe.payload) and not os.path.exists(probe.path), "the input file is removed"
+    call = probe.calls[0]
+    assert call["argv"] == ["node", "/opt/ratifyr/appscan/js/ui-probe.mjs"], call
+    assert call["env"] == {"NODE_PATH": "/opt/ratifyr/appscan/node/lib/node_modules"}, call
+    assert call["timeout"] == exec_timeout(probe.payload), call
     for answer, why in ((_Probe(json.dumps({"findings": [], "routesChecked": 0, "errors": ["/ at 320x640: HTTP 500"]})), "HTTP 500"),
                         (_Probe(json.dumps({"findings": [], "routesChecked": 0, "errors": ["probe failed: browser closed"]})), "browser closed"),
                         (_Probe("Killed"), "printed no report (exit 0): Killed"),

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ratifyr/images/main/appscan/src/appscan/schema/app-1.json",
+  "title": "appscan start file (appscan.json), version 1",
+  "description": "How to build and start the app for a scan. Config names only, never values: those come from the environment.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["processes"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "processes": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/process"}},
+    "config": {"type": "array", "items": {"$ref": "#/$defs/config"}},
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "path": {"type": "string", "pattern": "^/", "maxLength": 512},
+          "method": {"type": "string", "pattern": "^[A-Za-z]+$"},
+          "tier": {"enum": ["ui", "api"]},
+          "access": {"enum": ["anonymous", "signed_in", "roles"]},
+          "roles": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "anonymous": {"type": "array", "items": {"type": "string", "pattern": "^/"}},
+    "exclude": {"type": "array", "items": {"type": "string", "pattern": "^/"}}
+  },
+  "$defs": {
+    "command": {"type": "string", "minLength": 1, "description": "A shell command, run from cwd. Placeholders: {port}, {url:<process>}, {out}."},
+    "process": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cwd", "tier", "start"],
+      "properties": {
+        "cwd": {"type": "string", "minLength": 1},
+        "tier": {"enum": ["ui", "api"]},
+        "primary": {"type": "boolean", "description": "The target scanned first (at most one)."},
+        "build": {"type": "object", "additionalProperties": false, "properties": {"dev": {"$ref": "#/$defs/command"}, "prod": {"$ref": "#/$defs/command"}}},
+        "start": {"type": "object", "additionalProperties": false, "required": ["prod"], "properties": {"dev": {"$ref": "#/$defs/command"}, "prod": {"$ref": "#/$defs/command"}}},
+        "port_env": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "The variable the process reads its port from."},
+        "port_format": {"type": "string", "description": "port_env's value; default {port}."},
+        "env": {"type": "object", "additionalProperties": {"type": "string"}},
+        "depends_on": {"type": "array", "items": {"type": "string"}},
+        "ready": {"type": "object", "additionalProperties": false, "properties": {"path": {"type": "string", "pattern": "^/"}, "status": {"type": "integer", "minimum": 100, "maximum": 599}}},
+        "openapi": {"type": "string", "pattern": "^/"}
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+        "required_at_startup": {"type": "boolean"},
+        "secret": {"type": "boolean"},
+        "placeholder_ok": {"type": "boolean"}
+      }
+    }
+  }
+}

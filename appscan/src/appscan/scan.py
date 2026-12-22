@@ -1,0 +1,673 @@
+"""One appscan scan: the input document's checks against the running app, in order, inside one deadline.
+
+The checks, in order: routes_signed_out (the signed-out probe, probe.check_auth), routes (the production route
+check, probe.check_prod_routes), zap (zap.run_zap), lighthouse (lighthouse.run_lighthouse) and ui (the
+responsive and brand probe, ui_probe.measure_ui_probe). Each runs in a thread joined with what is left of the
+deadline: a check still running when it passes is `timed_out`, the checks before it keep their results, and
+every process any check starts is killed at the deadline (runner.bounded). A check's status: ok, failed (it
+could not measure), skipped (not asked for), not_applicable (nothing to check) or timed_out.
+
+Safety: active ZAP only against this machine (a loopback address, localhost, or host.docker.internal, the
+Docker host). Any other host needs `allow_remote`, and is then scanned passively unless `active` is also set.
+
+Credentials: every value is registered for masking before anything runs and the whole result is masked again
+before it is returned. The CA file and the probes' header files live in 0700 temporary directories, removed in a
+`finally`.
+
+`python -m appscan.scan`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlsplit
+
+from ratifyr_report import redaction
+from ratifyr_report.sarif import make_finding_key
+from ratifyr_report.scores import MEASURED
+
+from . import input as scan_input
+from . import lighthouse, probe, rows, settings, ui_probe, zap, zap_report
+from . import runner as runners
+from .probe import Runner
+from .report import VERSION
+from .routes import concrete_paths, matches_patterns, split_method
+
+CHECKS = scan_input.CHECKS
+GRACE_SECONDS = 10.0  # after the deadline, what a timed-out check gets to kill its process and clean up
+THIS_MACHINE = frozenset({"host.docker.internal"})  # besides loopback: the Docker host, from a container
+_SEVERITY = zap_report._SEVERITY
+
+
+@dataclass
+class Scan:
+    """What every check reads: the loaded document, the runner, the scan id its secrets are registered under,
+    and what the document says about the app, worked out once."""
+
+    doc: dict[str, Any]
+    run: Runner
+    scan_id: str
+    ca_bundle: str | None
+    zap_active: bool
+    targets: list[dict[str, Any]]  # [{name, base_url, tier, credential, framework?}]
+    base: str  # the first ui target (else the first target): where pages are probed
+    services: list[str]  # every other target's URL: API routes are probed there too
+    pages: list[str]  # concrete GET page paths, touched ones first
+    apis: list[str]  # "METHOD /path" for API and non-GET routes
+    anonymous: list[str]
+    seeds: list[dict[str, str]]
+    touched: set[str]
+    storage_state: dict[str, Any] | None
+    idp_origin: str
+    idp_port: int | None
+
+
+Executor = Callable[[Scan], "tuple[str, Any, str]"]
+
+
+# ---- safety ----
+
+def is_this_machine(host: str) -> bool:
+    """Whether a URL's host is this machine (or, from a container, the Docker host)."""
+    return probe.is_local_host(host) or host in THIS_MACHINE
+
+
+def zap_mode(urls: list[str], *, active: bool, allow_remote: bool) -> str:
+    """"active" or "passive" for a ZAP scan of `urls`. Raises ValueError, before any request is sent, for a
+    host other than this machine without `allow_remote`."""
+    remote = sorted({(urlsplit(u).hostname or "") for u in urls} - {""})
+    remote = [h for h in remote if not is_this_machine(h)]
+    if not remote:
+        return "active"
+    if not allow_remote:
+        raise ValueError(f"ZAP attacks what it scans, and {', '.join(remote)} is not this machine: pass --allow-remote "
+                         "for a passive scan (with --active to attack it too), or leave zap out of the checks")
+    return "active" if active else "passive"
+
+
+# ---- the document, worked out ----
+
+def secret_values(doc: Mapping[str, Any]) -> list[str]:
+    """Every credential value in the document: bearer tokens (bare and as the header), cookie headers and each
+    cookie's value, and the storage states' cookie and localStorage values."""
+    out: list[str] = []
+    for credential in doc["credentials"]:
+        if "bearer" in credential:
+            out += [credential["bearer"], f"Bearer {credential['bearer']}"]
+        if "cookie" in credential:
+            out += [credential["cookie"], *(p.split("=", 1)[1] for p in credential["cookie"].split(";") if "=" in p)]
+        state = credential.get("storage_state") or {}
+        out += [str(c.get("value")) for c in state.get("cookies") or [] if isinstance(c, dict)]
+        out += [str(i.get("value")) for o in state.get("origins") or [] if isinstance(o, dict)
+                for i in o.get("localStorage") or [] if isinstance(i, dict)]
+    return [v.strip() for v in out if v and v.strip()]
+
+
+def _credential(doc: Mapping[str, Any], tier: str) -> dict[str, str] | None:
+    """The tier's credential as a header ({kind, header_value}); a storage state alone gives its local cookies."""
+    found = next((c for c in doc["credentials"] if c["tier"] == tier), None)
+    if not found:
+        return None
+    if "bearer" in found:
+        value = found["bearer"]
+        return {"kind": "bearer", "header_value": value if value.lower().startswith("bearer ") else f"Bearer {value}"}
+    cookie = found.get("cookie") or probe.cookie_header_for_app(json.dumps(found.get("storage_state") or {}))
+    return {"kind": "cookie", "header_value": cookie} if cookie else None
+
+
+def _excluded(path: str, exclude: list[str]) -> bool:
+    """Whether `path` is an excluded path or under one (ZAP's own rule for them: zap_plan._exclude_regex)."""
+    stems = [p.removesuffix("/**").removesuffix("/*").rstrip("/") for p in exclude]
+    return bool(stems) and matches_patterns(path, [*stems, *(f"{s}/*" for s in stems)])
+
+
+def _file_seed(lists: dict[str, list[Any]], route: Mapping[str, Any], page: bool) -> None:
+    """Adds `route` to the seed list its source names (a page's default is launch, an API route's api)."""
+    source = route["source"] or ("launch" if page else "api")
+    if source in ("rule", "rule_write"):
+        lists["rule"].append({"route": route["path"], "method": route["method"]})
+    elif source == "api":
+        lists["api"].append(f"{route['method']} {route['path']}")
+    else:
+        lists["spec" if source == "spec" else "launch"].append(route["path"])
+
+
+def _routes(doc: Mapping[str, Any], has_ui: bool) -> tuple[list[str], list[str], list[dict[str, str]], set[str]]:
+    """(page paths, API routes, seed rows, touched paths) from the document's routes, every excluded path left
+    out. No route at all: `/` (on a ui target). No route marked touched: every route is."""
+    exclude = doc["exclude"]
+    pages: list[str] = []
+    apis: list[str] = []
+    lists: dict[str, list[Any]] = {"launch": [], "api": [], "rule": [], "spec": []}
+    touched: set[str] = set()
+    for route in doc["routes"]:
+        paths = [p for p in concrete_paths(route["path"]) if not _excluded(p, exclude)]
+        page = route["tier"] == "ui" and route["method"] == "GET"
+        pages += paths if page else []
+        apis += [] if page else [f"{route['method']} {p}" for p in paths]
+        touched.update(paths if route.get("touched") else [])
+        _file_seed(lists, route, page)
+    pages = list(dict.fromkeys(pages)) or (["/"] if has_ui else [])
+    if not any("touched" in r for r in doc["routes"]):
+        touched = set(pages) | {split_method(a)[1] for a in apis}
+    seeds = [s for s in probe.seed_rows(launch_routes=lists["launch"], api_routes=lists["api"], spec_routes=lists["spec"],
+                                        rules=lists["rule"]) if not _excluded(s["path"], exclude)]
+    pages.sort(key=lambda p: p not in touched)
+    return pages, apis, seeds or [{"path": "/", "source": "launch"}], touched
+
+
+def _scan(doc: dict[str, Any], run: Runner, scan_id: str, ca_bundle: str | None, zap_active: bool) -> Scan:
+    """The Scan every check reads."""
+    targets = [{"name": t["name"], "base_url": t["url"], "tier": t["tier"], "credential": _credential(doc, t["tier"]),
+                **({"framework": t["framework"]} if "framework" in t else {})} for t in doc["targets"]]
+    ui = [t for t in targets if t["tier"] == "ui"]
+    base = (ui or targets)[0]["base_url"]
+    pages, apis, seeds, touched = _routes(doc, bool(ui))
+    anonymous = list(doc["anonymous"]) + [p for r in doc["routes"] if r["access"] == "anonymous" for p in concrete_paths(r["path"])]
+    idp_origin = doc["identity"]["idp_origin"]
+    idp = urlsplit(idp_origin)
+    ui_state = next((c.get("storage_state") for c in doc["credentials"] if c["tier"] == "ui" and c.get("storage_state")), None)
+    return Scan(doc=doc, run=run, scan_id=scan_id, ca_bundle=ca_bundle, zap_active=zap_active, targets=targets, base=base,
+                services=[t["base_url"] for t in targets if t["base_url"] != base], pages=pages, apis=apis,
+                anonymous=anonymous, seeds=seeds, touched=touched, storage_state=ui_state, idp_origin=idp_origin,
+                idp_port=idp.port if idp.hostname and probe.is_local_host(idp.hostname) else None)
+
+
+def _write_ca(work: str, doc: Mapping[str, Any]) -> str | None:
+    """identity.ca_pem as a file in the 0700 `work` directory, for curl's --cacert; None without one."""
+    pem = doc["identity"]["ca_pem"]
+    if not pem:
+        return None
+    path = os.path.join(work, "ca.pem")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(pem)
+    return path
+
+
+# ---- the checks ----
+
+def _check_routes_signed_out(s: Scan) -> tuple[str, Any, str]:
+    """The signed-out probe of every page and API route."""
+    record = probe.check_auth(s.run, s.scan_id, base=s.base, routes=s.pages, api_routes=s.apis, service_urls=s.services,
+                              anonymous_routes=s.anonymous, idp_port=s.idp_port, ca_bundle=s.ca_bundle)
+    return ("failed", record, record["feedback"]) if record.get("probe_error") else ("ok", record, "")
+
+
+def _check_routes(s: Scan) -> tuple[str, Any, str]:
+    """The route check: every seed on every target, signed in where the target's tier has a credential."""
+    record = probe.check_prod_routes(s.run, s.scan_id, targets=s.targets, target_error="", seeds=s.seeds,
+                                     ca_bundle=s.ca_bundle, unchecked=[])
+    return ("ok" if record["status"] == "complete" else "failed"), record, record["reason"]
+
+
+def _check_zap(s: Scan) -> tuple[str, Any, str]:
+    """The ZAP scan, active or passive (zap_mode)."""
+    block = s.doc["settings"].get("zap") or {}
+    record = zap.run_zap(s.run, s.scan_id, targets=s.targets, seeds=s.seeds, filters=list(block.get("filters") or []),
+                         safe_methods_only=bool(block.get("safe_methods_only")) or not s.zap_active,
+                         active=s.zap_active, exclude=s.doc["exclude"])
+    mode = "" if s.zap_active else "passive scan: the target is not this machine and --active was not given"
+    reason = "; ".join(r for r in (record["reason"], mode) if r)
+    return ("ok" if record["status"] == "complete" else "failed"), record, reason
+
+
+def _browser_routes(s: Scan) -> tuple[list[str], dict[str, Any] | None]:
+    """The pages a browser check opens (lighthouse_routes' rule: signed in with a saved session, else the
+    anonymous ones when there is an IdP) and each one's saved session."""
+    routes = lighthouse.lighthouse_routes(s.pages, s.anonymous, "saved" if s.storage_state else None, s.idp_origin)
+    return routes, ({r: s.storage_state for r in routes} if s.storage_state else None)
+
+
+def _check_lighthouse(s: Scan) -> tuple[str, Any, str]:
+    """Lighthouse over the pages; no readable report anywhere is a check that could not measure."""
+    routes, states = _browser_routes(s)
+    record = lighthouse.run_lighthouse(s.run, base=s.base, routes=routes, storage_states=states,
+                                       idp_origin=s.idp_origin, scan_id=s.scan_id)
+    if record is None:
+        return "failed", None, "no route produced a readable Lighthouse report"
+    record["boot"] = "production"
+    return "ok", record, ""
+
+
+def _check_ui(s: Scan) -> tuple[str, Any, str]:
+    """The responsive and brand probe over the pages."""
+    routes, states = _browser_routes(s)
+    record = ui_probe.measure_ui_probe(s.run, s.scan_id, base=s.base, routes=routes, storage_states=states,
+                                       touched=s.touched, design=s.doc["design"])
+    return ("failed" if record["status"] == "not_measured" else "ok"), record, record["reason"]
+
+
+EXECUTORS: dict[str, Executor] = {"routes_signed_out": _check_routes_signed_out, "routes": _check_routes,
+                                  "zap": _check_zap, "lighthouse": _check_lighthouse, "ui": _check_ui}
+
+
+def _not_applicable(check: str, s: Scan) -> str:
+    """Why `check` has nothing to check here, or ""."""
+    if check in ("lighthouse", "ui") and not any(t["tier"] == "ui" for t in s.targets):
+        return "no ui target"
+    guarded = [p for p in [*s.pages, *(split_method(a)[1] for a in s.apis)] if not matches_patterns(p, s.anonymous)]
+    if check == "routes_signed_out" and (not s.doc["routes"] or not guarded):
+        return "no route that needs sign-in was given (routes, anonymous)"
+    return ""
+
+
+def _one(check: str, s: Scan, executors: Mapping[str, Executor], end: float,
+         hung: list[threading.Thread]) -> tuple[dict[str, Any], Any]:
+    """One check's entry {status, reason, duration_ms} and record (None unless it ran). A check still running at
+    `end` is timed_out and its thread joins `hung`."""
+    started = time.monotonic()
+
+    def entry(status: str, reason: str = "", record: Any = None) -> tuple[dict[str, Any], Any]:
+        """The check's entry and record."""
+        return {"status": status, "reason": reason, "duration_ms": round((time.monotonic() - started) * 1000)}, record
+
+    if check not in s.doc["checks"]:
+        return entry("skipped", "not asked for")
+    if why := _not_applicable(check, s):
+        return entry("not_applicable", why)
+    if end <= started:
+        return entry("timed_out", "the scan deadline passed before it started")
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        """Runs the check, keeping its outcome or its error."""
+        try:
+            box["out"] = executors[check](s)
+        except Exception as exc:  # noqa: BLE001 -- a check's fault is a measurement gap, never a crash
+            box["error"] = exc
+
+    thread = threading.Thread(target=work, name=f"appscan-{check}", daemon=True)
+    thread.start()
+    thread.join(end - started)
+    if thread.is_alive():
+        hung.append(thread)
+        return entry("timed_out", "still running at the scan deadline")
+    if "error" in box:
+        return entry("failed", f"the check errored: {box['error']}")
+    status, record, reason = box["out"]
+    return entry(status, reason, record)
+
+
+# ---- the result ----
+
+def _finding(tool: str, rule_id: str, severity: str, title: str, *, method: str = "", url: str = "",
+             gating: bool = True, fix: str = "") -> dict[str, Any]:
+    """One finding of the result: what, where (method and URL), whether it gates, and what to do."""
+    where = f"{method} {urlsplit(url).path or url}".strip()
+    return {"tool": tool, "rule_id": rule_id, "severity": severity, "title": title, "method": method, "url": url,
+            "gating": gating, "fix": fix, "finding_key": make_finding_key(tool, rule_id, where)}
+
+
+def _zap_findings(record: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """One finding per ZAP alert per (method, path); Medium and High gate when the scan completed."""
+    if not record:
+        return []
+    gating = {id(a) for a in zap_report.blocking(record)}  # type: ignore[arg-type]
+    return [_finding("zap", alert["rule_id"], _SEVERITY[alert["risk"]], alert["name"], method=method,
+                     url=instances[0]["url"] if instances else path, gating=id(alert) in gating, fix=alert["solution"])
+            for alert in record.get("alerts") or [] for (method, path), instances in zap_report.by_path(alert)]
+
+
+_SIGN_IN_FIX = ("Enforce sign-in centrally (a fallback policy, a proxy or a route guard): a route answers 401/403 or "
+                "redirects to the identity provider before its handler runs, and a public route never errors.")
+_ROUTE_FIX = "Make the route work in the built app: no 5xx, no hang, no redirect loop, and no 404 for a route that must exist."
+
+
+def _route_findings(auth: dict[str, Any] | None, prod: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The signed-out probe's violations and errors (or that it proved nothing protected) and the route check's
+    blocking rows."""
+    out = []
+    if auth and not auth.get("probe_error"):
+        bad = [v for v in auth.get("verdicts") or [] if v["verdict"] in ("violation", "error")]
+        out += [_finding("routes_signed_out", f"{v['verdict']}-signed-out", "high", probe._violation_line(v),
+                         method=v["method"], url=v["url"], fix=_SIGN_IN_FIX) for v in bad]
+        if not bad and not auth.get("passed"):
+            out.append(_finding("routes_signed_out", "nothing-proven-protected", "medium",
+                                "No route was proven protected signed out", fix=_SIGN_IN_FIX))
+    for r in (prod or {}).get("rows") or []:
+        if r["verdict"] in probe.BLOCKING:
+            status = int(r.get("status") or 0)
+            how = ("answered 404 on every tier" if r["verdict"] == "missing" else "answered nothing" if status == 0
+                   else "ended in a redirect loop" if 300 <= status < 400 else f"answered {status}")
+            out.append(_finding("routes", f"route-{r['verdict']}", "high", f"{r['path']} {how}", method="GET",
+                                url=f"{r['origin']}{r['path']}", fix=_ROUTE_FIX))
+    return out
+
+
+def _browser_findings(s: Scan, light: dict[str, Any] | None, ui: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Lighthouse's blocking audits and score floors (lighthouse_below, which also records the advisory audits)
+    and the UI probe's blocking findings."""
+    out = []
+    if light:
+        below = lighthouse.lighthouse_below(light, s.touched)
+        out += [_finding("lighthouse", f"lighthouse/{a['id']}", "medium", f"{a.get('title') or a['id']}",
+                         url=f"{s.base}{a.get('route', '/')}", fix="Fix the audit Lighthouse names on this page.")
+                for a in lighthouse.blocking_audits(light.get("failing_audits") or [], s.touched)]
+        out += [_finding("lighthouse", "lighthouse/score-floor", "medium", f"Lighthouse {line}", url=s.base,
+                         fix="Raise the score above its floor.") for line in below if not line.startswith("blocking audit")]
+    for f in (ui or {}).get("blocking") or []:
+        out.append(_finding("ui", f"ui/{f.get('check')}", "medium", f"{f.get('message')} ({f.get('viewport')})",
+                            url=f"{s.base}{f.get('route') or '/'}", fix=str(f.get("fix") or "")))
+    return out
+
+
+def _result(s: Scan, checks: dict[str, Any], records: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The result document: the five records in ratifyr's shapes, the findings, and the summary."""
+    result: dict[str, Any] = {
+        "schema_version": 1, "appscan_version": VERSION, "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "targets": [{"name": t["name"], "url": t["url"], "tier": t["tier"]} for t in s.doc["targets"]], "checks": checks,
+        "auth_check": records["routes_signed_out"], "prod_routes": records["routes"], "zap": records["zap"],
+        "lighthouse": records["lighthouse"], "ui_probe": records["ui"],
+    }
+    result["findings"] = (_route_findings(records["routes_signed_out"], records["routes"]) + _zap_findings(records["zap"])
+                          + _browser_findings(s, records["lighthouse"], records["ui"]))
+    weights = rows.app_scan_weights()
+    category = rows.app_scan_category(result, weights)
+    result["summary"] = {
+        "gating": sum(1 for f in result["findings"] if f["gating"]),
+        "degraded": [c for c, e in checks.items() if e["status"] in ("failed", "timed_out")],
+        "score": category["score"],
+        "legs": {r["key"]: r["score"] if r["status"] == MEASURED else None for r in category["rows"]},
+        "weights": weights,
+    }
+    return result
+
+
+def run(doc: Any, *, progress: Callable[[dict[str, Any]], None] | None = None, runner: Runner | None = None,
+        executors: Mapping[str, Executor] | None = None, active: bool = False, allow_remote: bool = False,
+        deadline_seconds: float | None = None, now: datetime | None = None) -> dict[str, Any]:
+    """Scan with the input document `doc` and return the result. `progress` gets one event per check, then the
+    done event. Raises input.InputError for a document that does not load and ValueError for a ZAP scan this
+    machine may not run (zap_mode), both before any request is sent."""
+    loaded = scan_input.load(doc)
+    zap_active = "zap" not in loaded["checks"] or zap_mode(
+        [t["url"] for t in loaded["targets"]], active=active, allow_remote=allow_remote) == "active"
+    scan_id = uuid.uuid4().hex
+    redaction.register_secrets(scan_id, *secret_values(loaded))
+    settings.bind(scan_input.settings_view(loaded))
+    end = time.monotonic() + (deadline_seconds if deadline_seconds is not None else scan_input.deadline_seconds(loaded))
+    work = tempfile.mkdtemp(prefix="appscan-scan-")  # 0700: the CA file
+    hung: list[threading.Thread] = []
+    try:
+        s = _scan(loaded, runners.bounded(runner or runners.local, end), scan_id, _write_ca(work, loaded), zap_active)
+        checks: dict[str, Any] = {}
+        records: dict[str, Any] = {}
+        for check in CHECKS:
+            checks[check], records[check] = _one(check, s, executors or EXECUTORS, end, hung)
+            if progress:
+                progress({"event": "check", "check": check, "status": checks[check]["status"],
+                          "duration_ms": checks[check]["duration_ms"]})
+        result = redaction.mask_value(_result(s, checks, records, now or datetime.now(timezone.utc)),
+                                      redaction.secrets_for(scan_id))
+        if progress:
+            progress({"event": "done", "gating": result["summary"]["gating"], "score": result["summary"]["score"]})
+        return dict(result)
+    finally:
+        for thread in hung:
+            thread.join(GRACE_SECONDS)
+        settings.bind(None)
+        redaction.forget_secrets(scan_id)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def exit_code(result: Mapping[str, Any], score_floor: int | None = None) -> int:
+    """2 when a check failed or timed out (the result is incomplete); 1 for a gating finding, or a score below
+    `score_floor` (or unmeasured, with a floor); else 0."""
+    summary = result["summary"]
+    if summary["degraded"]:
+        return 2
+    below = score_floor is not None and (summary["score"] is None or summary["score"] < score_floor)
+    return 1 if summary["gating"] or below else 0
+
+
+# ---- self-check ----
+
+_BEARER_VALUE = "planted-bearer-aaaa"
+_COOKIE_VALUE = "planted-cookie-aaaa"
+_STATE_VALUE = "planted-state-aaaa"
+_PLANTED = (_BEARER_VALUE, _COOKIE_VALUE, _STATE_VALUE)
+_DEMO_NOW = datetime(2026, 12, 21, 9, 30, tzinfo=timezone.utc)
+
+
+def _demo_doc(**over: Any) -> dict[str, Any]:
+    """A two-tier app with a signed-in page, a public page, a write API, and a credential per tier."""
+    state = {"cookies": [{"name": "session", "value": _COOKIE_VALUE, "domain": "127.0.0.1"}],
+             "origins": [{"origin": "http://127.0.0.1:3100", "localStorage": [{"name": "t", "value": _STATE_VALUE}]}]}
+    return {"schema_version": 1,
+            "targets": [{"name": "web", "url": "http://127.0.0.1:3100", "tier": "ui", "framework": "next"},
+                        {"name": "api", "url": "http://127.0.0.1:3101", "tier": "api"}],
+            "routes": [{"path": "/notes/[id]", "access": "signed_in"}, {"path": "/about", "access": "anonymous"},
+                       {"path": "/api/notes", "tier": "api", "method": "POST", "source": "rule"}],
+            "identity": {"ca_pem": "demo certificate"},
+            "credentials": [{"tier": "ui", "cookie": f"session={_COOKIE_VALUE}", "storage_state": state},
+                            {"tier": "api", "bearer": _BEARER_VALUE}],
+            **over}
+
+
+def _leaky(violation: bool = False) -> dict[str, Executor]:
+    """Stand-in executors whose records carry every planted value; with `violation`, the signed-out probe finds
+    a route answering signed out (a gating finding)."""
+    leak = " ".join(_PLANTED)
+
+    def auth(s: Scan) -> tuple[str, Any, str]:
+        """A signed-out probe record."""
+        verdict = {"route": "/notes/1", "url": f"{s.base}/notes/1?k={_BEARER_VALUE}", "method": "GET", "status": 200 if violation else 401,
+                   "final_url": f"{s.base}/notes/1", "allowlisted": False, "verdict": "violation" if violation else "protected", "origin": "ui"}
+        return "ok", {"spa_shell": False, "probed": 1, "dropped_over_cap": 0, "anonymous_routes": [], "verdicts": [verdict],
+                      "passed": not violation, "feedback": f"probed {leak}"}, ""
+
+    def routes(s: Scan) -> tuple[str, Any, str]:
+        """A clean route check record."""
+        return "ok", {"status": "complete", "boot": "production", "probed": 1, "over_cap": 0, "passed": True, "unchecked_tiers": [],
+                      "reason": "", "rows": [{"origin": s.base, "tier": "ui", "path": "/", "source": "launch", "status": 200,
+                                              "final": f"{s.base}/{_COOKIE_VALUE}", "verdict": "ok"}]}, ""
+
+    def scan_zap(s: Scan) -> tuple[str, Any, str]:
+        """A complete ZAP record with one Low alert naming every planted value."""
+        alert = {"rule_id": "10010", "name": f"Cookie without HttpOnly {leak}", "risk": "Low", "confidence": "Medium", "cwe": None,
+                 "solution": leak, "instances": [{"method": "GET", "url": f"{s.base}/?c={_COOKIE_VALUE}", "path": "/", "param": "session",
+                                                  "attack": "", "evidence": f"Set-Cookie: session={_COOKIE_VALUE}"}]}
+        return "ok", {"status": "complete", "boot": "production", "passes": ["anonymous", "signed-in"], "alerts": [alert],
+                      "filtered": [], "elapsed": 1, "reason": "", "targets": [], "seed_count": 1, "mapped": None, "unseen": None}, ""
+
+    def light(s: Scan) -> tuple[str, Any, str]:
+        """A Lighthouse record."""
+        return "ok", {"performance": 90, "accessibility": 96, "per_route": {}, "failing_audits": [],
+                      "not_measured": [{"route": "/x", "reason": leak}]}, ""
+
+    def ui(s: Scan) -> tuple[str, Any, str]:
+        """A passing UI probe record."""
+        return "ok", {"status": "passed", "reason": "", "blocking": [], "advisory": [], "viewports": [], "screenshots": [],
+                      "errors": [leak], "routes_checked": 1, "over_cap": 0, "notices": []}, ""
+
+    return {"routes_signed_out": auth, "routes": routes, "zap": scan_zap, "lighthouse": light, "ui": ui}
+
+
+def _outputs(result: dict[str, Any], lines: list[str]) -> str:
+    """Everything a scan writes: the result JSON, Markdown, SARIF, the page and the progress lines."""
+    from . import report
+
+    return "\n".join([json.dumps(result), report.markdown(result), json.dumps(report.sarif(result)),
+                      report.report_html(result, project="demo", now=_DEMO_NOW), *lines])
+
+
+def _demo_runs() -> None:
+    """Progress lines, one per check then done; exit 0 clean; exit 1 on a gating verdict; no planted value in any
+    output."""
+    lines: list[str] = []
+    clean = run(_demo_doc(), executors=_leaky(), progress=lambda e: lines.append(json.dumps(e)), now=_DEMO_NOW)
+    events = [json.loads(line) for line in lines]
+    assert [e.get("check") for e in events] == [*CHECKS, None] and events[-1]["event"] == "done", events
+    assert all(e["status"] == "ok" and isinstance(e["duration_ms"], int) for e in events[:-1]), events
+    assert events[-1] == {"event": "done", "gating": 0, "score": clean["summary"]["score"]}, events
+    assert exit_code(clean) == 0 and clean["summary"]["degraded"] == [] and clean["generated_at"] == "2026-12-21T09:30:00Z"
+    assert clean["schema_version"] == 1 and clean["appscan_version"] == VERSION and len(clean["findings"]) == 1, clean["findings"]
+    assert clean["summary"]["legs"] == {"route_security": 100, "accessibility": 96, "dast": 100, "performance": 90}, clean["summary"]
+    assert exit_code(clean, score_floor=99) == 1 and exit_code(clean, score_floor=90) == 0
+    lines.clear()
+    blocked = run(_demo_doc(), executors=_leaky(violation=True), progress=lambda e: lines.append(json.dumps(e)), now=_DEMO_NOW)
+    assert exit_code(blocked) == 1 and blocked["summary"]["gating"] == 1, blocked["summary"]
+    assert blocked["findings"][0]["rule_id"] == "violation-signed-out" and blocked["findings"][0]["gating"], blocked["findings"]
+    for result in (clean, blocked):
+        everything = _outputs(result, lines)
+        assert "<redacted>" in everything and not any(v in everything for v in _PLANTED), [v for v in _PLANTED if v in everything]
+
+
+def _demo_broken() -> None:
+    """A check that raises is failed with its (masked) reason, and the scan exits 2."""
+    def boom(s: Scan) -> tuple[str, Any, str]:
+        """An executor that raises, naming a credential."""
+        raise RuntimeError(f"broken near {_BEARER_VALUE}")
+
+    broken = run(_demo_doc(), executors={**_leaky(), "zap": boom}, now=_DEMO_NOW)
+    assert broken["checks"]["zap"]["status"] == "failed" and broken["checks"]["zap"]["reason"] == "the check errored: broken near <redacted>"
+    assert exit_code(broken) == 2 and broken["summary"]["degraded"] == ["zap"] and broken["zap"] is None, broken["summary"]
+
+
+def _demo_deadline() -> None:
+    """The third check hangs: the first two keep their results, the third is timed_out, the rest never start,
+    exit 2."""
+    from unittest import mock
+
+    release = threading.Event()
+
+    def hang(s: Scan) -> tuple[str, Any, str]:
+        """A check that outlives the deadline."""
+        release.wait(30)
+        return "ok", None, ""
+
+    started = time.monotonic()
+    with mock.patch(f"{__name__}.GRACE_SECONDS", 0.1):
+        late = run(_demo_doc(), executors={**_leaky(), "zap": hang}, deadline_seconds=1.5, now=_DEMO_NOW)
+    release.set()
+    assert time.monotonic() - started < 10, "the deadline held"
+    statuses = {c: e["status"] for c, e in late["checks"].items()}
+    assert statuses == {"routes_signed_out": "ok", "routes": "ok", "zap": "timed_out", "lighthouse": "timed_out", "ui": "timed_out"}, statuses
+    assert late["auth_check"] is not None and late["prod_routes"] is not None and late["zap"] is None
+    assert "before it started" in late["checks"]["ui"]["reason"] and exit_code(late) == 2
+
+
+def _demo_safety() -> None:
+    """Active ZAP only on this machine; a remote host refused without allow_remote (before any check runs),
+    passive with it unless active."""
+    for url in ("http://localhost:3000", "http://127.0.0.2:3000", "http://[::1]:3000", "http://host.docker.internal:3000",
+                "http://0.0.0.0:3000"):
+        assert zap_mode([url], active=False, allow_remote=False) == "active", url
+    ran: list[str] = []
+
+    def spy(s: Scan) -> tuple[str, Any, str]:
+        """Records that it ran, and in which mode."""
+        ran.append("active" if s.zap_active else "passive")
+        return "ok", None, ""
+
+    remote = _demo_doc(targets=[{"url": "https://staging.example.com"}], credentials=[], checks=["zap"])
+    try:
+        run(remote, executors={"zap": spy})
+        raise AssertionError("a remote active scan must be refused")
+    except ValueError as exc:
+        assert "staging.example.com is not this machine" in str(exc) and "--allow-remote" in str(exc), exc
+    assert ran == [], "refused before anything ran"
+    run(remote, executors={"zap": spy}, allow_remote=True)
+    run(remote, executors={"zap": spy}, allow_remote=True, active=True)
+    assert ran == ["passive", "active"], ran
+    run({**remote, "checks": ["routes"]}, executors={"routes": spy})  # no ZAP: no refusal
+    assert zap_mode(["http://10.0.0.5", "http://127.0.0.1"], active=False, allow_remote=True) == "passive"
+
+
+def _demo_routes() -> None:
+    """The document worked out: concrete paths, API and write routes, seeds, excludes, touched, the defaults."""
+    doc = scan_input.load(_demo_doc(exclude=["/admin/**"], routes=[
+        {"path": "/notes/[id]", "touched": True}, {"path": "/about", "access": "anonymous"}, {"path": "/admin/users"},
+        {"path": "/api/notes", "tier": "api", "method": "POST", "source": "rule"}, {"path": "/api/items/{id}", "tier": "api"},
+        {"path": "/x", "source": "spec"}]))
+    s = _scan(doc, runners.local, "s", None, True)
+    assert s.pages == ["/notes/1", "/about", "/x"] and s.touched == {"/notes/1"}, (s.pages, s.touched)
+    assert s.apis == ["POST /api/notes", "GET /api/items/1"] and s.anonymous == ["/about"], (s.apis, s.anonymous)
+    assert {x["path"]: x["source"] for x in s.seeds} == {"/about": "launch", "/api/items/1": "param", "/notes/1": "param",
+                                                         "/x": "spec", "/api/notes": "rule_write"}, s.seeds
+    assert s.base == "http://127.0.0.1:3100" and s.services == ["http://127.0.0.1:3101"], (s.base, s.services)
+    assert s.targets[1]["credential"] == {"kind": "bearer", "header_value": f"Bearer {_BEARER_VALUE}"}, s.targets
+    assert s.storage_state is not None and s.idp_port is None
+    bare = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}],
+                                  "identity": {"idp_origin": "https://localhost:9400"},
+                                  "credentials": [{"storage_state": {"cookies": [{"name": "a", "value": "bbbb", "domain": "localhost"}]}}]}),
+                 runners.local, "s", None, True)
+    assert bare.pages == ["/"] and bare.seeds == [{"path": "/", "source": "launch"}] and bare.touched == {"/"}, bare
+    assert bare.targets[0]["credential"] == {"kind": "cookie", "header_value": "a=bbbb"} and bare.idp_port == 9400
+    assert _not_applicable("routes_signed_out", bare) and not _not_applicable("routes_signed_out", s)
+    api_only = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000", "tier": "api"}]}),
+                     runners.local, "s", None, True)
+    assert _not_applicable("lighthouse", api_only) == "no ui target" and api_only.pages == []
+
+
+class _App:
+    """A Runner stand-in for the whole image: curl answers from a tiny app, zap.sh writes a clean report,
+    Lighthouse and the UI probe print clean reports. Records each program it ran."""
+
+    def __init__(self) -> None:
+        """Nothing run yet."""
+        self.ran: list[str] = []
+        self.cacert: list[bool] = []
+
+    def __call__(self, argv: Any, *, stdin: bytes | None = None, timeout: float | None = None, env: Any = None) -> Any:
+        """Answers one program."""
+        from .probe import Ran
+
+        name = os.path.basename(argv[0]) if argv[0] != "node" else os.path.basename(argv[1])
+        self.ran.append(name)
+        if name == "curl":
+            url = argv[argv.index("--url") + 1]
+            self.cacert.append("--cacert" in argv and os.path.exists(argv[argv.index("--cacert") + 1]))
+            path = urlsplit(url).path
+            status = 404 if "__aidw" in path else 200 if ("-H" in argv or path in ("/", "/about")) else 401
+            return Ran(0, f"{status} {url}", "")
+        if name == "zap.sh":
+            home = argv[argv.index("-dir") + 1]
+            for file, text in (("zap.json", '{"site": [{"@name": "x", "alerts": []}]}'), ("zap-sites.yaml", "[]")):
+                with open(os.path.join(home, file), "w", encoding="utf-8") as handle:
+                    handle.write(text)
+            return Ran(0, "", "")
+        if name in ("lighthouse", "lighthouse.mjs"):
+            return Ran(0, json.dumps({"categories": {"performance": {"score": 1}, "accessibility": {"score": 1}}, "audits": {}}), "")
+        return Ran(0, json.dumps({"findings": [], "routesChecked": 2, "errors": [],
+                                  "viewportsChecked": {"320x640": 2, "768x1024": 2, "1280x800": 2}}), "")
+
+
+def _demo_real_checks() -> None:
+    """The real checks through a stand-in image: every check ok, a perfect score, exit 0, the CA file used and
+    removed."""
+    app = _App()
+    result = run(_demo_doc(), runner=app, now=_DEMO_NOW)
+    assert {c: e["status"] for c, e in result["checks"].items()} == dict.fromkeys(CHECKS, "ok"), result["checks"]
+    assert result["summary"]["score"] == 100 and exit_code(result) == 0, result["summary"]
+    assert result["auth_check"]["passed"] and result["prod_routes"]["passed"] and result["zap"]["status"] == "complete"
+    assert set(app.ran) == {"curl", "zap.sh", "lighthouse.mjs", "ui-probe.mjs"} and all(app.cacert), (set(app.ran), app.cacert)
+    assert result["lighthouse"]["boot"] == "production" and result["ui_probe"]["status"] == "passed"
+    remote = run(_demo_doc(targets=[{"url": "https://staging.example.com"}], credentials=[], checks=["zap"]), runner=_App(),
+                 allow_remote=True, now=_DEMO_NOW)
+    assert "passive scan" in remote["checks"]["zap"]["reason"], remote["checks"]
+
+
+def _demo() -> None:
+    """Self-check: the runs, the deadline, safety, the document worked out, and the real checks."""
+    _demo_runs()
+    _demo_broken()
+    _demo_deadline()
+    _demo_safety()
+    _demo_routes()
+    _demo_real_checks()
+    print("scan self-check: ok")
+
+
+if __name__ == "__main__":
+    _demo()

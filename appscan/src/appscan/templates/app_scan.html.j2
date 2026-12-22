@@ -1,0 +1,8 @@
+{#
+  The App Scan report fragment (the page model as `r`): the shared report page (ratifyr_report's
+  page.html.j2), then the DAST block (dast.html.j2) of its main category. Same fragment rules.
+#}
+{% include "page.html.j2" %}
+
+{% set c = r.categories[r.main] %}
+{% include "dast.html.j2" %}

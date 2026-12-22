@@ -253,10 +253,10 @@ def _context(name: str, origins: list[str], exclude: list[str] = ()) -> dict:
     return context
 
 
-def _pass_jobs(context: str, seeds: list[str], safe_methods_only: bool) -> list[dict]:
+def _pass_jobs(context: str, seeds: list[str], safe_methods_only: bool, active_scan: bool = True) -> list[dict]:
     """One scan pass's jobs in context: a requestor for the seed URLs, the spider, a passive-scan wait and
-    the active scan, each bounded by its setting; safe_methods_only turns off form posting and the
-    method-switching rules."""
+    (unless not `active_scan`) the active scan, each bounded by its setting; safe_methods_only turns off form
+    posting and the method-switching rules."""
     jobs: list[dict] = []
     if seeds:
         jobs.append({"type": "requestor", "requests": [{"url": url, "method": "GET"} for url in seeds]})
@@ -269,7 +269,8 @@ def _pass_jobs(context: str, seeds: list[str], safe_methods_only: bool) -> list[
         }
     jobs.append({"type": "spider", "parameters": spider})
     jobs.append({"type": "passiveScan-wait", "parameters": {"maxDuration": settings.AIDW_ZAP_PASSIVE_WAIT_MINUTES}})
-    jobs.append({"type": "activeScan", "parameters": active})
+    if active_scan:
+        jobs.append({"type": "activeScan", "parameters": active})
     return jobs
 
 
@@ -293,8 +294,10 @@ def build_plan(
     report_dir: str,
     report_name: str,
     exclude_paths: list[str],
+    active: bool = True,
 ) -> dict:
     """The AF plan for one scan.
+    - `active` False leaves the active scan out of both passes (a passive scan: spider and passive rules).
     - `seeds` are absolute GET URLs; one outside every target's origin is dropped.
     - `filters` are admin rows (`{rule_id, path, reason}`); a malformed one is dropped (usable_filters).
     - `exclude_paths` are the platform's auth plumbing routes (P18), kept out of the signed-in pass.
@@ -340,13 +343,13 @@ def build_plan(
             "action": "add", "type": "httpsender", "engine": "ECMAScript : Graal.js",
             "name": "aidw-safe-methods", "inline": _SAFE_METHODS_JS,
         }})
-    jobs += _pass_jobs(_ANONYMOUS, anon_seeds(), safe_methods_only)
+    jobs += _pass_jobs(_ANONYMOUS, anon_seeds(), safe_methods_only, active)
     if signed_in:
         jobs.append({"type": "report", "parameters": {
             "template": REPORT_TEMPLATE, "reportDir": report_dir, "reportFile": report_name + ANONYMOUS_REPORT_SUFFIX,
         }})
         jobs.append(_replacer_job(credentials, signed_in))
-        jobs += _pass_jobs(_SIGNED_IN, seeds_in(signed_in), safe_methods_only)
+        jobs += _pass_jobs(_SIGNED_IN, seeds_in(signed_in), safe_methods_only, active)
     jobs.append({"type": "report", "parameters": {
         "template": REPORT_TEMPLATE, "reportDir": report_dir, "reportFile": report_name,
     }})
@@ -716,6 +719,9 @@ def _demo() -> None:
             assert not any(re.fullmatch(rx, nweb + "/notes") for rx in ag_ctx[_ANONYMOUS]["excludePaths"]), "sub-page still scanned"
             assert any(r["url"] == nweb + "/" for r in ag_req[1]), "the signed-in pass still scans the authenticated root"
             assert "excludePaths" not in ag_ctx[_SIGNED_IN], "the signed-in context does not exclude the root"
+            kinds = [j["type"] for j in build_plan([auth_t], [], [], True, "/d", "r", [], active=False)["jobs"]]
+            assert "activeScan" not in kinds and kinds.count("spider") == 2, ("passive: both passes, no active scan", kinds)
+            assert [j["type"] for j in ag["jobs"]].count("activeScan") == 2, "active by default"
         return _s06_auth_gated_next_root()
     _s06_two_next_tiers_de_dup_to_one()
     def _s07_the_demo_targets_no_framewor() -> None:

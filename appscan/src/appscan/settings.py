@@ -92,6 +92,12 @@ def bind(view: Any) -> None:
     _bound = view
 
 
+def defaults() -> dict[str, Any]:
+    """Every setting at this image's default, the environment ignored: what a scan's input document starts
+    from (audit item 7: in a scan, no value comes from the environment)."""
+    return {**{name: parse(default) for name, (_env, default, parse) in _ENV.items()}, **_FIXED}
+
+
 def __getattr__(name: str) -> Any:
     """A setting's live value: the bound view's, else its environment variable or this image's default."""
     if name not in NAMES:
@@ -114,6 +120,7 @@ def _demo() -> None:
     assert __getattr__("APP_SCAN_WEIGHT_ROUTE_SECURITY") == 0.35 and __getattr__("UI_PROBE_TIMEOUT_SECONDS") == 150
     with mock.patch.dict(os.environ, {"AIDW_E2E_ROUTES_MAX": "5"}):
         assert __getattr__("E2E_ROUTES_MAX") == 5
+        assert defaults()["E2E_ROUTES_MAX"] == 12 and set(defaults()) == NAMES, "defaults ignore the environment"
     with mock.patch.dict(os.environ, {"AIDW_ZAP_ACTIVE_MINUTES": "0"}):
         try:
             __getattr__("AIDW_ZAP_ACTIVE_MINUTES")

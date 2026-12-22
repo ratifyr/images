@@ -19,14 +19,15 @@
 // chrome-launcher + connectOverCDP + full disconnect-before-audit measured reliable and fast
 // (single-digit seconds) against the same page that hung the other way.
 //
-//   node lighthouse.mjs <storageState.json> <idpOrigin> <url> <report.json> [lighthouse flags...]
-//   exit 0: report written. exit 3: the session did not open the page signed in ("signed-out:" on
-//   stderr, no report) -- appscan.lighthouse reports that route as a failure, never as a score.
+//   node lighthouse.mjs <idpOrigin> <url> [lighthouse flags...] < storageState.json > report.json
+//   The Playwright storage state comes on stdin, never as a file the scan leaves behind.
+//   exit 0: the JSON report on stdout. exit 3: the session did not open the page signed in ("signed-out:"
+//   on stderr, no report) -- appscan.lighthouse reports that route as not measured, never as a score.
 // Resolves playwright/lighthouse through NODE_PATH (appscan.lighthouse sets it to settings.NODE_MODULES_DIR).
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
-const [stateFile, idpOrigin, url, reportFile, ...lighthouseFlags] = process.argv.slice(2);
+const [idpOrigin, url, ...lighthouseFlags] = process.argv.slice(2);
 const NAV_TIMEOUT_MS = 60_000;
 const SETTLE_TIMEOUT_MS = 10_000;
 const SIGNED_OUT = 3;
@@ -46,7 +47,7 @@ const onlyCategories = lighthouseFlags
 
 const onIdp = (u) => Boolean(idpOrigin) && new URL(u).origin === idpOrigin;
 
-const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+const state = JSON.parse(fs.readFileSync(0, 'utf8'));
 const chrome = await launchChrome({
   chromePath: process.env.CHROME_PATH || undefined,
   // --ignore-certificate-errors (not Playwright's context-level ignoreHTTPSErrors): the probe
@@ -107,7 +108,8 @@ try {
       console.error(`signed-out: lighthouse ended on the identity provider for ${url}`);
       code = SIGNED_OUT;
     } else {
-      fs.writeFileSync(reportFile, result.report);
+      // Waits for the write to drain: process.exit below would cut a piped report short.
+      await new Promise((resolve) => { process.stdout.write(result.report, resolve); });
     }
   }
 } finally {

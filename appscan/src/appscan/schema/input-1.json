@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/ratifyr/images/main/appscan/src/appscan/schema/input-1.json",
+  "title": "appscan scan input, version 1",
+  "description": "What one appscan scan checks: the running app's URLs, its routes, how to sign in, and the scan settings. Read from stdin with `appscan scan --input -`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "targets"],
+  "properties": {
+    "schema_version": {"enum": [1]},
+    "targets": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/target"}},
+    "routes": {"type": "array", "items": {"$ref": "#/$defs/route"}},
+    "anonymous": {"$ref": "#/$defs/paths", "description": "Routes anyone may open signed out."},
+    "exclude": {"$ref": "#/$defs/paths", "description": "Paths the scan never requests: an exact path, or a prefix ending in /* or /**."},
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idp_origin": {"type": "string", "pattern": "^https?://", "description": "The identity provider's origin: a redirect there proves a route is protected."},
+        "ca_pem": {"type": "string", "description": "A PEM certificate the route probes trust (a self-signed identity provider)."}
+      }
+    },
+    "credentials": {"type": "array", "items": {"$ref": "#/$defs/credential"}},
+    "design": {"type": ["object", "null"], "description": "The brand checks of the UI probe (ratifyr's DESIGN.md snapshot); null for the responsive checks only."},
+    "checks": {"type": "array", "items": {"enum": ["routes_signed_out", "routes", "zap", "lighthouse", "ui"]}},
+    "settings": {"$ref": "#/$defs/settings"}
+  },
+  "$defs": {
+    "paths": {"type": "array", "items": {"type": "string", "pattern": "^/", "maxLength": 512}},
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 64},
+        "url": {"type": "string", "pattern": "^https?://[^/?#\\s]+", "maxLength": 2048},
+        "tier": {"enum": ["ui", "api"]},
+        "openapi": {"type": "string", "pattern": "^/"},
+        "framework": {"type": "string", "maxLength": 64}
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {"type": "string", "pattern": "^/", "maxLength": 512, "description": "As the framework writes it: /orders/[id], /orders/{id}, /orders/:id."},
+        "method": {"type": "string", "pattern": "^[A-Za-z]+$"},
+        "tier": {"enum": ["ui", "api"]},
+        "access": {"enum": ["anonymous", "signed_in", "roles"]},
+        "roles": {"type": "array", "items": {"type": "string"}},
+        "source": {"enum": ["launch", "api", "rule", "rule_write", "param", "spec"]},
+        "touched": {"type": "boolean", "description": "Findings on a touched route block. With no route marked, every route counts as touched."}
+      }
+    },
+    "credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "tier": {"enum": ["ui", "api"]},
+        "cookie": {"type": "string", "minLength": 1, "description": "The whole Cookie header value: name=value; name2=value2."},
+        "bearer": {"type": "string", "minLength": 1, "description": "The token sent as Authorization: Bearer."},
+        "storage_state": {"type": "object", "description": "A Playwright storage state, for the browser checks."}
+      }
+    },
+    "minutes": {"type": "integer", "minimum": 1, "maximum": 120},
+    "score": {"type": "integer", "minimum": 0, "maximum": 100},
+    "weight": {"type": "number", "minimum": 0},
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deadline_seconds": {"type": "integer", "minimum": 60, "maximum": 86400},
+        "lighthouse": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "a11y_min": {"$ref": "#/$defs/score"},
+            "perf_min": {"$ref": "#/$defs/score"},
+            "blocking_audits": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9-]+$"}}
+          }
+        },
+        "zap": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "minutes": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"spider": {"$ref": "#/$defs/minutes"}, "passive_wait": {"$ref": "#/$defs/minutes"}, "active": {"$ref": "#/$defs/minutes"}}
+            },
+            "budget_seconds": {"type": "integer", "minimum": 60, "maximum": 86400},
+            "heap_mb": {"type": "integer", "minimum": 256, "maximum": 65536},
+            "safe_methods_only": {"type": "boolean"},
+            "filters": {"type": "array", "items": {"$ref": "#/$defs/filter"}}
+          }
+        },
+        "weights": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"route_security": {"$ref": "#/$defs/weight"}, "accessibility": {"$ref": "#/$defs/weight"}, "dast": {"$ref": "#/$defs/weight"}, "performance": {"$ref": "#/$defs/weight"}}
+        }
+      }
+    },
+    "filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "path"],
+      "properties": {
+        "rule_id": {"type": ["string", "integer"]},
+        "path": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    }
+  }
+}

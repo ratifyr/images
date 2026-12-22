@@ -3,9 +3,10 @@
 // reports what a user would actually see go wrong (layout escaping the viewport, clipped text,
 // overlapping controls) plus whether the page really wears the brand in the run's DESIGN.md snapshot.
 //
-//   NODE_PATH=<global node_modules> node ui-probe.mjs <input.json>
+//   NODE_PATH=<global node_modules> node ui-probe.mjs < input.json
 //
-// input:  {baseUrl, routes:[{path, storageState|null, touched}], viewports:[{width,height,mobile}],
+// input (stdin, so a saved session never lands in a file):
+//         {baseUrl, routes:[{path, storageState (a Playwright storage state object)|null, touched}], viewports:[{width,height,mobile}],
 //          perRouteTimeoutMs, findingsMax,
 //          design: null | {tokens:{name:value}, families:[...], leadFamilies:[...], undeliveredFamilies:[...],
 //                          colors:[...], logo:{sha256, svgPathData|null}|null, favicon:{sha256}|null}}
@@ -48,7 +49,7 @@ const SYSTEM_FONT_FAMILIES = [
   'Lucida Grande', 'Geneva', 'Avenir', 'Avenir Next', 'Optima', 'Gill Sans', 'Baskerville', 'Palatino', 'Cambria', 'Calibri',
 ];
 
-const FIX = {
+const FIX = new Map(Object.entries({
   overflow: 'Make the named element fit this width (max-width:100%, min-width:0, flex-wrap, or its own overflow-x:auto wrapper). Hiding it with overflow-x:hidden on html or body does not fix it.',
   straddle: 'Keep the element inside the viewport at this width, or give it a scrollable overflow-x:auto wrapper. overflow-x:hidden on html or body only cuts it off.',
   'text-clip': 'Let the box grow with its text (no fixed height or width), or truncate on purpose with text-overflow:ellipsis or line-clamp.',
@@ -59,7 +60,7 @@ const FIX = {
   logo: 'Serve the logo file from design/ byte-identical with no image optimizer: no resizing, re-encoding or inlining through a transform (for next/image, set unoptimized).',
   favicon: 'Serve the favicon from design/ as is and point link[rel=icon] at it. A file behind sign-in answers with the sign-in page instead: brand files must be reachable signed out, so exclude them from any auth matcher or proxy.',
   color: 'Use a palette color from DESIGN.md.',
-};
+}));
 
 const bounded = (promise, ms, what) => {
   let timer;
@@ -282,11 +283,12 @@ function scanPage({ tolerance, findingsMax, fontNodesMax, systemFonts, svgPathDa
   const findOverlaps = () => {
     const pairs = [];
     for (let i = 0; i < targets.length && pairs.length < findingsMax; i += 1) {
-      const a = targets[i];
+      const a = targets.at(i);
       // Sorted by top, so the first target starting below a ends the search: a long clean page costs
       // about n comparisons, not n squared.
-      for (let j = i + 1; j < targets.length && targets[j].top < a.bottom && pairs.length < findingsMax; j += 1) {
-        if (overlapping(a, targets[j])) pairs.push({ a: at(a.el), b: at(targets[j].el) });
+      for (let j = i + 1; j < targets.length && targets.at(j).top < a.bottom && pairs.length < findingsMax; j += 1) {
+        const b = targets.at(j);
+        if (overlapping(a, b)) pairs.push({ a: at(a.el), b: at(b.el) });
       }
     }
     return pairs;
@@ -361,7 +363,7 @@ function scanPage({ tolerance, findingsMax, fontNodesMax, systemFonts, svgPathDa
     const [left, right] = [computedColor(a), computedColor(b)];
     if (left === null || right === null) return false;
     const [wanted, painted] = [pixel(left), pixel(right)];
-    return wanted.every((channel, i) => Math.abs(channel - painted[i]) <= COLOR_STEP_TOLERANCE);
+    return wanted.every((channel, i) => Math.abs(channel - painted.at(i)) <= COLOR_STEP_TOLERANCE);
   };
   const sameStack = (a, b) => a.split(',').map(norm).join() === b.split(',').map(norm).join();
   const rootStyle = getComputedStyle(html);
@@ -498,7 +500,7 @@ const settle = async (page, deadline) => {
 };
 
 const probe = async (out, chromium) => {
-  const input = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  const input = JSON.parse(fs.readFileSync(0, 'utf8'));
   const { baseUrl, routes, viewports, perRouteTimeoutMs, design } = input;
   const findingsMax = input.findingsMax ?? DEFAULT_FINDINGS_MAX;
   const origin = new URL(baseUrl).origin;
@@ -510,7 +512,7 @@ const probe = async (out, chromium) => {
     selector,
     rect,
     message,
-    fix: FIX[check],
+    fix: FIX.get(check),
     cause,
   });
   const logoHash = design?.logo?.sha256?.toLowerCase();
@@ -653,7 +655,7 @@ const probe = async (out, chromium) => {
         });
         await bounded(scanRoute(context, route, viewport, index === 0 ? design : null), perRouteTimeoutMs, 'route');
         checked = true;
-        out.viewportsChecked[viewport] = (out.viewportsChecked[viewport] ?? 0) + 1;
+        out.viewportsChecked.set(viewport, (out.viewportsChecked.get(viewport) ?? 0) + 1);
       } catch (error) {
         out.errors.push(`${route.path} at ${viewport}: ${error.message}`);
         if (error.wholeRoute) break;
@@ -680,11 +682,11 @@ const probe = async (out, chromium) => {
   out.findings = out.findings.sort((a, b) => rank(a) - rank(b)).slice(0, findingsMax);
 };
 
-const out = { findings: [], routesChecked: 0, viewportsChecked: {}, errors: [] };
+const out = { findings: [], routesChecked: 0, viewportsChecked: new Map(), errors: [] };
 try {
   await probe(out, createRequire(import.meta.url)('playwright').chromium);
 } catch (error) {
   out.errors.push(`probe failed: ${error.message}`);
 }
-console.log(JSON.stringify(out));
+console.log(JSON.stringify({ ...out, viewportsChecked: Object.fromEntries(out.viewportsChecked) }));
 process.exit(0); // a browser that outlived its close timeout would otherwise hold the process open

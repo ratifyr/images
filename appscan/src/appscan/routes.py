@@ -36,7 +36,13 @@ _BRACE_SEGMENT_RE = re.compile(r"\{[^{}/]*\}")
 # '?'/'#'. The rest is the query and fragment.
 _PATH_RE = re.compile(r"(?:\{[^}]*\}|(?<=/):[A-Za-z0-9_]+\?(?=/|$)|[^?#])*")
 _OPTIONAL_RE = re.compile(r"\{[^}*]*\?\}|:[a-z0-9_]+\?")
-_CATCH_ALL_RE = re.compile(r"\[\[?\.\.\.[^\]]+\]\]?|\{\*\*?[^}*]+\}|\{[^}:]+:path\}|<path:[^>]+>")
+# One alternative per line: the four spellings of a catch-all segment.
+_CATCH_ALL_RE = re.compile("|".join((
+    r"\[\[?\.\.\.[^\]]+\]\]?",  # Next.js [...x] and [[...x]]
+    r"\{\*\*?[^}*]+\}",  # ASP.NET {*x} and {**x}
+    r"\{[^}:]+:path\}",  # FastAPI / Starlette {x:path}
+    r"<path:[^>]+>",  # Flask <path:x>
+)))
 _STAR_RE = re.compile(r"\*[a-z0-9_]*")
 _PARAM_RE = re.compile(r"\[[^\]]+\]|\{[^}]+\}|<[^>]+>|:.+")
 
