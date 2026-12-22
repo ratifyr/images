@@ -2,7 +2,7 @@
 ratifyr's gates/prod_routes.py, gates/auth_gate.py and e2e_nodes' production route check).
 
 `probe_batch` sends many HTTP probes, one curl per probe, each an argument list (no shell): `-q` stays curl's
-first argument (it alone stops curl reading a .curlrc), and curl prints one `status final_url` line. A
+first argument (it alone stops curl reading a .curlrc), and curl prints one `status final_url content_type` line. A
 credential, when given, is a header FILE in a 0700 temp directory (`-H @file`), so its value is in no
 process's argv. The whole batch shares ONE budget (AIDW_ROUTE_PROBE_BATCH_SECONDS): an app that hangs every
 route costs that budget, the answers before it ran out survive, and a probe it cut off reads 0.
@@ -16,8 +16,9 @@ Signed-out probe (`check_auth`), classification is allowlist-of-proof, not block
   * any route: a 5xx, no answer, or a redirect chain that ended locally (a loop) = ERROR.
   * allowlisted anonymous route: PASS on locally-served 2xx; a redirect to the IdP is a VIOLATION.
   * the auth plumbing (routes.AUTH_PLUMBING_ROUTES) is never probed.
-  * SPA dev servers serve 200 + index.html for EVERY path: detected via a catch-all probe, after which HTML-200
-    on a page route is NOT-APPLICABLE and only API routes carry the verdict.
+  * SPA dev servers serve 200 + index.html for EVERY path: detected via a catch-all probe that answers an HTML
+    200, after which an HTML 200 on the UI origin is NOT-APPLICABLE and only API routes carry the verdict. Any
+    other 2xx there (an API handler's JSON behind the SPA fallback) is still a VIOLATION.
 A pass needs evidence: at least one route proven protected.
 
 Production route check (`check_prod_routes`, `verdicts`): generic rules, no framework knowledge:
@@ -110,34 +111,44 @@ def _encoded(url: str) -> str:
 
 def _curl(method: str, url: str, *, timeout: int, header_file: str | None, ca_bundle: str | None) -> list[str]:
     """One probe's curl: `-q` first, redirects followed (at most 5), the CA and the credential header file when
-    given, `-X` for any method but GET, and only `status final_url` printed."""
+    given, `-X` for any method but GET, and only `status final_url content_type` printed (the URL is encoded, so
+    it holds no space; the content type may)."""
     return ["curl", "-q", "-s", "-L", "--max-redirs", "5", *(["--cacert", ca_bundle] if ca_bundle else []),
             *(["-H", f"@{header_file}"] if header_file else []), "--max-time", str(timeout),
             *([] if method == "GET" else ["-X", method]), "-o", "/dev/null",
-            "-w", "%{http_code} %{url_effective}", "--url", url]
+            "-w", "%{http_code} %{url_effective} %{content_type}", "--url", url]
 
 
-def _answer(stdout: str, url: str) -> tuple[int, str]:
-    """(status, final_url) from curl's one line; 0 with the probe's own URL when it printed none."""
-    parts = (stdout or "").strip().split(None, 1)
+# One probe's answer: (status, final_url, content_type); content_type is "" when the response named none.
+Answer = tuple[int, str, str]
+
+
+def _answer(stdout: str, url: str) -> Answer:
+    """(status, final_url, content_type) from curl's one line; 0 with the probe's own URL when it printed none."""
+    parts = (stdout or "").strip().split(None, 2)
     try:
         status = int(parts[0]) if parts else 0
     except ValueError:
         status = 0
-    return status, parts[1].strip() if len(parts) > 1 else url
+    return status, parts[1].strip() if len(parts) > 1 else url, parts[2].strip() if len(parts) > 2 else ""
+
+
+def _is_html(content_type: str) -> bool:
+    """Whether a response's Content-Type is an HTML page (parameters such as charset ignored)."""
+    return content_type.split(";", 1)[0].strip().lower() == "text/html"
 
 
 def _run(run: Runner, probes: list[tuple[str, str]], *, timeout: int, header_file: str | None,
-         ca_bundle: str | None) -> list[tuple[int, str]]:
-    """(status, final_url) per probe, in order, one curl each, all within ONE budget
+         ca_bundle: str | None) -> list[Answer]:
+    """(status, final_url, content_type) per probe, in order, one curl each, all within ONE budget
     (AIDW_ROUTE_PROBE_BATCH_SECONDS): a curl still running when it ends is killed, and a probe it never
     reached reads 0 with its own URL. Raises RuntimeError when curl cannot start: the batch never ran."""
     end = time.monotonic() + settings.AIDW_ROUTE_PROBE_BATCH_SECONDS
-    out: list[tuple[int, str]] = []
+    out: list[Answer] = []
     for method, url in probes:
         left = end - time.monotonic()
         if left <= 0:
-            out.append((0, url))
+            out.append((0, url, ""))
             continue
         try:
             ran = run(_curl(method, url, timeout=timeout, header_file=header_file, ca_bundle=ca_bundle), timeout=left)
@@ -148,8 +159,9 @@ def _run(run: Runner, probes: list[tuple[str, str]], *, timeout: int, header_fil
 
 
 def probe_batch(run: Runner, probes: list[tuple[str, str]], *, timeout: int, header_file: str | None = None,
-                ca_bundle: str | None = None, retry: bool = False) -> list[tuple[int, str]]:
-    """(status, final_url) for each (method, url) probe, in order, following redirects; 0 = no answer. One
+                ca_bundle: str | None = None, retry: bool = False) -> list[Answer]:
+    """(status, final_url, content_type) for each (method, url) probe, in order, following redirects; 0 = no
+    answer. One
     budget; with `retry`, ONE re-probe of the unanswered ones under a second budget (a development server
     compiling a page on its first hit answers the second time -- a production server compiles nothing, so its
     check never retries). Raises RuntimeError when curl cannot start -- a platform fault, never an app's
@@ -158,7 +170,7 @@ def probe_batch(run: Runner, probes: list[tuple[str, str]], *, timeout: int, hea
         return []
     probes = [(method.upper(), _encoded(url)) for method, url in probes]
     out = _run(run, probes, timeout=timeout, header_file=header_file, ca_bundle=ca_bundle)
-    again = [i for i, (status, _) in enumerate(out) if status == 0] if retry else []
+    again = [i for i, (status, _, _) in enumerate(out) if status == 0] if retry else []
     if again:
         retried = _run(run, [probes[i] for i in again], timeout=timeout, header_file=header_file, ca_bundle=ca_bundle)
         for i, answer in zip(again, retried):
@@ -248,14 +260,15 @@ def _violation_line(v: dict[str, Any]) -> str:
     return f"{v['route']} answered {v['status']} unauthenticated (must demand sign-in)"
 
 
-def _probe_verdicts(probes: list[tuple[str, str, str, bool, str]], answers: list[tuple[int, str]], base: str,
+def _probe_verdicts(probes: list[tuple[str, str, str, bool, str]], answers: list[Answer], base: str,
                     spa_shell: bool, idp_port: int | None) -> list[dict[str, Any]]:
-    """One verdict row per probe, in probe order. The SPA-shell excuse covers the UI origin only; a service is
-    never an SPA shell, so its 200 is a real unprotected API."""
+    """One verdict row per probe, in probe order. The SPA-shell excuse covers an HTML answer on the UI origin
+    only: a service is never an SPA shell, and a non-HTML 2xx on the UI origin (an API handler behind the SPA
+    fallback) is a real unprotected endpoint."""
     verdicts: list[dict[str, Any]] = []
-    for (label, url, method, allowlisted, origin), (status, final_url) in zip(probes, answers):
-        verdict = classify_response(status, final_url, allowlisted=allowlisted,
-                                    spa_shell=spa_shell and url.startswith(base + "/"), idp_port=idp_port)
+    for (label, url, method, allowlisted, origin), (status, final_url, content_type) in zip(probes, answers):
+        shell = spa_shell and url.startswith(base + "/") and _is_html(content_type)
+        verdict = classify_response(status, final_url, allowlisted=allowlisted, spa_shell=shell, idp_port=idp_port)
         verdicts.append({
             "route": label, "url": url, "method": method, "status": status, "final_url": final_url,
             "allowlisted": allowlisted, "verdict": verdict, "origin": origin,
@@ -323,10 +336,10 @@ def check_auth(run: Runner, scan_id: str, *, base: str, routes: list[str], api_r
             "verdicts": [], "passed": False, "probe_error": True,
             "feedback": "the signed-out probe could not run: " + redaction.mask_known(str(exc), redaction.secrets_for(scan_id)),
         }
-    catchall_status, catchall_final = answers[0]
-    # A catch-all 200 answered locally = SPA shell. A catch-all that redirected to the IdP is server-side auth
-    # over everything -- NOT an SPA shell.
-    spa_shell = 200 <= catchall_status < 300 and not _left_app(catchall_final, idp_port)
+    catchall_status, catchall_final, catchall_type = answers[0]
+    # A catch-all HTML 200 answered locally = SPA shell. A catch-all that redirected to the IdP is server-side auth
+    # over everything, and a non-HTML catch-all 200 is no page shell -- NOT an SPA shell.
+    spa_shell = 200 <= catchall_status < 300 and not _left_app(catchall_final, idp_port) and _is_html(catchall_type)
     verdicts = _probe_verdicts(probes, answers[1:], base, spa_shell, idp_port)
     passed, feedback = _auth_feedback(verdicts, spa_shell, dropped, max_probes)
     return {"spa_shell": spa_shell, "probed": len(verdicts), "dropped_over_cap": dropped,
@@ -463,9 +476,10 @@ def _write_header(home: str, index: int, credential: dict[str, Any] | None) -> s
 
 
 def _probe_prod_routes(run: Runner, targets: list[dict[str, Any]], pairs: list[tuple[int, dict[str, str]]], *,
-                       home: str, timeout: int, ca_bundle: str | None) -> dict[tuple[int, str], tuple[int, str]]:
-    """{(target index, path): (status, final url)} for every (target, seed) pair, one batch per target."""
-    answers: dict[tuple[int, str], tuple[int, str]] = {}
+                       home: str, timeout: int, ca_bundle: str | None) -> dict[tuple[int, str], Answer]:
+    """{(target index, path): (status, final url, content type)} for every (target, seed) pair, one batch per
+    target."""
+    answers: dict[tuple[int, str], Answer] = {}
     for index, target in enumerate(targets):
         mine = [seed for i, seed in pairs if i == index]
         if not mine:
@@ -478,11 +492,11 @@ def _probe_prod_routes(run: Runner, targets: list[dict[str, Any]], pairs: list[t
 
 
 def _prod_route_rows(scan_id: str, targets: list[dict[str, Any]], pairs: list[tuple[int, dict[str, str]]],
-                     answers: dict[tuple[int, str], tuple[int, str]]) -> list[dict[str, Any]]:
+                     answers: dict[tuple[int, str], Answer]) -> list[dict[str, Any]]:
     """One row per probed pair, the final URL masked and stripped of its query and fragment."""
     rows = []
     for index, seed in pairs:
-        status, final = answers[(index, seed["path"])]
+        status, final, _ = answers[(index, seed["path"])]
         parts = urlsplit(final)
         rows.append({
             "origin": targets[index]["base_url"], "tier": targets[index]["tier"], "path": seed["path"],
@@ -565,7 +579,7 @@ def _demo_probe_batch() -> None:
     """probe_batch: one curl per probe (an argv, no shell), one `status final` back each, in order; a probe
     with no answer reads 0; unanswered probes are re-probed once with `retry`; one budget for the batch."""
     queues = {
-        "GET http://127.0.0.1:3000/": ["200 http://127.0.0.1:3000/"],
+        "GET http://127.0.0.1:3000/": ["200 http://127.0.0.1:3000/ text/html; charset=utf-8"],
         "POST http://127.0.0.1:5000/api/notes": ["401 http://127.0.0.1:5000/api/notes"],
         "GET http://127.0.0.1:3000/slow": ["000 http://127.0.0.1:3000/slow", "200 http://127.0.0.1:3000/slow"],
         "GET http://127.0.0.1:3000/a%20b": ["404 http://127.0.0.1:3000/a%20b"],
@@ -575,14 +589,14 @@ def _demo_probe_batch() -> None:
                               ("GET", "http://127.0.0.1:3000/slow"), ("GET", "http://127.0.0.1:3000/a b"),
                               ("GET", "http://127.0.0.1:3000/gone")],
                       timeout=15, ca_bundle="/home/u/ca b.pem", retry=True)
-    assert got == [(200, "http://127.0.0.1:3000/"), (401, "http://127.0.0.1:5000/api/notes"),
-                   (200, "http://127.0.0.1:3000/slow"), (404, "http://127.0.0.1:3000/a%20b"),
-                   (0, "http://127.0.0.1:3000/gone")], got
+    assert got == [(200, "http://127.0.0.1:3000/", "text/html; charset=utf-8"), (401, "http://127.0.0.1:5000/api/notes", ""),
+                   (200, "http://127.0.0.1:3000/slow", ""), (404, "http://127.0.0.1:3000/a%20b", ""),
+                   (0, "http://127.0.0.1:3000/gone", "")], got
     assert [c["url"] for c in batch.calls[5:]] == ["http://127.0.0.1:3000/slow", "http://127.0.0.1:3000/gone"], "the retry"
     first = batch.calls[0]["argv"]
     assert first[:2] == ["curl", "-q"] and first[-2:] == ["--url", "http://127.0.0.1:3000/"], "-q is curl's FIRST argument"
     assert _arg(first, "--max-time") == "15" and _arg(first, "--cacert") == "/home/u/ca b.pem" and "-H" not in first, first
-    assert _arg(first, "-w") == "%{http_code} %{url_effective}" and "-X" not in first and _arg(first, "--max-redirs") == "5"
+    assert _arg(first, "-w") == "%{http_code} %{url_effective} %{content_type}" and "-X" not in first and _arg(first, "--max-redirs") == "5"
     assert _arg(batch.calls[1]["argv"], "-X") == "POST"
     assert all(0 < (c["timeout"] or 0) <= settings.AIDW_ROUTE_PROBE_BATCH_SECONDS for c in batch.calls), "the budget bounds each"
     _demo_probe_budget()
@@ -604,10 +618,10 @@ def _demo_probe_budget() -> None:
     with mock.patch.object(time, "monotonic", lambda: clock[0]), \
             mock.patch.dict(os.environ, {"AIDW_ROUTE_PROBE_BATCH_SECONDS": "300"}):
         cut = probe_batch(slow, [("GET", "http://h/a"), ("GET", "http://h/b"), ("GET", "http://h/c")], timeout=15)
-    assert cut == [(200, "http://h/a"), (200, "http://h/b"), (0, "http://h/c")], "past the budget: 0, never run"
+    assert cut == [(200, "http://h/a", ""), (200, "http://h/b", ""), (0, "http://h/c", "")], "past the budget: 0, never run"
     assert slow.timeouts == [300, 100], slow.timeouts  # type: ignore[attr-defined]
     once = _Batch(lambda _m, _u: None)
-    assert probe_batch(once, [("GET", "http://127.0.0.1:3000/gone")], timeout=15) == [(0, "http://127.0.0.1:3000/gone")]
+    assert probe_batch(once, [("GET", "http://127.0.0.1:3000/gone")], timeout=15) == [(0, "http://127.0.0.1:3000/gone", "")]
     assert len(once.calls) == 1, "without retry (a production server): one curl"
     try:
         probe_batch(_Batch(None, dead=True), [("GET", "http://127.0.0.1:3000/")], timeout=15)
@@ -620,7 +634,9 @@ def _demo_probe_budget() -> None:
 
 def _demo_local_hosts() -> None:
     """An unreadable answer reads 0; loopback names are local, host.docker.internal and look-alikes are not."""
-    assert _answer("garbage", "http://u") == (0, "http://u") and _answer("", "http://u") == (0, "http://u")
+    assert _answer("garbage", "http://u") == (0, "http://u", "") and _answer("", "http://u") == (0, "http://u", "")
+    assert _answer("200 http://u/x application/json; charset=utf-8", "http://u") == (200, "http://u/x", "application/json; charset=utf-8")
+    assert _is_html("text/html") and _is_html(" Text/HTML ; charset=utf-8") and not _is_html("application/json") and not _is_html("")
     assert is_local_host("127.0.0.2") and is_local_host("::1") and is_local_host("localhost")
     assert not is_local_host("host.docker.internal") and not is_local_host("10.0.0.1") and not is_local_host("localhost.evil.com")
 
@@ -664,7 +680,7 @@ def _demo_check_auth_exec() -> None:
     check_auth(every, "t", base="http://localhost:3000/", routes=["/"], api_routes=[], service_urls=[], anonymous_routes=[])
     assert "--cacert" not in every.calls[-1]["argv"]
     assert every.calls[1]["url"] == "http://localhost:3000/", "a trailing slash on base"
-    spa = check_auth(_Batch(lambda _m, _u: "200 http://127.0.0.1:3000/"), "t", base="http://localhost:3000",
+    spa = check_auth(_Batch(lambda _m, _u: "200 http://127.0.0.1:3000/ text/html; charset=utf-8"), "t", base="http://localhost:3000",
                      routes=["/", "/signin"], api_routes=["/api/orders"], service_urls=["http://127.0.0.1:5000"],
                      anonymous_routes=[], ca_bundle="/b.pem")
     by_url = {v["url"]: v["verdict"] for v in spa["verdicts"]}
@@ -674,6 +690,25 @@ def _demo_check_auth_exec() -> None:
     assert {v["url"]: v["origin"] for v in spa["verdicts"]} == {
         "http://localhost:3000/api/orders": "api", "http://127.0.0.1:5000/api/orders": "api", "http://localhost:3000/": "ui"}
     assert "AIDW_" not in spa["feedback"]
+    _demo_check_auth_spa_api()
+
+
+def _demo_check_auth_spa_api() -> None:
+    """Behind an SPA shell, only an HTML 200 on the UI origin is excused: an API handler's JSON 200 there is a
+    violation (no service needed to catch it), and a catch-all that answers JSON is no SPA shell."""
+    def mixed(_method: str, url: str) -> str:
+        """The SPA fallback's HTML for every page; JSON from the API handler on the same origin."""
+        kind = "application/json" if "/api/" in url else "text/html; charset=utf-8"
+        return f"200 {url} {kind}"
+    same_origin = check_auth(_Batch(mixed), "t", base="http://localhost:3000", routes=["/orders"],
+                             api_routes=["/api/orders"], service_urls=[], anonymous_routes=[])
+    by_url = {v["url"]: v["verdict"] for v in same_origin["verdicts"]}
+    assert same_origin["spa_shell"] and not same_origin["passed"], same_origin
+    assert by_url == {"http://localhost:3000/api/orders": "violation", "http://localhost:3000/orders": "not_applicable"}, by_url
+    assert "/api/orders answered 200 unauthenticated" in same_origin["feedback"]
+    json_catchall = check_auth(_Batch(lambda _m, u: f"200 {u} application/json"), "t", base="http://localhost:3000",
+                               routes=["/orders"], api_routes=[], service_urls=[], anonymous_routes=[])
+    assert not json_catchall["spa_shell"] and json_catchall["verdicts"][0]["verdict"] == "violation", json_catchall
 
 
 def _demo_check_auth_plumbing() -> None:
@@ -713,7 +748,7 @@ def _demo_check_auth_evidence() -> None:
     """A pass needs a route proven protected; an error fails; the development boot retries once."""
     lost = _demo_check("404 http://127.0.0.1:3000/x")
     assert not lost["passed"] and "no route was proven protected" in lost["feedback"]
-    shell = _demo_check("200 http://127.0.0.1:3000/")
+    shell = _demo_check("200 http://127.0.0.1:3000/ text/html")
     assert shell["spa_shell"] and not shell["passed"] and "no route was proven protected" in shell["feedback"]
     guarded = _demo_check("401 http://127.0.0.1:3000/x")
     assert guarded["passed"] and guarded["feedback"] == "auth enforcement verified on 2 probe(s)", guarded["feedback"]
