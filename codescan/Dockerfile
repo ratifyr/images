@@ -23,6 +23,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY tools.lock.json /lock.json
 COPY scripts/fetch.sh /fetch.sh
 RUN /fetch.sh "$TARGETARCH" gitleaks scc osv-scanner
+# gitleaks' own default rules, copied out of the binary, without the allowlist entries that skip vendored code
+COPY codescan/src/codescan/gitleaks_base.py /gitleaks_base.py
+RUN python3 /gitleaks_base.py /out/opt/ratifyr/tools/gitleaks/bin/gitleaks > /out/opt/ratifyr/tools/gitleaks/base.toml
 
 # ---- osv-scanner offline databases: one seed lockfile per ecosystem in scope (npm, NuGet, PyPI), as the
 # agent sandbox does -- osv-scanner downloads a database only for an ecosystem it finds a lockfile for ----

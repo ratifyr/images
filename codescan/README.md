@@ -58,7 +58,9 @@ merely holds `HEAD`, `objects/` and `refs/` (paths any commit can carry) is neve
 so the scanned code cannot pick its own file set. A file the container may not read is skipped and counted.
 The secret scanner (gitleaks) reads every one of those files, vendored code and committed build output
 included, and a secret gates and counts wherever it is: a credential committed under `vendor/` or `dist/` is
-as live as one in the application. The other scanners read the application's files only: nothing under a
+as live as one in the application. Its rules are gitleaks' own, without the default allowlist entries that skip
+`node_modules`, `vendor/github.com` and other vendored folders; it still skips binary files and hash-only files
+(lockfiles, `go.sum`). The other scanners read the application's files only: nothing under a
 root-level non-application folder (`node_modules`, `vendor`, `bin`, `obj`, `dist`, `build`, `out`,
 `coverage`, ...) or a nested one the `.gitignore` files name.
 

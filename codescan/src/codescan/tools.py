@@ -142,7 +142,7 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "gitleaks", "MIT", True,
-        _build_gitleaks_command(names=_ROOT_EXCLUDED),
+        _build_gitleaks_command(),
         "agent-work/gitleaks.json", partial(parse_gitleaks, every_path=True), f"{_bin('gitleaks')} version",
         empty_output_ok=True,
     ),

@@ -241,18 +241,19 @@ def _resolved_tree_checks(tmp: Path) -> list[str]:
     """gitleaks reads every file the project would commit, vendored code and build output included, and the
     secret gates there; the other scanners count only the application's files. --resolved-tree (ratifyr's
     box: the tree already is the commit's files) adds the files committed past a .gitignore; without it the
-    walk leaves them out."""
+    walk leaves them out. gitleaks' own default allowlist would skip node_modules and vendor/github.com, and an
+    unanchored agent-work exclusion a nested src/agent-work/ (gitleaks_base.py)."""
     from .scan import BoxMode, scan
     from .smoke import _fake_token
 
     tree = tmp / "resolved"
+    shared = ["node_modules/x/index.js", "src/agent-work/k.js", "vendor/github.com/x/y.go", "vendor/lib.js"]
     for name, text in (("app.py", "x = 1\n"), (".gitignore", "*.env\ndist/\n"), ("prod.env", f"GITHUB_TOKEN={_fake_token()}\n"),
-                       ("vendor/lib.js", f'module.exports = "{_fake_token()}";\n'),
-                       ("src/dist/cfg.js", f'module.exports = "{_fake_token()}";\n')):
+                       *((n, f'module.exports = "{_fake_token()}";\n') for n in [*shared, "src/dist/cfg.js"])):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text, encoding="utf-8")
     fails = []
-    for resolved, want, app in ((True, ["prod.env", "src/dist/cfg.js", "vendor/lib.js"], 2), (False, ["vendor/lib.js"], 1)):
+    for resolved, want, app in ((True, sorted([*shared, "prod.env", "src/dist/cfg.js"]), 3), (False, shared, 2)):
         result = scan(tree, tools=["gitleaks"], box=BoxMode(resolved_tree=resolved))
         got = sorted(f["file"] for f in result["raw_findings"] if f["tool"] == "gitleaks")
         gating = sorted(f["file"] for f in result["gating_findings"])

@@ -24,7 +24,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from . import design_static_checks, sast_parsers, settings
+from . import design_static_checks, gitleaks_base, sast_parsers, settings
 from .core import (
     _CVE_RE,
     _NON_APPLICATION_DIR_NAMES,
@@ -921,9 +921,19 @@ def _s07_gitleaks_config() -> None:
     # re.escape's `\-` is invalid inside a double-quoted TOML string (caught by an earlier adversarial
     # review of this exact code), which is exactly why these are single-quoted TOML literal strings.
     _parsed_gitleaks_config = tomllib.loads(_gitleaks_exclude_config())
-    assert _parsed_gitleaks_config["extend"]["useDefault"] is True
-    assert len(_parsed_gitleaks_config["allowlist"]["paths"]) == len(_NON_APPLICATION_DIR_NAMES)
+    # The binary's own rules without the allowlist entries that skip vendored code (gitleaks_base.py), never
+    # useDefault; only the root agent-work/ (the scan's output dir) is skipped, a nested one is application code.
+    _base = _parsed_gitleaks_config["extend"]["path"]
+    assert "useDefault" not in _parsed_gitleaks_config["extend"] and _base == "/opt/ratifyr/tools/gitleaks/base.toml", _base
+    assert _parsed_gitleaks_config["allowlist"]["paths"] == ["^agent\\-work/"], _parsed_gitleaks_config["allowlist"]
+    assert re.search(_parsed_gitleaks_config["allowlist"]["paths"][0], "agent-work/gitleaks.json")
+    assert not re.search(_parsed_gitleaks_config["allowlist"]["paths"][0], "src/agent-work/k.js")
     assert "changeme" in _parsed_gitleaks_config["allowlist"]["stopwords"]
+    gitleaks_base._demo()
+    if Path(_base).is_file():  # in the image: the shipped file is the pinned binary's config, cut by KEEP
+        _shipped = Path(_base).read_text(encoding="utf-8")
+        assert _shipped == gitleaks_base.base_config(Path(_bin("gitleaks")).read_bytes())
+        assert tomllib.loads(_shipped)["allowlist"]["paths"] == list(gitleaks_base.KEEP)
 
     # Org-configured extras: stopwords appended as literal substrings (no escaping), allow-paths
     # appended UNESCAPED (they're meant to already be regex) -- a second adversarial review of
@@ -935,7 +945,7 @@ def _s07_gitleaks_config() -> None:
     ))
     assert "e2e-smoke" in _with_extras["allowlist"]["stopwords"]
     assert "**/e2e/**" in _with_extras["allowlist"]["paths"], _with_extras["allowlist"]["paths"]
-    assert len(_with_extras["allowlist"]["paths"]) == len(_NON_APPLICATION_DIR_NAMES) + 1
+    assert len(_with_extras["allowlist"]["paths"]) == 2
     # (ratifyr's `_build_gitleaks_command() == TOOLS_BY_NAME["gitleaks"].command` reads its own table.)
     # Parse it the way sh will: `sh -c <inner>`, and inside <inner> the word after `&&` must be the
     # gitleaks binary itself. A triple-quoted f-string once swallowed the "..." "..." concatenation
@@ -1466,7 +1476,7 @@ def _s12_box_mode() -> None:
     assert sbom_text == '{"bomFormat": "CycloneDX"}'
     _config = tomllib.loads(shlex.split(shlex.split(commands["gitleaks"])[2])[2])  # sh -c 'printf %s <config> > ...'
     assert {"e2e-smoke", "demo-key"} <= set(_config["allowlist"]["stopwords"]) and "**/e2e/**" in _config["allowlist"]["paths"]
-    assert commands["gitleaks"] == _build_gitleaks_command(("e2e-smoke", "demo-key"), ("**/e2e/**",), names=("agent-work",))
+    assert commands["gitleaks"] == _build_gitleaks_command(("e2e-smoke", "demo-key"), ("**/e2e/**",))
     _platform = shlex.split(commands["semgrep-platform"])
     assert _platform[:3] == ["cd", full_dir, "&&"] and _platform[-4:] == ["--sarif", "--output", _platform[-2], "."]
     assert _platform[-2].endswith("/agent-work/semgrep-platform.sarif")

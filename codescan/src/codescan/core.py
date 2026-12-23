@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import math
+import posixpath
 import re
 import shlex
 from collections import Counter
@@ -1985,8 +1986,9 @@ _ROOT_EXCLUDED: tuple[str, ...] = ("agent-work",)
 
 # gitleaks has no CLI exclude flag at all (verified against its own pinned v8.30.1 source) -- its
 # only mechanism is a --config TOML file's global [allowlist] block (paths/stopwords, verified
-# directly against that tag's own shipped default config). [extend] useDefault=true MERGES with
-# (never replaces) gitleaks' built-in ruleset.
+# directly against that tag's own shipped default config). The config extends gitleaks_base.py's
+# base.toml (the binary's own default rules without the path entries that skip vendored code; owner
+# decision 2026-12-23), never useDefault, whose allowlist would skip node_modules and vendor/.
 #
 # TOML LITERAL strings (single-quoted), not basic (double-quoted): a basic string only allows the
 # TOML spec's own fixed escape set (\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX) -- re.escape's `\-`
@@ -2000,12 +2002,9 @@ _ROOT_EXCLUDED: tuple[str, ...] = ("agent-work",)
 # (`'''...'''` for its own regex-bearing entries). Parsed with tomllib in this module's own
 # self-check below, not just eyeballed.
 def _gitleaks_allowlist_paths(names: Sequence[str]) -> str:
-    """Directory names as gitleaks TOML path patterns (literal strings matching the directory at any depth),
-    comma-joined."""
-    return ", ".join(f"'(^|/){re.escape(n)}/'" for n in names)
-
-
-_GITLEAKS_ALLOWLIST_PATHS = _gitleaks_allowlist_paths(_NON_APPLICATION_DIR_NAMES)
+    """Top-level directory names as gitleaks TOML path patterns (literal strings), comma-joined. Anchored: a
+    nested agent-work/ is application code (spec §5.1), and gitleaks reports paths relative to the scan root."""
+    return ", ".join(f"'^{re.escape(n)}/'" for n in names)
 
 
 # Generic, stack-agnostic placeholder-secret tokens -- broadly true regardless of which of this
@@ -2017,15 +2016,12 @@ _GITLEAKS_STOPWORDS = ", ".join(
 )
 
 
-def _gitleaks_exclude_config(
-    extra_stopwords: Sequence[str] = (), extra_allow_paths: Sequence[str] = (),
-    *, names: Sequence[str] = _NON_APPLICATION_DIR_NAMES,
-) -> str:
+def _gitleaks_exclude_config(extra_stopwords: Sequence[str] = (), extra_allow_paths: Sequence[str] = ()) -> str:
     """Builds gitleaks' --config TOML: the fixed base allowlist above, plus any org-configured
     extras (org_settings.py's gitleaks_extra_stopwords/gitleaks_extra_allow_paths, threaded in by
     org_gitleaks_allowlist() below). Extra stopwords get the SAME no-escaping treatment as
     _GITLEAKS_STOPWORDS (literal substrings, not regex) -- they're appended as-is. Extra
-    allow-paths are appended UNESCAPED, unlike _GITLEAKS_ALLOWLIST_PATHS's `re.escape(n)` above:
+    allow-paths are appended UNESCAPED, unlike _gitleaks_allowlist_paths' `re.escape(n)` above:
     that escaping is specific to turning a plain directory NAME into a regex-safe literal
     fragment, not a general "how we handle path patterns" convention -- an org's own allow-path
     (e.g. "**/e2e/**") is meant to already BE a regex, and re.escape-ing it would silently turn a
@@ -2033,30 +2029,28 @@ def _gitleaks_exclude_config(
     any extra containing a literal single quote before it reaches here (org_settings.py's
     set_gitleaks_allowlist already does) -- see the TOML-literal-string comment above this
     function for why that one character is the only thing that can corrupt this."""
-    base_paths = _gitleaks_allowlist_paths(names)
+    base_paths = _gitleaks_allowlist_paths(_ROOT_EXCLUDED)
     paths = ", ".join((base_paths, *(f"'{p}'" for p in extra_allow_paths))) if extra_allow_paths else base_paths
     stopwords = ", ".join((_GITLEAKS_STOPWORDS, *(f"'{w}'" for w in extra_stopwords))) if extra_stopwords else _GITLEAKS_STOPWORDS
+    base = posixpath.join(posixpath.dirname(posixpath.dirname(_bin("gitleaks"))), "base.toml")
     return (
-        "[extend]\nuseDefault = true\n\n"
+        f"[extend]\npath = '{base}'\n\n"
         f"[allowlist]\npaths = [{paths}]\nstopwords = [{stopwords}]\n"
     )
 
 
-def _build_gitleaks_command(
-    extra_stopwords: Sequence[str] = (), extra_allow_paths: Sequence[str] = (),
-    *, names: Sequence[str] = _NON_APPLICATION_DIR_NAMES,
-) -> str:
+def _build_gitleaks_command(extra_stopwords: Sequence[str] = (), extra_allow_paths: Sequence[str] = ()) -> str:
     """The gitleaks ToolSpec's own `command` (see that ToolSpec's own comment for the `dir` vs
     deprecated `detect` history and the nested-`sh -c` shell-grammar fix). Extracted into a
     function -- rather than a static f-string -- so run_repo_scan can rebuild it per-scan with an
     org's own extra allowlist entries merged in; called with no arguments, this returns exactly
-    today's command, byte-for-byte. `names`: root mode passes _ROOT_EXCLUDED.
+    today's command, byte-for-byte.
 
     --ignore-gitleaks-allow: an inline `gitleaks:allow` comment never hides a secret (verified at the
     8.30.1 pin: 0 -> 1 finding, exit 0). `-i /dev/null` does NOT stop 8.30.1 loading <source>/.gitleaksignore
     (cmd/root.go always does): only Code Health's extraction is safe from one, because it deletes the file.
     `--config` already outranks a repo .gitleaks.toml (gitleaks' own precedence order)."""
-    config = _gitleaks_exclude_config(extra_stopwords, extra_allow_paths, names=names)
+    config = _gitleaks_exclude_config(extra_stopwords, extra_allow_paths)
     # Plain implicit concatenation of ordinary literals -- NOT one triple-quoted string: inside
     # '''...''' the quote marks, line break and indentation between the pieces are literal text, which
     # handed sh a command named newline+spaces+"gitleaks" (exit 127, see _demo).

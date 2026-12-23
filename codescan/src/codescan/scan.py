@@ -484,7 +484,7 @@ def _box_mode_specs(selected: Sequence[ToolSpec], root: Path, box: BoxMode) -> l
     mode builds it), semgrep-platform over box.platform_tree when given, writing its SARIF under `root`."""
     rebuilt: dict[str, str] = {}
     if box.gitleaks_stopwords or box.gitleaks_allow_paths:
-        rebuilt["gitleaks"] = _build_gitleaks_command(box.gitleaks_stopwords, box.gitleaks_allow_paths, names=_ROOT_EXCLUDED)
+        rebuilt["gitleaks"] = _build_gitleaks_command(box.gitleaks_stopwords, box.gitleaks_allow_paths)
     if box.platform_tree is not None:
         rebuilt["semgrep-platform"] = _build_semgrep_platform_command(str(root), str(box.platform_tree))
     return [replace(s, command=rebuilt[s.name]) if s.name in rebuilt else s for s in selected]
