@@ -32,7 +32,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -42,8 +42,10 @@ from ratifyr_report import redaction
 from ratifyr_report.sarif import make_finding_key
 from ratifyr_report.scores import MEASURED
 
+from ratifyr_report.severity import SEVERITY_ORDER
+
 from . import input as scan_input
-from . import lighthouse, probe, rows, settings, ui_probe, zap, zap_report
+from . import evidence, lighthouse, probe, rows, settings, ui_probe, zap, zap_report
 from . import runner as runners
 from .probe import Runner
 from .report import VERSION
@@ -518,12 +520,72 @@ def _result(s: Scan, checks: dict[str, Any], records: dict[str, Any], now: datet
     category = rows.app_scan_category(result, weights)
     result["summary"] = {
         "gating": sum(1 for f in result["findings"] if f["gating"]),
-        "degraded": [c for c, e in checks.items() if e["status"] in ("failed", "timed_out")],
+        "degraded": _degraded(checks),
         "score": category["score"],
         "legs": {r["key"]: r["score"] if r["status"] == MEASURED else None for r in category["rows"]},
         "weights": weights,
     }
     return result
+
+
+def _degraded(checks: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """The checks that failed or timed out: the result is incomplete."""
+    return [c for c, e in checks.items() if e["status"] in ("failed", "timed_out")]
+
+
+# The fields appscan fills from its own closed vocabularies, its settings or the input's route list: no request
+# or response value lands in one, so masking them protects nothing and only breaks the gates that read them (a
+# session cookie "High" turned every High ZAP alert's risk into <redacted>, and it stopped blocking).
+_CLOSED_KEYS = frozenset({"risk", "confidence", "severity", "verdict", "status", "boot", "tier", "method", "tool", "passes",
+                          "source", "rule_id", "finding_key", "id", "check", "route", "viewport", "degraded",
+                          "unchecked_tiers", "appscan_version", "generated_at"})
+# The values each field a gate reads may hold. Any other value fails its check closed (mask_result).
+_VOCABULARY: dict[str, frozenset[str]] = {
+    "risk": frozenset(zap_report._RISK_RANK),
+    "verdict": frozenset(evidence.PROBE_VERDICTS) | frozenset(evidence.ROUTE_VERDICTS),
+    "status": frozenset({"ok", "failed", "timed_out", "skipped", "not_applicable", "complete", "incomplete",
+                         *evidence.UI_PROBE_VERDICTS}),
+    "severity": frozenset({*SEVERITY_ORDER, "blocking", "advisory"}),
+}
+_RECORD_CHECKS = {"auth_check": "routes_signed_out", "prod_routes": "routes", "zap": "zap", "lighthouse": "lighthouse",
+                  "ui_probe": "ui"}
+
+
+def mask_result(result: Mapping[str, Any], values: Iterable[str]) -> dict[str, Any]:
+    """`result` with every one of `values` (the credentials, secret_values) masked in its free text, and its
+    closed fields (_CLOSED_KEYS) as they are. A field a gate reads (_VOCABULARY) holding any other value is
+    masked like free text and fails its check closed: status failed with the reason, the result degraded. The
+    one masking of a result: scan.run's, and ratifyr's of the result it receives."""
+    values = list(values)
+    unknown: dict[str, str] = {}  # check -> the first field that held a value outside its vocabulary
+
+    def walk(value: Any, key: str | None, check: str | None) -> Any:
+        """`value` masked; a field's key is its dict key, a list's items keep their list's key."""
+        if isinstance(value, dict):
+            return {k: walk(v, k, check) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v, key, check) for v in value]
+        if not isinstance(value, str):
+            return value
+        known = key not in _VOCABULARY or value in _VOCABULARY[key]
+        if not known and check:
+            unknown.setdefault(check, key or "")
+        return value if key in _CLOSED_KEYS and known else redaction.mask_known(value, values)
+
+    out: dict[str, Any] = {}
+    for key, value in result.items():
+        if key == "findings":
+            out[key] = [walk(f, None, f.get("tool")) for f in value]
+        elif key == "checks":
+            out[key] = {c: walk(e, None, c) for c, e in value.items()}
+        else:
+            out[key] = walk(value, key, _RECORD_CHECKS.get(key))
+    for check, key in unknown.items():
+        out["checks"][check] = {**out["checks"].get(check, {}), "status": "failed",
+                                "reason": f"the {check} result holds a {key} value outside its vocabulary, so no gate may read it"}
+    if unknown:
+        out["summary"] = {**out["summary"], "degraded": _degraded(out["checks"])}
+    return out
 
 
 def run(doc: Any, *, progress: Callable[[dict[str, Any]], None] | None = None, runner: Runner | None = None,
@@ -550,8 +612,7 @@ def run(doc: Any, *, progress: Callable[[dict[str, Any]], None] | None = None, r
             if progress:
                 progress({"event": "check", "check": check, "status": checks[check]["status"],
                           "duration_ms": checks[check]["duration_ms"]})
-        result = redaction.mask_value(_result(s, checks, records, now or datetime.now(timezone.utc)),
-                                      redaction.secrets_for(scan_id))
+        result = mask_result(_result(s, checks, records, now or datetime.now(timezone.utc)), redaction.secrets_for(scan_id))
         if progress:
             progress({"event": "done", "gating": result["summary"]["gating"], "score": result["summary"]["score"]})
         return dict(result)
@@ -917,8 +978,38 @@ def _demo_fenced_landing() -> None:
     assert fenced_paths == ["/notes/1", "/about"], ("an excluded landing is never opened", fenced_paths)
 
 
+def _demo_mask_result() -> None:
+    """mask_result: a credential that is a closed word ("High", "missing", "ediu" inside "Medium") leaves every
+    closed field as it was, so the records' gates read as before; a real secret in free text is masked; a value
+    outside a gate-read field's vocabulary fails its check closed. And run masks with it: a session cookie named
+    like a record status leaves the statuses alone."""
+    leak = "planted-evidence-aaaa"
+    alert = {"rule_id": "40012", "name": "Cross Site Scripting", "risk": "High", "confidence": "Medium", "instances": [
+        {"method": "GET", "url": f"http://127.0.0.1:3100/?s={leak}", "path": "/", "param": "s", "attack": "", "evidence": leak}]}
+    result: dict[str, Any] = {"checks": {c: {"status": "ok", "reason": "", "duration_ms": 1} for c in CHECKS},
+              "zap": {"status": "complete", "boot": "production", "alerts": [alert], "filtered": [], "reason": ""},
+              "prod_routes": {"status": "complete", "passed": False, "rows": [{"path": "/x", "status": 404, "verdict": "missing"}]},
+              "ui_probe": {"status": "failed", "blocking": [{"check": "overflow", "route": "/x", "severity": "blocking"}]},
+              "findings": [{"tool": "zap", "rule_id": "40012", "severity": "high", "title": "Cross Site Scripting", "gating": True}],
+              "summary": {"gating": 1, "degraded": []}}
+    masked = mask_result(result, ["High", "missing", "ediu", "blocking", leak])
+    assert masked["zap"]["alerts"][0]["risk"] == "High" and zap_report.blocking(masked["zap"]), masked["zap"]
+    assert masked["zap"]["alerts"][0]["confidence"] == "Medium" and masked["findings"][0]["severity"] == "high"
+    assert [r["verdict"] for r in masked["prod_routes"]["rows"] if r["verdict"] in probe.BLOCKING] == ["missing"]
+    assert masked["ui_probe"]["blocking"][0]["severity"] == "blocking"
+    instance = masked["zap"]["alerts"][0]["instances"][0]
+    assert leak not in json.dumps(masked) and instance["evidence"] == redaction.MASK and instance["url"].endswith(redaction.MASK)
+    assert masked["checks"] == result["checks"] and masked["summary"] == result["summary"] and exit_code(masked) == 1
+    odd = mask_result({**result, "zap": {**result["zap"], "alerts": [{**alert, "risk": f"High {leak}"}]}}, [leak])
+    assert odd["checks"]["zap"]["status"] == "failed" and "risk value outside" in odd["checks"]["zap"]["reason"], odd["checks"]
+    assert odd["summary"]["degraded"] == ["zap"] and exit_code(odd) == 2 and leak not in json.dumps(odd)
+    named = run(_demo_doc(credentials=[{"tier": "ui", "cookie": "session=complete"}]), executors=_leaky(), now=_DEMO_NOW)
+    assert named["prod_routes"]["status"] == named["zap"]["status"] == "complete" and named["summary"]["degraded"] == []
+
+
 def _demo() -> None:
     """Self-check: the runs, the deadline, safety, the document worked out, and the real checks."""
+    _demo_mask_result()
     _demo_runs()
     _demo_broken()
     _demo_deadline()
