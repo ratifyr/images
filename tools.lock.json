@@ -423,11 +423,11 @@
       }
     },
     "npm": {
-      "version": "11.21.2",
+      "version": "12.2.3",
       "datasource": "npm",
       "package": "npm",
       "url_template": "https://registry.npmjs.org/npm/-/npm-{version}.tgz",
-      "sha512_base64": "7HPApk+AflMUavSseL1Pm6CnYqMIHk53x+KmuhqmTDqPkjPMgxIpTPcTqsE91EKNw4gFBJV9fnXiSdGm1DXq9A==",
+      "sha512_base64": "ovmNRRe76Jvcp1E6iOePQ6H9Zr4XMOrqgfaeGNhtRvP3XSl2Lo/a9C1N5/jRlLLrsqCem/omgGdZHpZ5a6yn1Q==",
       "license": "Artistic-2.0",
       "license_sha256": null,
       "signature": {
