@@ -234,7 +234,7 @@ def _routes(doc: Mapping[str, Any], has_ui: bool) -> tuple[list[str], list[str],
     touched: set[str] = set()
     for route in doc["routes"]:
         paths = [p for p in concrete_paths(route["path"]) if not _excluded(p, exclude)]
-        page = route["tier"] == "ui" and route["method"] == "GET"
+        page = _is_page(route)
         pages += paths if page else []
         apis += [] if page else [f"{route['method']} {p}" for p in paths]
         touched.update(paths if route.get("touched") else [])
@@ -253,13 +253,19 @@ def _seeds(lists: dict[str, list[Any]], exclude: list[str]) -> list[dict[str, st
     return seeds or [{"path": "/", "source": "launch"}]
 
 
+def _is_page(route: Mapping[str, Any]) -> bool:
+    """Whether a route is a page: a ui-tier GET. Only pages are opened in the browser, so only they pick a session."""
+    return bool(route["tier"] == "ui" and route["method"] == "GET")
+
+
 def _page_states(doc: Mapping[str, Any], pages: list[str]) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
-    """(the ui tier's default saved session, each page's own): a route's credential by name, none for null, the
-    default when it names none. A page written by two routes takes the first one's."""
+    """(the ui tier's default saved session, each page's own): a page route's credential by name, none for null,
+    the default when it names none. Only pages choose (an API route or a form POST on the same path never does);
+    a page written by two page routes takes the first one's."""
     ui = {c.get("name"): c.get("storage_state") or None for c in doc["credentials"] if c["tier"] == "ui"}
     default = next(iter(ui.values()), None)
     chosen: dict[str, Any] = {}
-    for route in doc["routes"]:
+    for route in filter(_is_page, doc["routes"]):
         state = default
         if "credential" in route:
             state = None if route["credential"] is None else ui.get(route["credential"])
@@ -796,7 +802,9 @@ def _demo_personas() -> None:
     doc = scan_input.load(_demo_doc(
         credentials=[{"name": "admin", "storage_state": admin}, {"name": "reader", "storage_state": reader},
                      {"tier": "api", "bearer": _BEARER_VALUE}],
-        routes=[{"path": "/", "credential": "reader"}, {"path": "/admin"}, {"path": "/about", "credential": None}]))
+        # Non-page routes first: an API route signed out and a form POST on the tier default never choose a page's session.
+        routes=[{"path": "/admin", "tier": "api", "credential": None}, {"path": "/", "method": "POST"},
+                {"path": "/", "credential": "reader"}, {"path": "/admin"}, {"path": "/about", "credential": None}]))
     s = _scan(doc, runners.local, "s", None, True)
     assert s.targets[0]["credential"] == {"kind": "cookie", "header_value": "s=admin-aaaa"}, "the tier default"
     routes, states = _browser_routes(s)
