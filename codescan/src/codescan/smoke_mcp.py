@@ -238,21 +238,27 @@ def _bare_layout_checks(tmp: Path) -> list[str]:
 
 
 def _resolved_tree_checks(tmp: Path) -> list[str]:
-    """--resolved-tree (ratifyr's box: the tree already is the commit's files): a file committed past a
-    .gitignore is scanned, so gitleaks finds the token in it; without the flag the walk leaves it out."""
+    """gitleaks reads every file the project would commit, vendored code and build output included, and the
+    secret gates there; the other scanners count only the application's files. --resolved-tree (ratifyr's
+    box: the tree already is the commit's files) adds the files committed past a .gitignore; without it the
+    walk leaves them out."""
     from .scan import BoxMode, scan
     from .smoke import _fake_token
 
     tree = tmp / "resolved"
-    tree.mkdir()
-    for name, text in (("app.py", "x = 1\n"), (".gitignore", "*.env\n"), ("prod.env", f"GITHUB_TOKEN={_fake_token()}\n")):
+    for name, text in (("app.py", "x = 1\n"), (".gitignore", "*.env\ndist/\n"), ("prod.env", f"GITHUB_TOKEN={_fake_token()}\n"),
+                       ("vendor/lib.js", f'module.exports = "{_fake_token()}";\n'),
+                       ("src/dist/cfg.js", f'module.exports = "{_fake_token()}";\n')):
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text, encoding="utf-8")
     fails = []
-    for resolved, want in ((True, ["prod.env"]), (False, [])):
+    for resolved, want, app in ((True, ["prod.env", "src/dist/cfg.js", "vendor/lib.js"], 2), (False, ["vendor/lib.js"], 1)):
         result = scan(tree, tools=["gitleaks"], box=BoxMode(resolved_tree=resolved))
         got = sorted(f["file"] for f in result["raw_findings"] if f["tool"] == "gitleaks")
-        if got != want:
-            fails.append(f"resolved_tree={resolved}: gitleaks found {got} (want {want})")
+        gating = sorted(f["file"] for f in result["gating_findings"])
+        if got != want or gating != want or result["files"]["scanned"] != app:
+            fails.append(f"resolved_tree={resolved}: gitleaks found {got}, gating {gating}, {result['files']['scanned']} "
+                         f"application files (want {want} for both, {app})")
     return fails
 
 

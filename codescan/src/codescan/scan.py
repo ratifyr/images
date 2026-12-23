@@ -78,6 +78,9 @@ _MINIFIED_BYTES_PER_SHORT_LINE = 2048
 _MINIFIED_MIN_BYTES = 4096
 # The slow linters that skip minified build output; every other scanner reads every file.
 _SKIP_MINIFIED_TOOLS = frozenset({"eslint-security", "jscpd", "lizard"})
+# The secret scanner reads the files under non-application folders too (Prepared.secrets_only): a secret
+# committed in vendored code or build output is as live as one in the application.
+_EVERY_FILE_TOOLS = frozenset({"gitleaks"})
 _GIT = shutil.which("git") or "/usr/bin/git"
 # A scanner killed by the kernel (SIGKILL, almost always the out-of-memory killer): sh reports 137.
 _KILLED_EXIT_CODES = frozenset({137, -9})
@@ -93,14 +96,16 @@ class ScanStopped(RuntimeError):
 
 @dataclass(frozen=True)
 class Prepared:
-    """What prepare copied: the repo-relative paths, the ones git does not track (None: no usable git
-    checkout, so unknown), how many files could not be read, and the minified build output and source maps
-    the slow linters skip (every other scanner still reads them)."""
+    """What prepare copied: the application's repo-relative paths, the ones git does not track (None: no
+    usable git checkout, so unknown), how many files could not be read, the minified build output and source
+    maps the slow linters skip (every other scanner still reads them), and the files under non-application
+    folders (vendored code, build output the project commits) that only the secret scanner reads."""
 
     paths: list[str]
     untracked: frozenset[str] | None
     unreadable: int
     generated: list[str] = field(default_factory=list)
+    secrets_only: list[str] = field(default_factory=list)
 
 
 def is_generated(rel: str, data: bytes) -> bool:
@@ -193,25 +198,28 @@ def _gitignored(src: Path, candidates: Sequence[str], top: Path | None = None) -
     return frozenset(c for c in candidates if f"{prefix}{c}" in hits)
 
 
-def _entered(src: Path, top: Path | None, dirpath: str, rel_dir: str, dirnames: Sequence[str]) -> list[str]:
-    """The sub-directories of one walked directory the walk goes into: no .git, no symlink, no root-level
-    non-application dir, no nested one the .gitignore files ignore."""
+def _entered(src: Path, top: Path | None, dirpath: str, rel_dir: str, dirnames: Sequence[str],
+             gitignore: bool = True) -> list[str]:
+    """The sub-directories of one walked directory the walk goes into: no .git, no symlink, and (with
+    `gitignore`) no non-application dir the .gitignore files ignore, so an installed node_modules is not even
+    listed. One they do not ignore is entered: the project would commit its files, and the secret scanner
+    reads them (prepare keeps them from the other scanners)."""
     keep = [d for d in dirnames if d != ".git" and not os.path.islink(os.path.join(dirpath, d))]
-    if rel_dir == ".":
-        return [d for d in keep if d not in _NON_APPLICATION_DIR_NAMES]
-    ignored = _gitignored(src, [f"{rel_dir}/{d}" for d in keep if d in _NON_APPLICATION_DIR_NAMES], top)
-    return [d for d in keep if f"{rel_dir}/{d}" not in ignored]
+    if not gitignore:
+        return keep
+    prefix = "" if rel_dir == "." else f"{rel_dir}/"
+    ignored = _gitignored(src, [f"{prefix}{d}" for d in keep if d in _NON_APPLICATION_DIR_NAMES], top)
+    return [d for d in keep if f"{prefix}{d}" not in ignored]
 
 
 def _walk_listing(src: Path, top: Path | None = None, gitignore: bool = True) -> list[str]:
     """The files git would commit when git cannot list them: every regular file under `src` (no symlinks,
     no .git) the .gitignore files from `top` down do not ignore (`gitignore=False`: every one, for a tree
-    that already is the file set). Root-level non-application dirs are never entered (prepare drops them
-    anyway), nor a nested one the .gitignore files ignore -- so a node_modules is not even listed."""
+    that already is the file set). A non-application dir the .gitignore files ignore is never entered."""
     paths: list[str] = []
     for dirpath, dirnames, filenames in os.walk(src):
         rel_dir = os.path.relpath(dirpath, src).replace(os.sep, "/")
-        dirnames[:] = _entered(src, top, dirpath, rel_dir, dirnames)
+        dirnames[:] = _entered(src, top, dirpath, rel_dir, dirnames, gitignore)
         prefix = "" if rel_dir == "." else f"{rel_dir}/"
         paths += [f"{prefix}{n}" for n in filenames if not os.path.islink(os.path.join(dirpath, n))]
     if not gitignore:
@@ -287,23 +295,26 @@ def file_list(src: Path, top: Path | None = None) -> list[str]:
 
 def prepare(src: Path, work: Path, top: Path | None = None, resolved_tree: bool = False) -> Prepared:
     """Copy into `work` the files git would commit (tracked and new, not ignored; every regular file but .git
-    when `src` is in no git checkout; every one, ignored or not, with `resolved_tree`), minus what ratifyr's
-    extraction drops: root-level non-application dirs, nested ones the .gitignore files ignore, and the
-    scanner config files. Then write the platform .semgrepignore. `top`: as file_list. Raises NoFilesError
-    when nothing could be copied."""
+    when `src` is in no git checkout; every one, ignored or not, with `resolved_tree`), minus the scanner
+    config files and the scanners' own output dir (_ROOT_EXCLUDED). The application's files are those
+    ratifyr's extraction keeps: none under a root-level non-application dir or a nested one the .gitignore
+    files ignore. The others (vendored code, build output the project commits) are `secrets_only`: a secret
+    committed anywhere is live, so the secret scanner reads every file (owner decision 2026-12-23) and the
+    other scanners only the application's. Then write the platform .semgrepignore. `top`: as file_list.
+    Raises NoFilesError when no application file could be copied."""
     paths, new = _listing(src, top, resolved_tree)
+    paths = [p for p in paths if p.rsplit("/", 1)[-1] not in _SCANNER_CONFIG_FILES and p.split("/", 1)[0] not in _ROOT_EXCLUDED]
     drop = non_application_dirs(paths, _gitignored(src, nested_non_application_dirs(paths), top))
-    kept = [p for p in paths
-            if p.rsplit("/", 1)[-1] not in _SCANNER_CONFIG_FILES
-            and not any(p.startswith(f"{d}/") for d in drop)]
-    copied, unreadable, generated = _copy(src, work, kept)
-    if not copied:
+    copied, unreadable, generated = _copy(src, work, paths)
+    outside = {p for p in copied if any(p.startswith(f"{d}/") for d in drop)}
+    app = [p for p in copied if p not in outside]
+    if not app:
         why = f" ({unreadable} could not be read)" if unreadable else ""
         raise NoFilesError(f"codescan sees no files in {src}{why}. Check which folder your app shares with codescan.")
     (work / ".semgrepignore").write_text(_PLATFORM_SEMGREPIGNORE, encoding="utf-8")
     (work / "agent-work" / "jscpd").mkdir(parents=True, exist_ok=True)
-    untracked = new & frozenset(copied) if new is not None else None
-    return Prepared(copied, untracked, unreadable, generated)
+    untracked = new & frozenset(app) if new is not None else None
+    return Prepared(app, untracked, unreadable, [p for p in generated if p not in outside], sorted(outside))
 
 
 _RUNNING: set[subprocess.Popen[str]] = set()
@@ -495,14 +506,20 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
     duration_ms, ...) and its findings. `box`: _box_mode_specs and _copy_sbom. Raises ScanStopped when
     kill_running() stopped the scan."""
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
-        root = Path(tmp) / "tree"
-        root.mkdir()
-        prepared = prepare(src, root, top, box.resolved_tree)
+        every = Path(tmp) / "tree"
+        every.mkdir()
+        prepared = prepare(src, every, top, box.resolved_tree)
+        root = _without(every, Path(tmp) / "app", prepared.secrets_only)
         selected = _box_mode_specs(selected, root, box)
         code_root = _without(root, Path(tmp) / "code", prepared.generated)
+
+        def folder(name: str) -> Path:
+            """Where a tool runs: the secret scanner over every file, the slow linters without minified output."""
+            return every if name in _EVERY_FILE_TOOLS else code_root if name in _SKIP_MINIFIED_TOOLS else root
+
         results = []
         with ThreadPoolExecutor(max_workers=concurrency or len(selected)) as pool:
-            futures = [pool.submit(run_one, s, code_root if s.name in _SKIP_MINIFIED_TOOLS else root) for s in selected]
+            futures = [pool.submit(run_one, s, folder(s.name)) for s in selected]
             for future in as_completed(futures):
                 results.append(future.result())
                 if on_tool_done is not None:

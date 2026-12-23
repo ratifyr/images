@@ -56,6 +56,11 @@ see [MCP.md](MCP.md). Both scan what git would commit: tracked and new files, ne
 decide. Only a `.git` from the scanned folder up to the project folder counts as a checkout: a folder that
 merely holds `HEAD`, `objects/` and `refs/` (paths any commit can carry) is never taken for a repository,
 so the scanned code cannot pick its own file set. A file the container may not read is skipped and counted.
+The secret scanner (gitleaks) reads every one of those files, vendored code and committed build output
+included, and a secret gates and counts wherever it is: a credential committed under `vendor/` or `dist/` is
+as live as one in the application. The other scanners read the application's files only: nothing under a
+root-level non-application folder (`node_modules`, `vendor`, `bin`, `obj`, `dist`, `build`, `out`,
+`coverage`, ...) or a nested one the `.gitignore` files name.
 
 Exit codes: `0` no gating finding (and, with `--health-floor`, a Code Health score at or above it), `1`
 gating findings or a score below the floor, `2` a tool failed or was missing (the result is incomplete;

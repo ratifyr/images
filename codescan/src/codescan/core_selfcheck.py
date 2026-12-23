@@ -773,6 +773,16 @@ def _s05_gating(ctx: SimpleNamespace) -> None:
         assert code_health_findings([_planted], ignored_prefixes=_ignored) == [_planted], (_where, _ignored)
         assert not is_gating(replace(_planted, rule_id="js.eval"), severity_floor="medium", introduced_ids=None,
                              ignored_prefixes=_ignored), (_where, "any other rule keeps the folder rule")
+    # A secret gates and counts on any path too (owner decision 2026-12-23): committed in vendored code or
+    # build output it is as live as anywhere. A vulnerability or SAST finding there keeps the folder rule.
+    for _where, _ignored in (("vendor/lib/keys.js", frozenset()), ("node_modules/x/test.js", None),
+                             ("src/Api/build/appsettings.json", frozenset({"src/Api/build"}))):
+        _leak = replace(high_vuln, finding_key="leak-1", category="secret", tool="gitleaks", rule_id="github-pat",
+                        severity="critical", file=_where)
+        assert is_gating(_leak, severity_floor="critical", introduced_ids=frozenset(), ignored_prefixes=_ignored), _where
+        assert code_health_findings([_leak], ignored_prefixes=_ignored) == [_leak], _where
+        assert not is_gating(replace(_leak, category="vulnerability"), severity_floor="medium", introduced_ids=None,
+                             ignored_prefixes=_ignored), (_where, "only a secret leaves the folder rule")
     ctx.seam = seam
 
 
@@ -1194,6 +1204,9 @@ def _s09_root_mode(ctx: SimpleNamespace) -> None:
     assert parse_lizard("10,12,1,1,10,f@1-10@src/vendor/a.py,src/vendor/a.py,f,1,10\n10,2,1,1,10,g@1-10@src/a.py,src/a.py,g,1,10\n")[1]["complexity"]["functions_total"] == 1, "live rule drops vendor/"
     _leak = json.dumps([{"File": "src/dist/k.js", "RuleID": "github-pat", "StartLine": 1}])
     assert parse_gitleaks(_leak)[0] == [] and len(_root_specs["gitleaks"].parse(_leak)[0]) == 1
+    # Every path, root-level vendored code included (owner decision 2026-12-23); the root rule alone drops it.
+    _vendored = json.dumps([{"File": "vendor/k.js", "RuleID": "github-pat", "StartLine": 1}])
+    assert len(_root_specs["gitleaks"].parse(_vendored)[0]) == 1 and parse_gitleaks(_vendored, ignored_prefixes=frozenset())[0] == []
 
     # tool_shell: credentials unset for the WHOLE compound command, inside `root` when given. (The pin of
     # _TOOL_ENV_STRIP to ratifyr's runtime_auth_env stays in ratifyr.) Adapted: ratifyr's root is

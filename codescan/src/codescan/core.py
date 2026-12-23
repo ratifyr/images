@@ -365,9 +365,11 @@ def parse_jscpd(raw: str) -> ParseResult:
     }
 
 
-def parse_gitleaks(raw: str, *, ignored_prefixes: frozenset[str] | None = None) -> ParseResult:
+def parse_gitleaks(raw: str, *, ignored_prefixes: frozenset[str] | None = None, every_path: bool = False) -> ParseResult:
     """`ignored_prefixes` (root mode, a clean extraction with no build output): the generated-output
-    prefix list below is replaced by is_non_application_path's root rule."""
+    prefix list below is replaced by is_non_application_path's root rule. `every_path` (codescan's prepared
+    tree, which holds only files the project would commit): no path is left out, vendored code and committed
+    build output included -- a secret committed anywhere is live (owner decision 2026-12-23)."""
     try:
         entries = json.loads(raw)
     except json.JSONDecodeError:
@@ -387,7 +389,9 @@ def parse_gitleaks(raw: str, *, ignored_prefixes: frozenset[str] | None = None) 
         if not isinstance(entry, dict):
             continue
         path = _norm_path(entry.get("File", ""))
-        if ignored_prefixes is not None:
+        if every_path:
+            pass
+        elif ignored_prefixes is not None:
             if is_non_application_path(path, ignored_prefixes=ignored_prefixes):
                 continue
         elif path.startswith(generated_prefixes) or "/.next/" in path or "/node_modules/" in path or "/dist/" in path:
@@ -1699,8 +1703,9 @@ def is_gating(
     if is_bypass_rule(finding.rule_id):
         return not is_bypass_test_path(finding.file) and (introduced_ids is None or finding.finding_key in introduced_ids)
     # Checked before category: a finding outside the application never gates, however severe it
-    # looks, because there is nothing in the product to fix.
-    if is_non_application_path(finding.file, ignored_prefixes=ignored_prefixes):
+    # looks, because there is nothing in the product to fix -- except a secret: one committed in vendored
+    # code or build output is as live as any other, and rotating it is the fix (owner decision 2026-12-23).
+    if is_non_application_path(finding.file, ignored_prefixes=ignored_prefixes) and finding.category != "secret":
         return False
     if finding.rule_id in DESIGN_STATIC_RULES:
         return introduced_ids is not None and finding.finding_key in introduced_ids
@@ -1758,7 +1763,7 @@ def _unscoped_code_health_findings(
         if (
             is_platform_artifact_rule(f.rule_id)
             or (not is_bypass_test_path(f.file) if is_bypass_rule(f.rule_id)
-                else not is_non_application_path(f.file, ignored_prefixes=ignored_prefixes))
+                else f.category == "secret" or not is_non_application_path(f.file, ignored_prefixes=ignored_prefixes))
         )
         and not is_advisory_rule(f.rule_id)
         and not risk_accepted_reason(f)
@@ -1771,7 +1776,8 @@ def code_health_findings(
     scan_policy: Sequence[Mapping[str, Any]] = (),
 ) -> list[Finding]:
     """The ONE Code Health finding set (spec §5.1): application paths only (see
-    is_non_application_path -- `ignored_prefixes` selects the rule, None = live tree), minus
+    is_non_application_path -- `ignored_prefixes` selects the rule, None = live tree; a secret counts on any
+    path, as is_gating gates it), minus
     advisory rules, risk-accepted findings (dev-only, no fix: they never ship and no lap can clear
     them, run 922d30c1), licence findings (a legal signal, not a defect) and the findings the
     repository's declared scan policy scopes out (`scan_policy`, repo_scan_policy: a rule class that
