@@ -516,16 +516,20 @@ def _result(s: Scan, checks: dict[str, Any], records: dict[str, Any], now: datet
     }
     result["findings"] = (_route_findings(records["routes_signed_out"], records["routes"]) + _zap_findings(records["zap"])
                           + _browser_findings(s, records["lighthouse"], records["ui"]))
-    weights = rows.app_scan_weights()
+    result["summary"] = _summary(result, rows.app_scan_weights())
+    return result
+
+
+def _summary(result: Mapping[str, Any], weights: Mapping[str, float]) -> dict[str, Any]:
+    """The result's summary: gating findings, degraded checks, and the App Scan score and legs under `weights`."""
     category = rows.app_scan_category(result, weights)
-    result["summary"] = {
+    return {
         "gating": sum(1 for f in result["findings"] if f["gating"]),
-        "degraded": _degraded(checks),
+        "degraded": _degraded(result["checks"]),
         "score": category["score"],
         "legs": {r["key"]: r["score"] if r["status"] == MEASURED else None for r in category["rows"]},
         "weights": weights,
     }
-    return result
 
 
 def _degraded(checks: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -549,13 +553,15 @@ _VOCABULARY: dict[str, frozenset[str]] = {
 }
 _RECORD_CHECKS = {"auth_check": "routes_signed_out", "prod_routes": "routes", "zap": "zap", "lighthouse": "lighthouse",
                   "ui_probe": "ui"}
+_CHECK_RECORDS = {c: k for k, c in _RECORD_CHECKS.items()}
 
 
 def mask_result(result: Mapping[str, Any], values: Iterable[str]) -> dict[str, Any]:
     """`result` with every one of `values` (the credentials, secret_values) masked in its free text, and its
-    closed fields (_CLOSED_KEYS) as they are. A field a gate reads (_VOCABULARY) holding any other value is
-    masked like free text and fails its check closed: status failed with the reason, the result degraded. The
-    one masking of a result: scan.run's, and ratifyr's of the result it receives."""
+    closed fields (_CLOSED_KEYS) as they are. A field a gate reads (_VOCABULARY) holding any other value fails
+    its check closed, as a check that errored: status failed with the reason, no record and no findings, so
+    nothing reads its record as measured; the summary is worked out again. The one masking of a result:
+    scan.run's, and ratifyr's of the result it receives."""
     values = list(values)
     unknown: dict[str, str] = {}  # check -> the first field that held a value outside its vocabulary
 
@@ -583,8 +589,11 @@ def mask_result(result: Mapping[str, Any], values: Iterable[str]) -> dict[str, A
     for check, key in unknown.items():
         out["checks"][check] = {**out["checks"].get(check, {}), "status": "failed",
                                 "reason": f"the {check} result holds a {key} value outside its vocabulary, so no gate may read it"}
+        if check in _CHECK_RECORDS:
+            out[_CHECK_RECORDS[check]] = None
     if unknown:
-        out["summary"] = {**out["summary"], "degraded": _degraded(out["checks"])}
+        out["findings"] = [f for f in out["findings"] if f.get("tool") not in unknown]
+        out["summary"] = _summary(out, out["summary"].get("weights") or rows.app_scan_weights())
     return out
 
 
@@ -1003,6 +1012,10 @@ def _demo_mask_result() -> None:
     odd = mask_result({**result, "zap": {**result["zap"], "alerts": [{**alert, "risk": f"High {leak}"}]}}, [leak])
     assert odd["checks"]["zap"]["status"] == "failed" and "risk value outside" in odd["checks"]["zap"]["reason"], odd["checks"]
     assert odd["summary"]["degraded"] == ["zap"] and exit_code(odd) == 2 and leak not in json.dumps(odd)
+    # As a check that errored: no record still reading "complete" (a reader of result["zap"] once saw a measured
+    # scan whose masked alert blocked nothing), none of its findings, and the DAST leg not measured.
+    assert odd["zap"] is None and odd["findings"] == [] and odd["summary"]["gating"] == 0, odd
+    assert odd["summary"]["legs"]["dast"] is None and odd["prod_routes"] == masked["prod_routes"], odd["summary"]
     named = run(_demo_doc(credentials=[{"tier": "ui", "cookie": "session=complete"}]), executors=_leaky(), now=_DEMO_NOW)
     assert named["prod_routes"]["status"] == named["zap"]["status"] == "complete" and named["summary"]["degraded"] == []
 
