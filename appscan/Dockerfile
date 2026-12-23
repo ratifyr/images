@@ -8,7 +8,7 @@
 # Build context = the repository root: `docker build -f appscan/Dockerfile -t appscan:local .`
 # The paths below are appscan.settings' ZAP_DIR, JS_DIR and NODE_MODULES_DIR, and the browser is CHROME_PATH.
 ARG OS_BASE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-ARG NODE_IMAGE=node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+ARG NODE_IMAGE=node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 
 # ---- ZAP and its private JRE (moved from ratifyr's sandbox image) ----
 #   - Both sha256-checked against the lock (`sha256sum -c --strict`: a malformed line fails, never skips).
