@@ -662,7 +662,7 @@
     ],
     "python": [
       {
-        "version": "3.15.2",
+        "version": "3.15.3",
         "datasource": "python-version",
         "package": "python",
         "major": "3.15",
@@ -683,7 +683,7 @@
         "added": "2026-11-21"
       },
       {
-        "version": "3.14.10",
+        "version": "3.14.11",
         "datasource": "python-version",
         "package": "python",
         "major": "3.14",
