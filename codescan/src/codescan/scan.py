@@ -129,19 +129,38 @@ def _git_env() -> dict[str, str]:
     return env
 
 
+def _checkout_root(src: Path, top: Path | None) -> Path | None:
+    """The closest folder from `src` up to `top` (default `src`) that holds a `.git` (a folder, or a worktree's
+    or submodule's file), or None. This is git's own discovery minus its bare-repository step: a folder holding
+    HEAD, objects/ and refs/ is a git dir to git, and those are ordinary paths a commit or an archive can carry,
+    with an index and an info/exclude that would choose the file set. A `.git` entry never comes from a commit."""
+    top = top or src
+    for folder in (src, *src.parents):
+        if os.path.lexists(folder / ".git"):
+            return folder
+        if folder == top:
+            return None
+    return None
+
+
 def _git_listing(src: Path, top: Path | None = None) -> tuple[list[str], frozenset[str]] | None:
     """(the files git would commit -- tracked plus new ones not ignored -- and the new ones), relative to
-    `src`, or None when `src` is in no usable checkout (no repository, a worktree whose .git points outside
-    the mount, git failing). `src` may be a sub-folder of the project folder `top` (default `src`): git
-    finds the repository above it, never above `top`, and lists only that folder, under the root's
-    .gitignore. The tree may belong to anyone, so its own config never runs anything: safe.directory
-    admits the mount's foreign owner, and core.fsmonitor / core.hooksPath are switched off on the command
-    line, which outranks the repository's config."""
+    `src`, or None when `src` is in no usable checkout (no `.git` from `src` up to `top`, a worktree whose
+    .git points outside the mount, git failing). `src` may be a sub-folder of the project folder `top`
+    (default `src`): git lists only that folder, under the root's .gitignore. git gets the checkout
+    (_checkout_root) as --git-dir/--work-tree and so discovers nothing itself. The tree may belong to anyone,
+    so its own config never runs anything: safe.directory admits the mount's foreign owner, and
+    core.fsmonitor / core.hooksPath are switched off on the command line, which outranks the repository's
+    config."""
+    src = src.resolve()
+    root = _checkout_root(src, top.resolve() if top else None)
+    if root is None:
+        return None
     probe = subprocess.run(
         [_GIT, "-c", "safe.directory=*", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-         "-C", str(src), "ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"],
-        capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False,
-        env={**_git_env(), "GIT_CEILING_DIRECTORIES": str((top or src).parent)},
+         f"--git-dir={root / '.git'}", f"--work-tree={root}", "-C", str(src),
+         "ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"],
+        capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False, env=_git_env(),
     )
     if probe.returncode != 0:
         return None
@@ -184,17 +203,19 @@ def _entered(src: Path, top: Path | None, dirpath: str, rel_dir: str, dirnames: 
     return [d for d in keep if f"{rel_dir}/{d}" not in ignored]
 
 
-def _walk_listing(src: Path, top: Path | None = None) -> list[str]:
+def _walk_listing(src: Path, top: Path | None = None, gitignore: bool = True) -> list[str]:
     """The files git would commit when git cannot list them: every regular file under `src` (no symlinks,
-    no .git) the .gitignore files from `top` down do not ignore. Root-level non-application dirs are never
-    entered (prepare drops them anyway), nor a nested one the .gitignore files ignore -- so a node_modules
-    is not even listed."""
+    no .git) the .gitignore files from `top` down do not ignore (`gitignore=False`: every one, for a tree
+    that already is the file set). Root-level non-application dirs are never entered (prepare drops them
+    anyway), nor a nested one the .gitignore files ignore -- so a node_modules is not even listed."""
     paths: list[str] = []
     for dirpath, dirnames, filenames in os.walk(src):
         rel_dir = os.path.relpath(dirpath, src).replace(os.sep, "/")
         dirnames[:] = _entered(src, top, dirpath, rel_dir, dirnames)
         prefix = "" if rel_dir == "." else f"{rel_dir}/"
         paths += [f"{prefix}{n}" for n in filenames if not os.path.islink(os.path.join(dirpath, n))]
+    if not gitignore:
+        return paths
     ignored = _gitignored(src, paths, top)  # what git would not commit: a local .env, build output, logs
     return [p for p in paths if p not in ignored]
 
@@ -217,9 +238,12 @@ def _contained(src: Path, paths: Sequence[str]) -> list[str]:
         return [p for p, ok in zip(paths, pool.map(inside, paths)) if ok]
 
 
-def _listing(src: Path, top: Path | None) -> tuple[list[str], frozenset[str] | None]:
+def _listing(src: Path, top: Path | None, resolved: bool = False) -> tuple[list[str], frozenset[str] | None]:
     """(the files a scan of `src` starts from, the ones git does not track): git's listing, or the walk's
-    with None (no usable checkout, so unknown)."""
+    with None (no usable checkout, so unknown). `resolved`: `src` already is the file set (BoxMode), so every
+    file under it, a .gitignored one included, and no git."""
+    if resolved:
+        return _walk_listing(src, top, gitignore=False), None
     listing = _git_listing(src, top)
     if listing is None:
         return _walk_listing(src, top), None
@@ -261,12 +285,13 @@ def file_list(src: Path, top: Path | None = None) -> list[str]:
     return _listing(src, top)[0]
 
 
-def prepare(src: Path, work: Path, top: Path | None = None) -> Prepared:
+def prepare(src: Path, work: Path, top: Path | None = None, resolved_tree: bool = False) -> Prepared:
     """Copy into `work` the files git would commit (tracked and new, not ignored; every regular file but .git
-    when `src` is in no git checkout), minus what ratifyr's extraction drops: root-level non-application
-    dirs, nested ones the .gitignore files ignore, and the scanner config files. Then write the platform
-    .semgrepignore. `top`: as file_list. Raises NoFilesError when nothing could be copied."""
-    paths, new = _listing(src, top)
+    when `src` is in no git checkout; every one, ignored or not, with `resolved_tree`), minus what ratifyr's
+    extraction drops: root-level non-application dirs, nested ones the .gitignore files ignore, and the
+    scanner config files. Then write the platform .semgrepignore. `top`: as file_list. Raises NoFilesError
+    when nothing could be copied."""
+    paths, new = _listing(src, top, resolved_tree)
     drop = non_application_dirs(paths, _gitignored(src, nested_non_application_dirs(paths), top))
     kept = [p for p in paths
             if p.rsplit("/", 1)[-1] not in _SCANNER_CONFIG_FILES
@@ -432,12 +457,15 @@ ToolDone = Callable[[dict[str, Any], int, int, list[Finding]], None]
 @dataclass(frozen=True)
 class BoxMode:
     """ratifyr's box-mode options (scan()): the org's extra gitleaks stopwords and allow-path regexes, the
-    folder semgrep-platform scans instead of the copy (its unfiltered tree), and where syft's SBOM goes."""
+    folder semgrep-platform scans instead of the copy (its unfiltered tree), where syft's SBOM goes, and
+    whether the scanned folder already is the exact file set (a commit's files, or `git ls-files -co
+    --exclude-standard` output, no .git): then every file is scanned, one committed past a .gitignore too."""
 
     gitleaks_stopwords: Sequence[str] = ()
     gitleaks_allow_paths: Sequence[str] = ()
     platform_tree: Path | None = None
     sbom: Path | None = None
+    resolved_tree: bool = False
 
 
 def _box_mode_specs(selected: Sequence[ToolSpec], root: Path, box: BoxMode) -> list[ToolSpec]:
@@ -469,7 +497,7 @@ def _run_tools(src: Path, selected: Sequence[ToolSpec], concurrency: int,
     with tempfile.TemporaryDirectory(prefix="codescan-") as tmp:
         root = Path(tmp) / "tree"
         root.mkdir()
-        prepared = prepare(src, root, top)
+        prepared = prepare(src, root, top, box.resolved_tree)
         selected = _box_mode_specs(selected, root, box)
         code_root = _without(root, Path(tmp) / "code", prepared.generated)
         results = []

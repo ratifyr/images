@@ -197,6 +197,62 @@ def _listing_checks(tmp: Path) -> list[str]:
     (repo / "d").symlink_to("/etc")
     if "d/passwd" in (got := file_list(repo)):
         fails.append(f"listing through a symlinked folder: {got}")
+    return fails + _bare_layout_checks(tmp) + _resolved_tree_checks(tmp)
+
+
+def _plant_bare_layout(folder: Path) -> None:
+    """The paths that make `folder` a git dir to git's discovery (HEAD, objects/, refs/), with a config that
+    names `folder` its own work tree and an info/exclude of `*`: an empty index then lists nothing."""
+    for name, text in (("HEAD", "ref: refs/heads/main\n"), ("objects/.keep", ""), ("refs/.keep", ""),
+                       ("config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n"),
+                       ("info/exclude", "*\n")):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+
+
+def _bare_layout_checks(tmp: Path) -> list[str]:
+    """A scanned tree never chooses its own file set through a planted bare-repository layout: at the root of
+    a folder with no .git (the walk lists the real files), nor committed in a checkout's sub-folder (git
+    lists that folder from the checkout's .git, a tracked file its .gitignore names included)."""
+    from .scan import file_list
+
+    fails = []
+    plain = tmp / "bare-root"
+    (plain / "app.py").parent.mkdir(parents=True)
+    (plain / "app.py").write_text("x = 1\n", encoding="utf-8")
+    _plant_bare_layout(plain)
+    if "app.py" not in (got := file_list(plain)):
+        fails.append(f"bare layout at the root: {got} (want app.py: no .git, so the walk)")
+    repo = tmp / "bare-sub"
+    for name, text in (("sub/app.py", "x = 1\n"), ("sub/hidden.py", "y = 2\n"), ("sub/.gitignore", "hidden.py\n")):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    _plant_bare_layout(repo / "sub")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "add", "-f", "sub/hidden.py")
+    _git(repo, "commit", "-q", "-m", "bare layout")
+    if not {"app.py", "hidden.py"} <= set(got := file_list(repo / "sub", repo)):
+        fails.append(f"bare layout in a sub-folder: {got} (want app.py and the tracked hidden.py)")
+    return fails
+
+
+def _resolved_tree_checks(tmp: Path) -> list[str]:
+    """--resolved-tree (ratifyr's box: the tree already is the commit's files): a file committed past a
+    .gitignore is scanned, so gitleaks finds the token in it; without the flag the walk leaves it out."""
+    from .scan import BoxMode, scan
+    from .smoke import _fake_token
+
+    tree = tmp / "resolved"
+    tree.mkdir()
+    for name, text in (("app.py", "x = 1\n"), (".gitignore", "*.env\n"), ("prod.env", f"GITHUB_TOKEN={_fake_token()}\n")):
+        (tree / name).write_text(text, encoding="utf-8")
+    fails = []
+    for resolved, want in ((True, ["prod.env"]), (False, [])):
+        result = scan(tree, tools=["gitleaks"], box=BoxMode(resolved_tree=resolved))
+        got = sorted(f["file"] for f in result["raw_findings"] if f["tool"] == "gitleaks")
+        if got != want:
+            fails.append(f"resolved_tree={resolved}: gitleaks found {got} (want {want})")
     return fails
 
 

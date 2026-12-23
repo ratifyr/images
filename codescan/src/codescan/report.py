@@ -35,7 +35,7 @@ from .scores import TOP_ISSUES, code_health_category, issue_text, scan_data_stat
 PRODUCT = "ratifyr codescan"
 # The codescan release: the report names it, the MCP server announces it. A release also sets it in
 # pyproject.toml and server.json (docs/MAINTAINING.md).
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 # The image's manifest (built_at: the day this codescan image was built, with its vulnerability data).
 MANIFEST = Path("/opt/ratifyr/codescan/manifest.json")
 UNBRANDED_PRODUCT = "codescan"

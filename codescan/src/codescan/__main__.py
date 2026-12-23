@@ -4,7 +4,8 @@
                        [--exceptions osv-scanner.toml ...] [--semgrep-rule-timeout 30] [--progress]
                        [--badge FILE] [--badges DIR] [--sarif FILE] [--md FILE] [--sbom FILE]
                        [--gitleaks-stopword X ...] [--gitleaks-allow-path REGEX ...] [--platform-tree DIR]
-  codescan mcp           the MCP server over stdio (the folder to scan is mounted at /src)
+                       [--resolved-tree]
+  codescan mcp          the MCP server over stdio (the folder to scan is mounted at /src)
   codescan tools [--profile P] | version | selftest | smoke [dir] [--record]
   codescan badge <result.json> [--out FILE] [--dir DIR]
 Exit: 0 no gating finding (and the Code Health score at or above --health-floor when given), 1 gating
@@ -24,7 +25,8 @@ holds `raw_findings` (every finding after dedupe and --exceptions, before the Co
 --policy; the `findings` entries' fields), `direct_dependencies` (sorted package names, or null) and
 `complexity_by_path` (lizard's highest CCN per file, or null);
 --sbom writes syft's SBOM, --gitleaks-stopword/--gitleaks-allow-path extend gitleaks' allowlist (no quote
-or line break), --platform-tree DIR has semgrep-platform scan DIR (--profile ratifyr only), and
+or line break), --platform-tree DIR has semgrep-platform scan DIR (--profile ratifyr only),
+--resolved-tree takes the folder as the exact file set (every file, a .gitignored one included; no git), and
 AIDW_TRIVY_DB_DIR moves trivy's database as AIDW_OSV_DB_DIR moves osv-scanner's (settings.RATIFYR_TUNED).
 """
 from __future__ import annotations
@@ -161,6 +163,9 @@ def _parser() -> argparse.ArgumentParser:
                     help="a path regex gitleaks skips (repeatable)")
     sc.add_argument("--platform-tree", help="--profile ratifyr: semgrep-platform scans this folder instead of the "
                                             "scanned one (ratifyr's unfiltered copy of the commit)")
+    sc.add_argument("--resolved-tree", action="store_true",
+                    help="the folder already is the exact file set (a commit's files, or git ls-files output, no "
+                         ".git): scan every file, one committed past a .gitignore too, without asking git")
     bd = sub.add_parser("badge")
     bd.add_argument("result")
     bd.add_argument("--out")
@@ -224,7 +229,7 @@ def _box_mode(args: argparse.Namespace) -> BoxMode:
 
     return BoxMode(gitleaks_stopwords=args.gitleaks_stopword, gitleaks_allow_paths=args.gitleaks_allow_path,
                    platform_tree=Path(args.platform_tree).resolve() if args.platform_tree else None,
-                   sbom=Path(args.sbom) if args.sbom else None)
+                   sbom=Path(args.sbom) if args.sbom else None, resolved_tree=args.resolved_tree)
 
 
 def _scan_inputs(args: argparse.Namespace, ap: argparse.ArgumentParser) -> tuple[list[str] | None, list, tuple]:

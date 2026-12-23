@@ -23,6 +23,7 @@ codescan scan <path> [--format json|sarif|md|html] [--out FILE] [--profile defau
                      [--exceptions osv-scanner.toml ...] [--semgrep-rule-timeout 30] [--progress]
                      [--sarif FILE] [--md FILE] [--badge FILE] [--badges DIR] [--sbom FILE]
                      [--gitleaks-stopword X ...] [--gitleaks-allow-path REGEX ...] [--platform-tree DIR]
+                     [--resolved-tree]
 codescan tools [--profile P] | version | selftest | smoke [dir] [--record] | badge <result.json> [--dir DIR]
 codescan mcp [--root /src]
 ```
@@ -52,7 +53,9 @@ ratifyr codescan header and footer) headed with the scanned folder's name. `code
 over stdio, `scan` (what to fix, worst first, with a fix text per finding) and `report` (the same page);
 see [MCP.md](MCP.md). Both scan what git would commit: tracked and new files, never git-ignored ones
 (no `node_modules`, no local `.env`); without a usable git checkout, the tree's `.gitignore` rules
-decide. A file the container may not read is skipped and counted.
+decide. Only a `.git` from the scanned folder up to the project folder counts as a checkout: a folder that
+merely holds `HEAD`, `objects/` and `refs/` (paths any commit can carry) is never taken for a repository,
+so the scanned code cannot pick its own file set. A file the container may not read is skipped and counted.
 
 Exit codes: `0` no gating finding (and, with `--health-floor`, a Code Health score at or above it), `1`
 gating findings or a score below the floor, `2` a tool failed or was missing (the result is incomplete;
@@ -106,6 +109,7 @@ and takes these flags:
 | `--gitleaks-stopword X` | gitleaks never reports a secret containing the literal text X (repeatable) |
 | `--gitleaks-allow-path REGEX` | gitleaks skips paths matching REGEX (repeatable); both join the generated config that extends gitleaks' default one; an entry with a single quote or a line break is a usage error |
 | `--platform-tree DIR` | semgrep-platform scans DIR instead of the scanned folder (ratifyr's unfiltered copy of the commit); only with `--profile ratifyr`, else a usage error (exit 2) |
+| `--resolved-tree` | the folder already is the exact file set (a commit's files, or `git ls-files -co --exclude-standard` output, with no `.git`): every file is scanned, one committed past a `.gitignore` too, and git is never asked; root-level non-application folders, nested ones the `.gitignore` files ignore and scanner config files are still left out |
 
 `AIDW_TRIVY_DB_DIR` moves trivy's database (default `/opt/ratifyr/data/trivy`) as `AIDW_OSV_DB_DIR` moves
 osv-scanner's; the recorded `db_version` follows it. `codescan.settings.RATIFYR_TUNED` maps every setting

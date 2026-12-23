@@ -1408,10 +1408,11 @@ def _box_cli(argv: list[str], commands: dict[str, str]) -> tuple[int | str | Non
 
 
 def _box_tree(d: Path) -> Path:
-    """The box-mode self-check's tree under `d`: two sources and a lockfile declaring left-pad, beside an empty
-    unfiltered twin (tree.full), a scan policy scoping bandit's B603 and an exception for CVE-1."""
+    """The box-mode self-check's tree under `d`: two sources, a lockfile declaring left-pad and a .env its
+    .gitignore ignores (committed with -f), beside an empty unfiltered twin (tree.full), a scan policy scoping
+    bandit's B603 and an exception for CVE-1."""
     tree = d / "tree"
-    for rel, text in (("src/a.ts", "x"), ("src/a.py", "x"),
+    for rel, text in (("src/a.ts", "x"), ("src/a.py", "x"), (".gitignore", "*.env\n"), (".env", "K=v\n"),
                       ("package-lock.json", '{"packages": {"": {"dependencies": {"left-pad": "1.0.0"}}}}')):
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         (tree / rel).write_text(text, encoding="utf-8")
@@ -1424,7 +1425,8 @@ def _box_tree(d: Path) -> Path:
 
 def _s12_box_mode() -> None:
     """Self-check: box mode (ratifyr runs the CLI in its scan box) through the CLI with stub scanners --
-    raw_findings and direct_dependencies, --sbom, the gitleaks allowlist flags and --platform-tree."""
+    raw_findings and direct_dependencies, --sbom, the gitleaks allowlist flags, --platform-tree and
+    --resolved-tree."""
     import tempfile
 
     commands: dict[str, str] = {}
@@ -1434,9 +1436,12 @@ def _s12_box_mode() -> None:
         code, err = _box_cli(["scan", str(tree), "--profile", "ratifyr", "--tools", _BOX_TOOLS, "--out", str(out),
                               "--policy", str(d / "policy.json"), "--exceptions", str(d / "osv-scanner.toml"),
                               "--sbom", str(sbom), "--gitleaks-stopword", "e2e-smoke", "--gitleaks-stopword", "demo-key",
-                              "--gitleaks-allow-path", "**/e2e/**", "--platform-tree", str(full)], commands)
+                              "--gitleaks-allow-path", "**/e2e/**", "--platform-tree", str(full), "--resolved-tree"], commands)
         assert code == 1, (code, err)  # the platform finding gates
         result, sbom_text, full_dir = json.loads(out.read_text(encoding="utf-8")), sbom.read_text(encoding="utf-8"), str(full.resolve())
+    # (f) --resolved-tree: the tree is the file set, so the .gitignored .env is scanned (the .gitignore itself
+    # is scanner config, never copied).
+    assert result["files"]["scanned"] == 4 and ".env" in result["files"]["top_level"], result["files"]
     # (a) raw_findings: after dedupe and the exceptions (CVE-1 is gone), before the Code Health filter (the
     # licence finding) and the policy (B603); `findings` keeps its meaning; the entries have the same fields.
     assert {f["rule_id"] for f in result["raw_findings"]} == {_SEAM, "B603", "LGPL-3.0"}, result["raw_findings"]
@@ -1467,7 +1472,9 @@ def _s12_box_mode_defaults() -> None:
         tree, out, sbom = _box_tree(d), d / "r.json", d / "sbom.json"
         assert _box_cli(["scan", str(tree), "--profile", "ratifyr", "--tools", _BOX_TOOLS, "--out", str(out)], commands)[0] == 1
         assert commands["gitleaks"] == table["gitleaks"] and commands["semgrep-platform"] == table["semgrep-platform"]
-        assert not sbom.exists() and "raw_findings" in json.loads(out.read_text(encoding="utf-8"))
+        _plain = json.loads(out.read_text(encoding="utf-8"))
+        assert not sbom.exists() and "raw_findings" in _plain
+        assert _plain["files"]["scanned"] == 3 and ".env" not in _plain["files"]["top_level"], "no flag: .gitignore decides"
         # A tool set without syft writes no SBOM; nor does a tree without lockfiles name direct dependencies.
         assert _box_cli(["scan", str(tree / "src"), "--tools", "scc", "--out", str(out), "--sbom", str(sbom)], commands)[0] == 0
         assert not sbom.exists() and json.loads(out.read_text(encoding="utf-8"))["direct_dependencies"] is None
