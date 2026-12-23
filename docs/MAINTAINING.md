@@ -37,6 +37,12 @@ bumps merge themselves once L0 and L1 are green; majors and SDK changes wait for
 L1 and L1.5. Base-image digests move the same way. Apt packages inside `toolchain` are unpinned on
 purpose: the image digest is the pin and the daily rebuild carries the security updates.
 
+A gitleaks bump rebuilds codescan's `base.toml`: `codescan/src/codescan/gitleaks_base.py` copies the default
+rules out of the new binary and keeps only the allowlist entries in its `KEEP` list, so a secret committed in
+vendored code is still found. If the new default config no longer has a `KEEP` entry, the codescan build fails
+and names it. Judge the new entries, update `KEEP`, and rebuild. An entry upstream adds is scanned until someone
+adds it to `KEEP`.
+
 **Scanner data** (Trivy, Grype and OSV databases, checkov policies, gitleaks rules) is baked at
 build, so `scanbase` and `codescan` **rebuild every day** even with no tool bump; `manifest.json`
 inside each image records every database version. A weekly `drift` job turns red when any pin is
