@@ -24,6 +24,7 @@ Moved from ratifyr's agent/src/zap_plan.py; its settings come from appscan.setti
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from typing import Any, Iterable, Literal, TypedDict
@@ -149,51 +150,62 @@ def usable_filters(filters: Iterable[dict]) -> list[tuple[int, str]]:
 # framework provably makes the alert benign), scoped as narrowly as the finding allows so a real
 # occurrence anywhere else still blocks. Not operator-tunable: these are facts about the framework.
 _CSP_NOT_SET, _ANTI_CSRF, _CLICKJACKING = 10038, 10202, 10020
+_HTTP_ONLY_SITE = 10106
 
 
 def default_filters(targets: Iterable[dict]) -> list[dict]:
     """Platform default `alertFilter` entries for the booted targets, applied before any admin
-    filter. Each is scoped to the ORIGIN of the one Next tier that warrants it -- never other tiers
-    or origins, so the .NET API (not Next, token-based CSRF) is still checked for the same findings
+    filter. Each is scoped to the ORIGIN of the one target that warrants it -- never other tiers
+    or origins, so the .NET API (not Next, token-based CSRF) is still checked for the Next findings
     -- and built with the SAME hardened, dot-segment-safe path grammar as operator filters (no
-    hand-written `.*` a traversal could escape). A target carries an optional `framework` id (its
-    booted candidate's); only `next` tiers get defaults."""
+    hand-written `.*` a traversal could escape). A target on this machine (localhost, loopback) gets
+    "HTTP only site"; a target whose optional `framework` id is `next` gets the Next defaults."""
     out: list[dict] = []
     seen: set[tuple[int, str]] = set()
     for target in targets or ():
-        if str((target or {}).get("framework") or "").strip().lower() != "next":
-            continue
         origin = _origin((target or {}).get("base_url"))
         if origin is None:
             continue
-        origin_rx = _origin_prefix(origin)
-        entries = [
-            # Next serves /_next/* (static chunks, the image optimizer) and the favicon through a
-            # handler that runs BEFORE middleware and ignores next.config `headers()` scoped to
-            # _next, so an app cannot set a CSP on those responses at all (verified live 2026-10-26:
-            # manifest rule baked, regex matched, header never applied; middleware never ran). A CSP
-            # on a non-document asset is not security-meaningful regardless. Asset paths + favicon on
-            # THIS origin only -- a real document served without a CSP still trips 10038 elsewhere.
-            (_CSP_NOT_SET, filter_regex("/_next/**", origin_rx)),
-            (_CSP_NOT_SET, filter_regex("/favicon.ico", origin_rx)),
-            # Next Server Actions reject any cross-origin POST (a mandatory Origin/Host check on
-            # every action), so ZAP's "no anti-CSRF token field in the form" heuristic is a
-            # structural false positive: there is no token field because the protection is not
-            # token-based. This Next origin ONLY -- the .NET API tier must still be checked.
-            (_ANTI_CSRF, _origin_regex(origin)),
-        ]
-        # The auth-gated root's anonymous 307-redirect FP (10038/10020 on `/`) is deliberately NOT
-        # filtered here. A global filter keyed on (rule, root-url) also suppressed a GENUINE
-        # missing-header finding on the signed-in 200 root -- the same URL, the same deduped alert,
-        # with no status-code dimension to tell them apart. build_plan instead keeps the bare root
-        # out of the anonymous pass (dropped from its seeds, excluded from its context), so the
-        # unauthenticated redirect is never fetched and the FP never fires, while the signed-in pass
-        # still scans -- and blocks on -- a real header gap on the authenticated 200 root.
+        entries = []
+        # An app on the scanner's own machine is a test boot, served over plain HTTP because it has no
+        # certificate there: "HTTP only site" says nothing about how it is deployed. A remote target (a
+        # staging URL) keeps the alert.
+        if is_local_host(urlsplit(origin).hostname or ""):
+            entries.append((_HTTP_ONLY_SITE, _origin_regex(origin)))
+        if str((target or {}).get("framework") or "").strip().lower() == "next":
+            entries += _next_entries(origin)
         for rule, url in entries:
             if (rule, url) not in seen:
                 seen.add((rule, url))
                 out.append({"ruleId": rule, "newRisk": "False Positive", "url": url, "urlRegex": True})
     return out
+
+
+def _next_entries(origin: str) -> list[tuple[int, str]]:
+    """The Next.js default filters for one Next origin: (rule id, URL regex) pairs."""
+    origin_rx = _origin_prefix(origin)
+    # The auth-gated root's anonymous 307-redirect FP (10038/10020 on `/`) is deliberately NOT
+    # filtered here. A global filter keyed on (rule, root-url) also suppressed a GENUINE
+    # missing-header finding on the signed-in 200 root -- the same URL, the same deduped alert,
+    # with no status-code dimension to tell them apart. build_plan instead keeps the bare root
+    # out of the anonymous pass (dropped from its seeds, excluded from its context), so the
+    # unauthenticated redirect is never fetched and the FP never fires, while the signed-in pass
+    # still scans -- and blocks on -- a real header gap on the authenticated 200 root.
+    return [
+        # Next serves /_next/* (static chunks, the image optimizer) and the favicon through a
+        # handler that runs BEFORE middleware and ignores next.config `headers()` scoped to
+        # _next, so an app cannot set a CSP on those responses at all (verified live 2026-10-26:
+        # manifest rule baked, regex matched, header never applied; middleware never ran). A CSP
+        # on a non-document asset is not security-meaningful regardless. Asset paths + favicon on
+        # THIS origin only -- a real document served without a CSP still trips 10038 elsewhere.
+        (_CSP_NOT_SET, filter_regex("/_next/**", origin_rx)),
+        (_CSP_NOT_SET, filter_regex("/favicon.ico", origin_rx)),
+        # Next Server Actions reject any cross-origin POST (a mandatory Origin/Host check on
+        # every action), so ZAP's "no anti-CSRF token field in the form" heuristic is a
+        # structural false positive: there is no token field because the protection is not
+        # token-based. This Next origin ONLY -- the .NET API tier must still be checked.
+        (_ANTI_CSRF, _origin_regex(origin)),
+    ]
 
 
 _UNRESERVED_SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")  # RFC 3986 unreserved: nothing a URL must encode
@@ -233,6 +245,18 @@ def _bases(targets: Iterable[ZapTarget]) -> list[str]:
     path, and so an excluded one, is below its target's base."""
     found = {urlsplit(str(t.get("base_url") or "")).path.rstrip("/") for t in targets}
     return [""] + sorted(found - {""})
+
+
+def is_local_host(host: str) -> bool:
+    """Whether `host` (a URL's hostname: lowercased, no brackets) is this machine: localhost, or a loopback
+    or unspecified address."""
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
 
 
 def _origin(url: object) -> str | None:
@@ -638,7 +662,8 @@ def _demo() -> None:
             assert len(next(j for j in same["jobs"] if j["type"] == "replacer")["rules"]) == 2
             # No credential anywhere: the anonymous pass alone.
             anonymous = plan_for(plan_targets=[{"base_url": svc, "credential": None}], plan_seeds=[svc + "/"], plan_filters=[])
-            assert [j["type"] for j in anonymous["jobs"]] == ["requestor", "spider", "passiveScan-wait", "activeScan", "report", "export"]
+            assert [j["type"] for j in anonymous["jobs"]] == ["alertFilter", "requestor", "spider", "passiveScan-wait", "activeScan",
+                                                              "report", "export"], "a local target: HTTP only site filtered"
             assert [c["name"] for c in anonymous["env"]["contexts"]] == [_ANONYMOUS]
             for bad in ([], [{"base_url": "ftp://x:1", "credential": None}], [{"base_url": "http://u:pw-secret@h:99999", "credential": None}]):
                 try:
@@ -693,7 +718,8 @@ def _demo() -> None:
                                              for j in jobs if j["type"] in ("spider", "activeScan"))
 
         # Every valid filter becomes a global alertFilter entry; malformed rows are dropped, never raised.
-        entries = jobs[0]["alertFilters"]
+        entries = [e for e in jobs[0]["alertFilters"] if e["ruleId"] != _HTTP_ONLY_SITE]
+        assert [e["ruleId"] for e in jobs[0]["alertFilters"]][:3] == [_HTTP_ONLY_SITE] * 3, "each local target first"
         assert [(e["ruleId"], e["newRisk"], e["urlRegex"]) for e in entries] == [
             (10038, "False Positive", True), (10020, "False Positive", True)], entries
         assert entries[0]["url"] == filter_regex("/api/**") and entries[1]["url"] == filter_regex("/health")
@@ -733,10 +759,12 @@ def _demo() -> None:
 
             # Platform default filters: a Next TARGET gets 10038 (scoped to /_next/** + favicon on ITS
             # origin) and 10202 (its origin only); a non-Next tier on another origin gets none, so its own
-            # 10038/10202 still block. All three are origin-anchored and dot-segment-safe.
+            # 10038/10202 still block. All three are origin-anchored and dot-segment-safe. Each local target
+            # also gets 10106 (HTTP only site) on its own origin.
             nweb, napi = "http://127.0.0.1:3000", "http://127.0.0.1:5080"
             nd = default_filters([{"base_url": nweb + "/", "framework": "Next"}, {"base_url": napi, "framework": "aspnet"}])
-            assert [(f["ruleId"], f["urlRegex"]) for f in nd] == [(10038, True), (10038, True), (10202, True)], nd
+            assert [(f["ruleId"], f["urlRegex"]) for f in nd] == [
+                (10106, True), (10038, True), (10038, True), (10202, True), (10106, True)], nd
             csp = [f["url"] for f in nd if f["ruleId"] == 10038]
             assert any(re.fullmatch(u, nweb + "/_next/static/chunks/a.js") for u in csp)
             assert any(re.fullmatch(u, nweb + "/_next/image?url=x") for u in csp)
@@ -752,13 +780,24 @@ def _demo() -> None:
         csrf = next(f["url"] for f in nd if f["ruleId"] == _ANTI_CSRF)
         assert re.fullmatch(csrf, nweb + "/notes") and re.fullmatch(csrf, nweb + "/")
         assert not re.fullmatch(csrf, napi + "/items"), "10202 only on the Next origin, never the API tier"
-        assert default_filters([]) == [] and default_filters([{"base_url": nweb, "framework": "aspnet"}]) == []
+        assert default_filters([]) == []
+        # HTTP only site: every target on this machine, on its own origin only; a remote target keeps the alert.
+        only = [f["url"] for f in nd if f["ruleId"] == _HTTP_ONLY_SITE]
+        assert re.fullmatch(only[0], nweb + "/notes") and re.fullmatch(only[1], napi + "/items")
+        assert not re.fullmatch(only[0], napi + "/") and not re.fullmatch(only[0], "http://127.0.0.1:30001/")
+        for local in ("http://localhost:8080", "http://[::1]:8080", "http://0.0.0.0:8080", "http://127.0.0.2:8080"):
+            assert [f["ruleId"] for f in default_filters([{"base_url": local}])] == [_HTTP_ONLY_SITE], local
+        for remote in ("https://staging.example.com", "http://10.0.0.5:8080", "http://localhost.evil.com:8080",
+                       "http://host.docker.internal:3000"):
+            assert default_filters([{"base_url": remote, "framework": "aspnet"}]) == [], remote
+        assert [f["ruleId"] for f in default_filters([{"base_url": "https://app.example", "framework": "next"}])] == [
+            10038, 10038, 10202], "a remote Next target: the Next defaults alone"
         # Two Next tiers de-dup to one set per origin; a bad base_url is skipped.
-        assert len(default_filters([{"base_url": nweb, "framework": "next"}, {"base_url": nweb + "/", "framework": "next"}])) == 3
+        assert len(default_filters([{"base_url": nweb, "framework": "next"}, {"base_url": nweb + "/", "framework": "next"}])) == 4
         assert default_filters([{"base_url": "ftp://x", "framework": "next"}]) == []
         # build_plan prepends them: a Next target yields the 3 default filters before any admin filter.
         nxt_jobs = build_plan([{"base_url": nweb + "/", "credential": None, "framework": "next"}], [], [], False, "/d", "r", [])["jobs"]
-        assert [f["ruleId"] for j in nxt_jobs if j["type"] == "alertFilter" for f in j["alertFilters"]] == [10038, 10038, 10202]
+        assert [f["ruleId"] for j in nxt_jobs if j["type"] == "alertFilter" for f in j["alertFilters"]] == [10106, 10038, 10038, 10202]
 
         def _s06_auth_gated_next_root() -> None:
             """Self-check, second half: an auth-gated Next target gets the same three default filters as a public one, and build_plan keeps its bare root out of the anonymous pass."""
@@ -766,8 +805,9 @@ def _demo() -> None:
             # one also hid the real finding on the signed-in 200 root); build_plan keeps the anonymous root
             # out of scope instead (asserted next). So an auth-gated target gets the same 3 as a public one.
             auth_t = {"base_url": nweb + "/", "credential": {"kind": "cookie", "header_value": "s=1"}, "framework": "next"}
-            assert [f["ruleId"] for f in default_filters([auth_t])] == [10038, 10038, 10202], default_filters([auth_t])
-            assert [f["ruleId"] for f in default_filters([{"base_url": nweb + "/", "credential": None, "framework": "next"}])] == [10038, 10038, 10202]
+            assert [f["ruleId"] for f in default_filters([auth_t])] == [10106, 10038, 10038, 10202], default_filters([auth_t])
+            assert [f["ruleId"] for f in default_filters([{"base_url": nweb + "/", "credential": None, "framework": "next"}])] == [
+                10106, 10038, 10038, 10202]
 
             # build_plan keeps the credentialed origin's bare root out of the ANONYMOUS pass (dropped from its
             # seeds, excluded from its context) but scans it in the signed-in pass, so a real header gap on
@@ -786,10 +826,11 @@ def _demo() -> None:
         return _s06_auth_gated_next_root()
     _s06_two_next_tiers_de_dup_to_one()
     def _s07_the_demo_targets_no_framewor() -> None:
-        # The demo targets (no framework key) produce no defaults, so the existing filter assertions hold.
-        """Self-check that targets with no framework get no default filters, and that the ZAP settings
-        round-trip through their formatters with sane defaults."""
-        assert not any(j.get("alertFilters") for j in plan_for(plan_filters=[], plan_seeds=[])["jobs"])
+        # The demo targets (local, no framework key) get only HTTP only site, so the filter assertions hold.
+        """Self-check that local targets with no framework get only the HTTP only site default, and that the
+        ZAP settings round-trip through their formatters with sane defaults."""
+        assert {f["ruleId"] for j in plan_for(plan_filters=[], plan_seeds=[])["jobs"] for f in j.get("alertFilters", ())} == {
+            _HTTP_ONLY_SITE}, "local targets: HTTP only site alone"
 
         # The ZAP settings: each a pos_int (0 refused) read from its env var at each access.
         names = sorted(n for n in settings.NAMES if n.startswith("AIDW_ZAP_"))

@@ -30,8 +30,9 @@ from typing import Any
 from ratifyr_report import redaction
 
 from . import settings
-from .probe import Ran, Runner, is_local_host
+from .probe import Ran, Runner
 from .routes import is_plumbing, matches_patterns
+from .zap_plan import is_local_host
 from .zap_report import truncate_middle
 
 # (width, height, mobile): ratifyr's design_static_checks.RESPONSIVE_VIEWPORTS.

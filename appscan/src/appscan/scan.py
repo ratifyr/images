@@ -50,7 +50,7 @@ from . import runner as runners
 from .probe import Runner
 from .report import VERSION
 from .routes import concrete_paths, matches_patterns, route_as_written, split_method
-from .zap_plan import _exclude_regex
+from .zap_plan import _exclude_regex, is_local_host
 
 CHECKS = scan_input.CHECKS
 GRACE_SECONDS = 10.0  # after the deadline, what a timed-out check gets to kill its process and clean up
@@ -90,7 +90,7 @@ Executor = Callable[[Scan], "tuple[str, Any, str]"]
 
 def is_this_machine(host: str) -> bool:
     """Whether a URL's host is this machine (or, from a container, the Docker host)."""
-    return probe.is_local_host(host) or host in THIS_MACHINE
+    return is_local_host(host) or host in THIS_MACHINE
 
 
 def zap_mode(urls: list[str], *, active: bool, allow_remote: bool) -> str:
@@ -290,7 +290,7 @@ def _scan(doc: dict[str, Any], run: Runner, scan_id: str, ca_bundle: str | None,
     return Scan(doc=doc, run=run, scan_id=scan_id, ca_bundle=ca_bundle, zap_active=zap_active, targets=targets, base=base,
                 services=[t["base_url"] for t in targets if t["base_url"] != base], pages=pages, apis=apis,
                 anonymous=anonymous, seeds=seeds, touched=touched, storage_state=ui_state, states=states, idp_origin=idp_origin,
-                idp_port=idp.port if idp.hostname and probe.is_local_host(idp.hostname) else None,
+                idp_port=idp.port if idp.hostname and is_local_host(idp.hostname) else None,
                 local_tls=all(map(is_this_machine, _tls_hosts(doc, targets))))
 
 

@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import json
 import shlex
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, TypedDict
 
-from .app import PLACEHOLDER, load, order
+from .app import PLACEHOLDER, in_production, load, order
 
 OUT_VAR = "${APPSCAN_OUT}"  # the build output folder in a rendered script, chosen when the script runs
 DEFAULT_PORT_BASE = 3100
@@ -28,13 +28,14 @@ class Step(TypedDict):
     tier: str
     primary: bool
     build: str | None
-    start: str
+    start: str | None  # None: no server of its own here; the process `via` serves it
     env: dict[str, str]
     port: int
     url: str
     ready: dict[str, Any]
     depends_on: list[str]
     framework: str | None
+    via: str | None  # the prod profile's prod_via: the process that serves this one at its own port
 
 
 def url(port: int) -> str:
@@ -52,10 +53,17 @@ def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int]
          out: str = ".appscan/out", port_base: int = DEFAULT_PORT_BASE) -> list[Step]:
     """The steps for start file `app` (checked first: AppError when it breaks a rule), in dependency order.
     `profile` dev takes a process's dev commands where it has a dev start (prod otherwise); `ports` names a
-    process's port (port_base + its place in the file otherwise); each process builds into `out`/<name>."""
+    process's port (port_base + its place in the file otherwise); each process builds into `out`/<name>. In the
+    prod profile a process with prod_via starts nothing: its step has no build or start, comes after the process
+    that serves it, and takes that process's port (so {url:x} and {origin:x} name the server, and its target is
+    scanned there)."""
     processes = load(app)["processes"]
     given = ports or {}
     port = {name: given.get(name, port_base + i) for i, name in enumerate(processes)}
+    served = {} if profile == "dev" else {n: p["prod_via"] for n, p in processes.items() if p.get("prod_via")}
+    port.update({name: port[via] for name, via in served.items()})
+    if served:
+        processes = in_production(processes)
 
     def filled(text: str, name: str) -> str:
         """`text` with {port}, {out}, {url:x} and {origin:x} replaced for process `name`."""
@@ -70,22 +78,25 @@ def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int]
             return (origin if kind == "origin" else url)(port[other])
         return PLACEHOLDER.sub(one, text)
 
-    steps: list[Step] = []
-    for name in order(processes):
-        process = processes[name]
-        block = "dev" if profile == "dev" and "dev" in process["start"] else "prod"
-        build = (process.get("build") or {}).get(block)
-        env = {k: filled(v, name) for k, v in (process.get("env") or {}).items()}
-        if "port_env" in process:
-            env[process["port_env"]] = filled(process.get("port_format", "{port}"), name)
-        ready = process.get("ready") or {}
-        steps.append(Step(
-            name=name, cwd=process["cwd"], tier=process["tier"], primary=bool(process.get("primary")),
-            build=filled(build, name) if build else None, start=filled(process["start"][block], name), env=env,
-            port=port[name], url=url(port[name]),
-            ready={"url": url(port[name]) + ready.get("path", "/"), "status": ready.get("status")},
-            depends_on=list(process.get("depends_on") or []), framework=process.get("framework")))
-    return steps
+    return [_step(name, processes[name], profile, port[name], served.get(name), filled) for name in order(processes)]
+
+
+def _step(name: str, process: Mapping[str, Any], profile: str, port: int, via: str | None,
+          filled: Callable[[str, str], str]) -> Step:
+    """One process's step: its `profile` commands with placeholders `filled`, its env (none when it starts
+    nothing: prod_via), its port and readiness check."""
+    block = "dev" if profile == "dev" and "dev" in process["start"] else "prod"
+    build = (process.get("build") or {}).get(block)
+    start = process["start"].get(block)
+    env = {k: filled(v, name) for k, v in (process.get("env") or {}).items()} if start else {}
+    if start and "port_env" in process:
+        env[process["port_env"]] = filled(process.get("port_format", "{port}"), name)
+    ready = process.get("ready") or {}
+    return Step(
+        name=name, cwd=process["cwd"], tier=process["tier"], primary=bool(process.get("primary")),
+        build=filled(build, name) if build else None, start=filled(start, name) if start else None, env=env,
+        port=port, url=url(port), ready={"url": url(port) + ready.get("path", "/"), "status": ready.get("status")},
+        depends_on=list(process.get("depends_on") or []), framework=process.get("framework"), via=via)
 
 
 def targets(steps: Sequence[Step]) -> dict[str, Any]:
@@ -180,7 +191,10 @@ def _build(step: Step) -> list[str]:
 
 
 def _start(step: Step) -> list[str]:
-    """The lines that start one process in the background, record its pid and wait until it answers."""
+    """The lines that start one process in the background, record its pid and wait until it answers (none
+    for a process another one serves)."""
+    if step["start"] is None:
+        return []
     name, port = step["name"], step["port"]
     env = "".join(f" {_sh(f'{k}={v}')}" for k, v in step["env"].items())
     status = step["ready"]["status"]
@@ -237,6 +251,23 @@ def _demo() -> None:
     nxt = _example()
     nxt["processes"]["web"]["framework"] = "next"
     assert [t.get("framework") for t in targets(plan(nxt))["targets"]] == ["next", None], "the web's own framework only"
+
+    # prod_via: the API serves the built web app. prod starts only the API and scans the web at its port.
+    via = _example()
+    via["processes"]["web"].update(prod_via="api", framework="angular")
+    via["processes"]["web"].pop("build")
+    via["processes"]["web"]["start"].pop("prod")
+    v_api, v_web = plan(via)
+    assert (v_web["start"], v_web["build"], v_web["via"], v_web["port"], v_web["env"]) == (None, None, "api", 3100, {})
+    assert v_api["env"]["WEB_ORIGIN"] == "http://localhost:3100" and v_api["via"] is None, "the server's own origin"
+    assert targets([v_api, v_web])["targets"] == [
+        {"name": "web", "url": "http://localhost:3100", "tier": "ui", "framework": "angular"},
+        {"name": "api", "url": "http://127.0.0.1:3100", "tier": "api"}], "one server, both tiers"
+    v_script = render_sh(plan(via, out=OUT_VAR))
+    assert "starting api" in v_script and "building web" not in v_script and "starting web" not in v_script
+    assert "ready web" not in v_script and v_script.count('echo "$pid" >>') == 1, "nothing started for web"
+    d_api, d_web = plan(via, profile="dev")
+    assert d_web["start"] == "npm run dev" and d_web["port"] == 3101 and d_web["via"] is None, "dev runs it itself"
 
     cyclic = _example()
     cyclic["processes"]["api"]["depends_on"] = ["web"]

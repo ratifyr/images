@@ -154,6 +154,14 @@ Next.js web app on a .NET API:
   that target: what the framework itself causes (no CSP on its `/_next/` files and favicon, which an app
   cannot set; no anti-CSRF token in a Server Action form, which Next.js protects by origin) is reported as
   filtered, not as the app's.
+- `prod_via` is for a web app that has no server of its own in production: the built files are served by
+  another process, such as an API that serves them from its own origin (an Angular or Blazor app). Give the
+  process a `start.dev` and no `start.prod` or `build.prod`, and name the serving process, whose production
+  build builds the web app too: `"prod_via": "api"`. The prod profile then starts only the API and scans the
+  web app at the API's port; `{url:web}` and `{origin:web}` name that port. The dev profile starts the web
+  app on its own port, as usual.
+- An app on the scanner's own machine (`localhost`, `127.0.0.1`) runs without HTTPS, so ZAP's "HTTP only
+  site" alert is reported as filtered there. A remote target, such as a staging URL, keeps it.
 - `config` names settings the app needs at startup. They come from the environment, never from this file;
   `placeholder_ok` lets the app start with a placeholder when the environment has none.
 

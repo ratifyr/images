@@ -35,7 +35,6 @@ Production route check (`check_prod_routes`, `verdicts`): generic rules, no fram
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import shutil
@@ -49,7 +48,7 @@ from ratifyr_report import redaction
 
 from . import settings
 from .routes import canonical_route, concrete_paths, is_plumbing, matches_patterns, probe_url, split_method, unprobeable
-from .zap_plan import CREDENTIAL_HEADERS
+from .zap_plan import CREDENTIAL_HEADERS, is_local_host
 
 
 class Ran(NamedTuple):
@@ -90,18 +89,6 @@ BLOCKING = ("error", "missing")
 MUST_EXIST = frozenset({"rule"})
 # Seed sources, strongest first: a route keeps its first.
 SEED_SOURCES = ("launch", "api", "rule", "rule_write", "param", "spec")
-
-
-def is_local_host(host: str) -> bool:
-    """Whether `host` (a URL's hostname: lowercased, no brackets) is this machine: localhost, or a loopback
-    or unspecified address."""
-    if host == "localhost":
-        return True
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return address.is_loopback or address.is_unspecified
 
 
 def _encoded(url: str) -> str:
