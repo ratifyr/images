@@ -54,8 +54,10 @@ def extract(report: Any) -> dict[str, Any]:
         return round(value * 100) if isinstance(value, (int, float)) else None
 
     def selector(audit: dict[str, Any]) -> str | None:
-        """The audit's first failing node's selector, cut, or None."""
-        for item in ((audit.get("details") or {}).get("items") or [])[:1]:
+        """The audit's first failing node's selector, cut, or None. An insight audit's items can be a mapping
+        (document-latency-insight on a redirected page: {"noRedirects": {...}}), which names no node."""
+        items = (audit.get("details") or {}).get("items")
+        for item in (items if isinstance(items, list) else [])[:1]:
             node = item.get("node") if isinstance(item, dict) else None
             if isinstance(node, dict) and node.get("selector"):
                 return str(node["selector"])[:text_chars]
@@ -238,6 +240,10 @@ def _demo_extract() -> None:
     assert summary["failing"][0]["title"] == "x" * 7 and summary["failing"][2]["selector"] == "main > ", summary
     assert extract(report)["failing"][0]["title"] == "x" * 50, "an override never outlives itself"
     assert extract({}) == {"performance": None, "accessibility": None, "failing": []}
+    # A redirected page's insight audit carries a mapping of items: still a readable report, with no selector.
+    redirected = {"categories": {}, "audits": {"document-latency-insight": {"title": "t", "score": 0.5, "details": {
+        "items": {"noRedirects": {"label": "Had redirects", "value": False}}}}}}
+    assert extract(redirected)["failing"] == [{"id": "document-latency-insight", "title": "t", "score": 0.5, "selector": None}]
 
 
 def _demo_caps() -> None:
