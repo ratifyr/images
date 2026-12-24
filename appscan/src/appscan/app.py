@@ -24,8 +24,9 @@ from .input import problems, schema
 # The placeholders a command, an env value or port_format may hold. Any other brace (a shell's ${VAR}) is
 # left alone.
 PLACEHOLDER = re.compile(r"\{(port|out|(?:url|origin):[^}]*)\}")
-_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
-_VARIABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")  # an environment variable's name (as port_env's schema)
+# Matched with fullmatch: `$` would also match before a final newline ("web\n").
+_NAME = re.compile(r"[A-Za-z0-9_-]+")
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # an environment variable's name (as port_env's schema)
 
 
 class AppError(ValueError):
@@ -61,7 +62,7 @@ def _process_rules(name: str, process: Mapping[str, Any], processes: Mapping[str
     found = [f"processes.{name}.depends_on: no process named {d!r}" for d in process.get("depends_on") or []
              if d not in processes]
     found += [f"processes.{name}.env: {k!r} is not a variable name (letters, digits and '_', not a digit first)"
-              for k in process.get("env") or {} if not _VARIABLE.match(k)]
+              for k in process.get("env") or {} if not _VARIABLE.fullmatch(k)]
     for text in _texts(process):
         found += [f"processes.{name}: {{{m}}} names no process" for m in PLACEHOLDER.findall(text)
                   if ":" in m and m.split(":", 1)[1] not in processes]
@@ -71,7 +72,7 @@ def _process_rules(name: str, process: Mapping[str, Any], processes: Mapping[str
 def _rules(app: Mapping[str, Any]) -> list[str]:
     """The start file's rules past its schema."""
     processes = app["processes"]
-    found = [f"processes.{n}: a process name is letters, digits, '-' and '_'" for n in processes if not _NAME.match(n)]
+    found = [f"processes.{n}: a process name is letters, digits, '-' and '_'" for n in processes if not _NAME.fullmatch(n)]
     for name, process in processes.items():
         found += _process_rules(name, process, processes)
     primary = [n for n, p in processes.items() if p.get("primary")]
@@ -163,6 +164,11 @@ def _demo() -> None:
         (lambda p: p["api"].update(port_env="1X"), "processes.api.port_env: must match"),
         (lambda p: p["web"]["env"].update({"-Secho X #": "1"}), "processes.web.env: '-Secho X #' is not a variable"),
         (lambda p: p["api"].update(colour="red"), "processes.api: unknown key 'colour'"),
+        # A final newline passes neither a name rule nor a schema pattern.
+        (lambda p: p.update({"web\n": p.pop("web")}), "a process name is letters"),
+        (lambda p: p["web"]["env"].update({"A\n": "1"}), "processes.web.env: 'A\\n' is not a variable"),
+        (lambda p: p["api"].update(port_env="PORT\n"), "processes.api.port_env: must match"),
+        (lambda p: p["web"].update(framework="next\n"), "processes.web.framework: must match"),
     ]
     for edit, want in cases:
         assert want in _refused(changed(edit)), (want, _refused(changed(edit)))

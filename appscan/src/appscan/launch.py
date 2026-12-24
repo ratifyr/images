@@ -189,7 +189,7 @@ def _start(step: Step) -> list[str]:
             f' > "$state/logs/{name}.log" 2>&1 < /dev/null &',
             "pid=$!",
             'echo "$pid" >> "$state/pids"',
-            f"ready {name} \"$pid\" {shlex.quote(step['ready']['url'])} {shlex.quote(str(status or ''))}"]
+            f"ready {shlex.quote(name)} \"$pid\" {shlex.quote(step['ready']['url'])} {shlex.quote(str(status or ''))}"]
 
 
 def render_sh(steps: Sequence[Step], config: Iterable[Mapping[str, Any]] = (), out: str = ".appscan/out",

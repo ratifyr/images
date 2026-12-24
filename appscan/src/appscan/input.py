@@ -131,12 +131,34 @@ def _array_problems(value: list[Any], node: Mapping[str, Any], root: Mapping[str
     return found
 
 
+@lru_cache(maxsize=None)
+def _ecma(pattern: str) -> re.Pattern[str]:
+    r"""A schema pattern (ECMA-262, no flags) as a Python regex. There `$` matches only at the very end; Python's
+    also matches before a final newline, so "web\n" would pass "^[a-z]+$". Each `$` outside a character class
+    becomes `\Z`."""
+    out: list[str] = []
+    escaped = in_class = False
+    for ch in pattern:
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "$" and not in_class:
+            ch = r"\Z"
+        out.append(ch)
+    return re.compile("".join(out))
+
+
 def _scalar_problems(value: Any, node: Mapping[str, Any], at: str) -> list[str]:
     """A string's length and pattern, a number's range."""
     if isinstance(value, str):
         if len(value) < node.get("minLength", 0) or len(value) > node.get("maxLength", len(value)):
             return [f"{at}: must be {node.get('minLength', 0)} to {node.get('maxLength', 'any')} characters"]
-        if "pattern" in node and not re.search(node["pattern"], value):
+        if "pattern" in node and not _ecma(node["pattern"]).search(value):
             return [f"{at}: must match {node['pattern']}"]
     elif _is(value, "number"):
         if value < node.get("minimum", value) or value > node.get("maximum", value):
@@ -339,6 +361,10 @@ def _demo() -> None:
     """Self-check: the example loads with its defaults; the settings view; every refusal names its problem and
     never a credential value."""
     doc = load(_example())
+    # Patterns mean what JSON Schema says: `$` is the end of the string, never "before a final newline".
+    assert _scalar_problems("web\n", {"pattern": "^[a-z]+$"}, "x") == ["x: must match ^[a-z]+$"]
+    assert _scalar_problems("web", {"pattern": "^[a-z]+$"}, "x") == []
+    assert _ecma(r"^[$]\$a$").pattern == r"^[$]\$a\Z", "a $ in a class or escaped stays a dollar sign"
     assert doc["targets"][0] == {"name": "web", "url": "http://127.0.0.1:3101", "tier": "ui"}, doc["targets"]
     assert doc["routes"][0] == {"path": "/orders/[id]", "method": "GET", "tier": "ui", "access": "roles", "roles": ["admin"],
                                 "source": "rule"}, doc["routes"]
