@@ -122,10 +122,14 @@ function scanPage({ tolerance, findingsMax, fontNodesMax, systemFonts, svgPathDa
 
   // checkVisibility also sees an ancestor's opacity:0, which the element's own computed style does
   // not. A 1x1 box is the visually-hidden (sr-only) pattern: there for screen readers, never seen.
+  // The visually-hidden idiom (sr-only, visually-hidden): clipped to nothing on purpose, so a screen
+  // reader still reads it. Padding can make its box bigger than 1px, and checkVisibility ignores clipping.
+  const clippedToNothing = (cs) => /^rect\(0px,? 0px,? 0px,? 0px\)$/.test(cs.clip) || /^inset\(50%\)$/.test(cs.clipPath);
   const isShown = (el) => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && (r.width > 1 || r.height > 1)
-      && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      && !clippedToNothing(getComputedStyle(el));
   };
 
   const clips = (overflow) => overflow === 'hidden' || overflow === 'clip';

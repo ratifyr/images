@@ -34,6 +34,7 @@ class Step(TypedDict):
     url: str
     ready: dict[str, Any]
     depends_on: list[str]
+    framework: str | None
 
 
 def url(port: int) -> str:
@@ -83,17 +84,18 @@ def plan(app: Mapping[str, Any], profile: str = "prod", ports: Mapping[str, int]
             build=filled(build, name) if build else None, start=filled(process["start"][block], name), env=env,
             port=port[name], url=url(port[name]),
             ready={"url": url(port[name]) + ready.get("path", "/"), "status": ready.get("status")},
-            depends_on=list(process.get("depends_on") or [])))
+            depends_on=list(process.get("depends_on") or []), framework=process.get("framework")))
     return steps
 
 
 def targets(steps: Sequence[Step]) -> dict[str, Any]:
     """The scan targets the steps start (`appscan scan --targets`), the primary process first. A ui process is
     scanned at its browser-facing origin ({origin:x}: the one its CORS lists, AUTH_URL and saved sessions name),
-    an api process at its URL."""
+    an api process at its URL; a process's `framework` goes with its target."""
     ranked = sorted(steps, key=lambda s: not s["primary"])
     return {"targets": [{"name": s["name"], "url": origin(s["port"]) if s["tier"] == "ui" else s["url"],
-                         "tier": s["tier"]} for s in ranked]}
+                         "tier": s["tier"], **({"framework": s["framework"]} if s.get("framework") else {})}
+                        for s in ranked]}
 
 
 def _sh(text: str) -> str:
@@ -231,6 +233,10 @@ def _demo() -> None:
     assert dev_api["start"] == "dotnet run" and dev_api["build"] is None and dev_api["port"] == 4000
     assert dev_web["url"] == "http://127.0.0.1:8080" and dev_api["env"]["WEB_ORIGIN"] == "http://localhost:8080"
     assert [t["name"] for t in targets([api, web])["targets"]] == ["web", "api"], "primary first"
+    assert api["framework"] is None and "framework" not in targets([api])["targets"][0], "none declared, none passed"
+    nxt = _example()
+    nxt["processes"]["web"]["framework"] = "next"
+    assert [t.get("framework") for t in targets(plan(nxt))["targets"]] == ["next", None], "the web's own framework only"
 
     cyclic = _example()
     cyclic["processes"]["api"]["depends_on"] = ["web"]

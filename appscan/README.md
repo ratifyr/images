@@ -125,7 +125,7 @@ Next.js web app on a .NET API:
       "ready": {"path": "/health", "status": 200}
     },
     "web": {
-      "cwd": "apps/web", "tier": "ui", "primary": true,
+      "cwd": "apps/web", "tier": "ui", "primary": true, "framework": "next",
       "build": {"prod": "npm ci && npm run build"},
       "start": {"dev": "npm run dev", "prod": "npx next start -p {port}"},
       "port_env": "PORT",
@@ -150,6 +150,10 @@ Next.js web app on a .NET API:
 - `env` names are variable names (letters, digits and `_`, not a digit first).
 - `depends_on` starts another process first. `ready` is the path (and status) that means "started"; without
   it, any answer at `/` will do. `primary` marks the target scanned first.
+- `framework` names what the process is built with. `next` (Next.js) turns on ZAP's Next.js defaults for
+  that target: what the framework itself causes (no CSP on its `/_next/` files and favicon, which an app
+  cannot set; no anti-CSRF token in a Server Action form, which Next.js protects by origin) is reported as
+  filtered, not as the app's.
 - `config` names settings the app needs at startup. They come from the environment, never from this file;
   `placeholder_ok` lets the app start with a placeholder when the environment has none.
 

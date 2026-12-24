@@ -3,3 +3,7 @@ main { padding: 16px; }
 nav a { display: inline-block; padding: 12px 8px; color: #0b3d91; }
 .note { color: #333333; }
 .wide { width: 900px; max-width: 100%; box-sizing: border-box; padding: 16px; border: 1px solid #555555; }
+/* The two visually-hidden idioms, each with padding that makes its box bigger than 1px: not shown, so no text-clip. */
+.skip { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 8px 12px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip:focus { width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; }
+.hidden-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 4px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }

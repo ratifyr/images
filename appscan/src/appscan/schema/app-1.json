@@ -38,6 +38,7 @@
         "cwd": {"type": "string", "minLength": 1},
         "tier": {"enum": ["ui", "api"]},
         "primary": {"type": "boolean", "description": "The target scanned first (at most one)."},
+        "framework": {"type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9.-]*$", "description": "The web framework the process serves, passed on with its target. \"next\" turns on the Next.js defaults: ZAP's CSP alert on /_next/** assets and the favicon, and its anti-CSRF-token alert (Server Actions check the origin instead), are filtered on that origin only."},
         "build": {"type": "object", "additionalProperties": false, "properties": {"dev": {"$ref": "#/$defs/command"}, "prod": {"$ref": "#/$defs/command"}}},
         "start": {"type": "object", "additionalProperties": false, "required": ["prod"], "properties": {"dev": {"$ref": "#/$defs/command"}, "prod": {"$ref": "#/$defs/command"}}},
         "port_env": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "The variable the process reads its port from."},
