@@ -57,7 +57,9 @@ may take up to 15.
 
 **Signed in.** `--header 'Authorization: Bearer …'` or `--header 'Cookie: …'` scans the API signed in, and
 `--storage-state state.json` (a Playwright storage state) does the same for the browser checks. The values
-never appear in any output. Without them, every check runs signed out.
+never appear in any output. Without them, every check runs signed out, and the browser checks (Lighthouse
+and the UI probe) open only the pages that need no sign-in: those in `anonymous`, and, when no identity
+provider is given, those with no `access`.
 
 **Remote apps.** ZAP attacks what it scans, so appscan refuses a target that is not this machine unless you
 pass `--allow-remote`. ZAP then only watches (a passive scan) unless you also pass `--active`. Attack only an
@@ -160,8 +162,9 @@ Next.js web app on a .NET API:
   build builds the web app too: `"prod_via": "api"`. The prod profile then starts only the API and scans the
   web app at the API's port; `{url:web}` and `{origin:web}` name that port. The dev profile starts the web
   app on its own port, as usual.
-- An app on the scanner's own machine (`localhost`, `127.0.0.1`) runs without HTTPS, so ZAP's "HTTP only
-  site" alert is reported as filtered there. A remote target, such as a staging URL, keeps it.
+- An app on the scanner's own machine (`localhost`, `127.0.0.1`, or `host.docker.internal` from a container)
+  runs without HTTPS, so ZAP's "HTTP only site" alert is reported as filtered there. A remote target, such as a
+  staging URL, keeps it.
 - `config` names settings the app needs at startup. They come from the environment, never from this file;
   `placeholder_ok` lets the app start with a placeholder when the environment has none.
 

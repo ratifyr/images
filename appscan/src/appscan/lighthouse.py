@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from ratifyr_report import redaction
@@ -71,15 +71,18 @@ def extract(report: Any) -> dict[str, Any]:
     return {"performance": score("performance"), "accessibility": score("accessibility"), "failing": failing}
 
 
-def lighthouse_routes(routes: list[str], anonymous: list[str], storage_state: str | None, idp_url: str) -> list[str]:
+def lighthouse_routes(routes: list[str], anonymous: list[str], storage_state: str | None, idp_url: str,
+                      signed_in: Collection[str] = ()) -> list[str]:
     """Which routes Lighthouse scores. With a saved session: every screen except the auth plumbing (it always
     bounces straight to the IdP). An IdP but no saved session: only the routes declared anonymous, so a route
-    that requires sign-in isn't scored as a null "not measured". Neither: every route. Pure."""
+    that requires sign-in isn't scored as a null "not measured". Neither: every screen but the auth plumbing and
+    the routes declared `signed_in` and not anonymous (signed out, the browser would only reach where the app
+    sends it to sign in, which may be off-site). Pure."""
     if storage_state:
         return [r for r in routes if not is_plumbing(r)]
     if idp_url:
         return [r for r in routes if matches_patterns(r, anonymous)]
-    return list(routes)
+    return [r for r in routes if not is_plumbing(r) and (r not in signed_in or matches_patterns(r, anonymous))]
 
 
 _FLAGS = ("--output=json", "--only-categories=performance,accessibility", "--quiet")
@@ -294,7 +297,10 @@ def _demo_command() -> None:
     every = ["/", "/orders", "/signin", "/logout", "/api/auth-config"]
     assert lighthouse_routes(every, ["/"], "test-results/.auth/bo.json", "https://localhost:9400") == ["/", "/orders"]
     assert lighthouse_routes(every, ["/"], None, "https://localhost:9400") == ["/"]
-    assert lighthouse_routes(every, ["/"], None, "") == every
+    assert lighthouse_routes(every, ["/"], None, "") == ["/", "/orders"], "no session, no IdP: no plumbing"
+    assert lighthouse_routes(every, [], None, "", signed_in={"/", "/orders"}) == [], "every screen needs sign-in"
+    assert lighthouse_routes(every, ["/"], None, "", signed_in={"/", "/orders"}) == ["/"], "anonymous wins"
+    assert lighthouse_routes(every, [], "saved", "", signed_in=every) == ["/", "/orders"], "a session opens them"
 
 
 def _demo_run() -> None:

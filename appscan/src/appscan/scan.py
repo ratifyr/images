@@ -50,11 +50,10 @@ from . import runner as runners
 from .probe import Runner
 from .report import VERSION
 from .routes import concrete_paths, matches_patterns, route_as_written, split_method
-from .zap_plan import _exclude_regex, is_local_host
+from .zap_plan import _exclude_regex, is_local_host, is_this_machine
 
 CHECKS = scan_input.CHECKS
 GRACE_SECONDS = 10.0  # after the deadline, what a timed-out check gets to kill its process and clean up
-THIS_MACHINE = frozenset({"host.docker.internal"})  # besides loopback: the Docker host, from a container
 _SEVERITY = zap_report._SEVERITY
 
 
@@ -87,11 +86,6 @@ Executor = Callable[[Scan], "tuple[str, Any, str]"]
 
 
 # ---- safety ----
-
-def is_this_machine(host: str) -> bool:
-    """Whether a URL's host is this machine (or, from a container, the Docker host)."""
-    return is_local_host(host) or host in THIS_MACHINE
-
 
 def zap_mode(urls: list[str], *, active: bool, allow_remote: bool) -> str:
     """"active" or "passive" for a ZAP scan of `urls`. Raises ValueError, before any request is sent, for a
@@ -351,8 +345,12 @@ def _check_zap(s: Scan) -> tuple[str, Any, str]:
 
 def _browser_routes(s: Scan) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """The pages a browser check opens (lighthouse_routes' rule: every page with a default saved session, else
-    the anonymous ones when there is an IdP) and each one's own saved session (none: signed out)."""
-    routes = lighthouse.lighthouse_routes(s.pages, s.anonymous, "saved" if s.storage_state else None, s.idp_origin)
+    the anonymous ones when there is an IdP, else every page not declared signed in) and each one's own saved
+    session (none: signed out)."""
+    signed_in = {p for r in s.doc["routes"] if _is_page(r) and r.get("access") in ("signed_in", "roles")
+                 for p in concrete_paths(r["path"])}
+    routes = lighthouse.lighthouse_routes(s.pages, s.anonymous, "saved" if s.storage_state else None, s.idp_origin,
+                                          signed_in)
     return routes, {r: s.states[r] for r in routes if r in s.states}
 
 
@@ -846,6 +844,18 @@ def _demo_gaps() -> None:
     locked = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}],
                                     "identity": {"idp_origin": "https://localhost:9400"}}), runners.local, "s", None, True)
     assert _not_applicable("ui", locked).startswith("no page to open"), "never a failed check"
+    # No IdP and no saved session, every page declared signed in: signed out, nothing to open (the app's sign-in
+    # redirect may leave the site), so not applicable rather than a failed or incomplete check.
+    gated = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}], "anonymous": [],
+                                   "routes": [{"path": "/", "method": "GET", "tier": "ui", "access": "signed_in"}]}),
+                  runners.local, "s", None, True)
+    assert _not_applicable("lighthouse", gated).startswith("no page to open"), _browser_routes(gated)
+    assert _not_applicable("ui", gated).startswith("no page to open")
+    opened = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}], "anonymous": ["/"],
+                                    "routes": [{"path": "/", "method": "GET", "tier": "ui", "access": "signed_in"},
+                                               {"path": "/about", "method": "GET", "tier": "ui"}]}),
+                   runners.local, "s", None, True)
+    assert _browser_routes(opened)[0] == ["/", "/about"], "anonymous, or no access given: opened"
     api_only = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000", "tier": "api"}]}),
                      runners.local, "s", None, True)
     assert _not_applicable("lighthouse", api_only) == "no ui target" and api_only.pages == []

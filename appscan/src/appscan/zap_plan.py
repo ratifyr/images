@@ -158,8 +158,8 @@ def default_filters(targets: Iterable[dict]) -> list[dict]:
     filter. Each is scoped to the ORIGIN of the one target that warrants it -- never other tiers
     or origins, so the .NET API (not Next, token-based CSRF) is still checked for the Next findings
     -- and built with the SAME hardened, dot-segment-safe path grammar as operator filters (no
-    hand-written `.*` a traversal could escape). A target on this machine (localhost, loopback) gets
-    "HTTP only site"; a target whose optional `framework` id is `next` gets the Next defaults."""
+    hand-written `.*` a traversal could escape). A target on this machine (localhost, loopback, the Docker
+    host) gets "HTTP only site"; a target whose optional `framework` id is `next` gets the Next defaults."""
     out: list[dict] = []
     seen: set[tuple[int, str]] = set()
     for target in targets or ():
@@ -170,7 +170,7 @@ def default_filters(targets: Iterable[dict]) -> list[dict]:
         # An app on the scanner's own machine is a test boot, served over plain HTTP because it has no
         # certificate there: "HTTP only site" says nothing about how it is deployed. A remote target (a
         # staging URL) keeps the alert.
-        if is_local_host(urlsplit(origin).hostname or ""):
+        if is_this_machine(urlsplit(origin).hostname or ""):
             entries.append((_HTTP_ONLY_SITE, _origin_regex(origin)))
         if str((target or {}).get("framework") or "").strip().lower() == "next":
             entries += _next_entries(origin)
@@ -257,6 +257,14 @@ def is_local_host(host: str) -> bool:
     except ValueError:
         return False
     return address.is_loopback or address.is_unspecified
+
+
+THIS_MACHINE = frozenset({"host.docker.internal"})  # besides loopback: the Docker host, from a container
+
+
+def is_this_machine(host: str) -> bool:
+    """Whether a URL's host is this machine (or, from a container, the Docker host)."""
+    return is_local_host(host) or host in THIS_MACHINE
 
 
 def _origin(url: object) -> str | None:
@@ -787,8 +795,9 @@ def _demo() -> None:
         assert not re.fullmatch(only[0], napi + "/") and not re.fullmatch(only[0], "http://127.0.0.1:30001/")
         for local in ("http://localhost:8080", "http://[::1]:8080", "http://0.0.0.0:8080", "http://127.0.0.2:8080"):
             assert [f["ruleId"] for f in default_filters([{"base_url": local}])] == [_HTTP_ONLY_SITE], local
-        for remote in ("https://staging.example.com", "http://10.0.0.5:8080", "http://localhost.evil.com:8080",
-                       "http://host.docker.internal:3000"):
+        assert [f["ruleId"] for f in default_filters([{"base_url": "http://host.docker.internal:3000"}])] == [
+            _HTTP_ONLY_SITE], "the Docker host, from a container: this machine"
+        for remote in ("https://staging.example.com", "http://10.0.0.5:8080", "http://localhost.evil.com:8080"):
             assert default_filters([{"base_url": remote, "framework": "aspnet"}]) == [], remote
         assert [f["ruleId"] for f in default_filters([{"base_url": "https://app.example", "framework": "next"}])] == [
             10038, 10038, 10202], "a remote Next target: the Next defaults alone"

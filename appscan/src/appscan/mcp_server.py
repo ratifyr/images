@@ -51,14 +51,14 @@ from ratifyr_report.mcp_stdio import cap_findings, serve_stdio
 from ratifyr_report.redaction import redact_text
 from ratifyr_report.report_text import clean_text, clip, clip_middle
 
-from . import report, runner, scan
+from . import report, runner, scan, zap_plan
 from .input import load as load_input
 from .probe import TIMED_OUT, Ran, Runner
 from .routes import split_method
 
 IMAGE = "ghcr.io/ratifyr/appscan"
 VERSION = report.VERSION
-LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"}) | scan.THIS_MACHINE
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"}) | zap_plan.THIS_MACHINE
 # Every other host's proxy: the discard port, closed on any ordinary machine, so a request there fails at once.
 # ponytail: a listener on port 9 of this machine would see the requests; it would be the user's own program.
 DEAD_PROXY = "http://127.0.0.1:9"
