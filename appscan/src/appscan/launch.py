@@ -18,7 +18,10 @@ from .app import PLACEHOLDER, in_production, load, order
 
 OUT_VAR = "${APPSCAN_OUT}"  # the build output folder in a rendered script, chosen when the script runs
 DEFAULT_PORT_BASE = 3100
-PLACEHOLDER_VALUE = "appscan-placeholder"  # what a placeholder_ok config name gets when the environment has none
+# What a placeholder_ok config name gets when the environment has none. Shaped as a URL so a value the app parses
+# as one (an identity provider's instance or authority) starts it, and still a plain string anywhere else;
+# `.invalid` never resolves (RFC 2606), so nothing is ever sent there.
+PLACEHOLDER_VALUE = "https://appscan-placeholder.invalid/"
 
 
 class Step(TypedDict):
@@ -282,7 +285,7 @@ def _demo() -> None:
     app["processes"]["api"]["ready"] = {"path": "/health", "status": 200}
     script = render_sh(plan(app, out=OUT_VAR), config=app["config"] + [{"name": "Db", "required_at_startup": True}])
     for want in ("""sh -c 'cd '"${APPSCAN_OUT}"'/api && dotnet Api.dll'""",
-                 "AzureAd__ClientId=\"${AzureAd__ClientId:-appscan-placeholder}\"; export AzureAd__ClientId",
+                 "AzureAd__ClientId=\"${AzureAd__ClientId:-https://appscan-placeholder.invalid/}\"; export AzureAd__ClientId",
                  ': "${Db:?is needed at startup: set it in the environment}"; export Db',
                  "ready api \"$pid\" http://127.0.0.1:3100/health 200", "ready web \"$pid\" http://127.0.0.1:3101/ ''",
                  "'HOME_DIR=${HOME}/x'", "APPSCAN_OUT=.appscan/out; fi"):

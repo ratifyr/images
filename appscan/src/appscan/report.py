@@ -30,7 +30,7 @@ from . import evidence, rows
 
 PRODUCT = "ratifyr appscan"
 # The appscan release: the report and the result name it. A release also sets it in pyproject.toml.
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 MANIFEST = Path("/opt/ratifyr/appscan/manifest.json")
 UNBRANDED_PRODUCT = "appscan"
 HOME = "https://github.com/ratifyr/images/tree/main/appscan"
@@ -192,7 +192,7 @@ def badges(result: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 _DEMO_NOW = datetime(2026, 12, 21, 9, 30, tzinfo=timezone.utc)
 # The golden page: the fixture below rendered at _DEMO_NOW with this VERSION and the report package's brand files.
-_GOLDEN_SHA256 = "edf03c9b43acea33fc6ebba9b45a153a74da4c7a8d49a4d84146ed246e4ee2e5"
+_GOLDEN_SHA256 = "a4c236d7264844792562a03f448ee29187b228063d99681919030edadf4d2375"
 
 
 def _demo_result(text: str = "x") -> dict[str, Any]:

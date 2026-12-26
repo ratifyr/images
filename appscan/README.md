@@ -7,7 +7,7 @@ ratifyr appscan checks a web app while it runs. Start your app, point appscan at
 
 | check | tool | what it finds |
 |---|---|---|
-| `routes_signed_out` | curl | pages and API routes that answer without sign-in when they should not |
+| `routes_signed_out` | curl | pages and API routes that answer without sign-in when they should not (a route that sends the visitor to sign in, to the identity provider or to the app's own sign-in pages, is protected) |
 | `routes` | curl | routes that are broken: a 5xx error, no answer, a redirect loop |
 | `lighthouse` | Lighthouse | accessibility and performance scores, and the accessibility problems behind them |
 | `ui` | Playwright and Chromium | pages that break on a phone or tablet: content wider than the screen, clipped text, tap targets on top of each other |
@@ -166,7 +166,8 @@ Next.js web app on a .NET API:
   runs without HTTPS, so ZAP's "HTTP only site" alert is reported as filtered there. A remote target, such as a
   staging URL, keeps it.
 - `config` names settings the app needs at startup. They come from the environment, never from this file;
-  `placeholder_ok` lets the app start with a placeholder when the environment has none.
+  `placeholder_ok` lets the app start with a placeholder when the environment has none:
+  `https://appscan-placeholder.invalid/`, which an app can parse as a URL and which never resolves.
 
 ## Launch
 

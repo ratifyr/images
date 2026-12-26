@@ -188,19 +188,23 @@ def classify_response(status: int, final_url: str, *, allowlisted: bool, spa_she
 
     'error': a 5xx, no answer (0), or a redirect chain that ended locally on a 3xx (-L follows redirects, so a
     3xx here means --max-redirs ran out: a loop). A signed-out request must be rejected by auth before the
-    route's handler runs, and a public route never crashes -- so this is a defect on any route."""
-    left_app = _left_app(final_url, idp_port)
-    errored = status == 0 or status >= 500 or (300 <= status < 400 and not left_app)
+    route's handler runs, and a public route never crashes -- so this is a defect on any route.
+
+    A chain that ends on the app's own auth plumbing (`/signin`, `/signin/error`, ...) was sent to sign in, as
+    one that left for the IdP was, whatever the plumbing answered: what sign-in does next needs the IdP, which a
+    scan without one (CI) cannot reach."""
+    sent_to_sign_in = _left_app(final_url, idp_port) or (final_url != "" and is_plumbing(urlsplit(final_url).path))
+    errored = status == 0 or status >= 500 or (300 <= status < 400 and not sent_to_sign_in)
 
     if allowlisted:
-        if left_app:
+        if sent_to_sign_in:
             return "violation"  # the route must be reachable WITHOUT sign-in
         if errored:
             return "error"
         return "anonymous_ok" if 200 <= status < 300 else "inconclusive"
 
-    if left_app:
-        return "protected"  # redirect chain left for the IdP -- exactly what enforcement looks like
+    if sent_to_sign_in:
+        return "protected"  # redirect chain left for the IdP or ended on sign-in -- what enforcement looks like
     if status in (401, 403):
         return "protected"
     if errored:
@@ -655,6 +659,13 @@ def _demo_classifier() -> None:
     assert classify_response(200, "http://localhost:9400/aidw/v2.0/authorize?x=1", allowlisted=False, idp_port=9400) == "protected"
     assert classify_response(200, "http://127.0.0.1:9400/aidw/v2.0/authorize", allowlisted=True, idp_port=9400) == "violation"
     assert classify_response(200, "http://127.0.0.1:3000/expenses", allowlisted=False, idp_port=9400) == "violation"
+    # Ended on the app's own sign-in (no IdP to leave for, as in CI): sent to sign in, whatever it answered.
+    for status, final in ((200, "http://127.0.0.1:3000/signin/error?error=Configuration"),
+                          (307, "http://127.0.0.1:3000/signin?error=Configuration"),  # an error page that signs in again
+                          (500, "http://localhost:3000/api/auth/signin/microsoft-entra-id")):
+        assert classify_response(status, final, allowlisted=False) == "protected", (status, final)
+        assert classify_response(status, final, allowlisted=True) == "violation", (status, final)
+    assert classify_response(200, "http://127.0.0.1:3000/signing", allowlisted=False) == "violation", "not plumbing"
     assert _left_app("http://localhost:9400/x", 9400) and not _left_app("http://localhost:3000/x", 9400)
 
 
