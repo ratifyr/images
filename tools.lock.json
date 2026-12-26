@@ -388,8 +388,8 @@
       },
       "checksums_url": "https://github.com/jdx/mise/releases/download/v{version}/SHASUMS256.txt",
       "sha256": {
-        "amd64": "05e5e54d05d5babc491f7eae3173a55d73a17101c0391d0d9102b09578db1119",
-        "arm64": "a80d4acd501f0e48daee4d6575d77fbcc73148d6fbef2f95d2c4777e3f13cc57"
+        "amd64": "e589421648b4b5eaa805c4695141834577e6f71b353e8187711eb47257789fc2",
+        "arm64": "f01a98231de5a95604a3efd42b44151abef0017308a4da1caa513ed7551389dd"
       },
       "license": "MIT",
       "license_url": "https://raw.githubusercontent.com/jdx/mise/v{version}/LICENSE",
