@@ -271,7 +271,7 @@
       }
     },
     "jscpd": {
-      "version": "5.4.3",
+      "version": "5.4.4",
       "datasource": "npm",
       "package": "jscpd",
       "sha512": "sha512-2Ult/j407sgAx4Z8kW4nOB3wfGwvtyKyPN9XE+tbvNEP/QemBN8pijKtG6zC+8nfMuIiiWjNcez7VZo5ZjJRtA==",
