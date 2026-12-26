@@ -126,7 +126,9 @@ def _prod_routes_summary(check: dict[str, Any] | None, tiers: int) -> tuple[str,
     summary = (f"{count(check.get('probed')) or 0} request(s) on {tiers} tier(s): "
                f"{count(counts.get('ok')) or 0} ok, {broken} broken"
                + (f", {elsewhere} not found (not blocking)" if elsewhere else ""))
-    notes.append(_note("Requested signed in as the widest test persona. A 5xx, no answer, a redirect loop, or a "
+    asked = ("Requested signed in as the widest test persona" if check.get("signed_in", True)
+             else "Requested signed out: the scan was given no credential")
+    notes.append(_note(f"{asked}. A 5xx, no answer, a redirect loop, or a "
                        "plan access-rule route answering 404 on every tier blocks the run"))
     if check.get("unchecked_tiers"):
         notes.append(_note("Not checked (no production build, booted for development): " + ", ".join(map(str, check["unchecked_tiers"]))))
@@ -390,6 +392,10 @@ def _demo() -> None:
     _demo_blocks(fx)
     _demo_partial(fx)
     _demo_caps(fx)
+    complete = {"status": "complete", "probed": 1, "counts": {"ok": 1}}
+    assert _prod_routes_summary(complete, 1)[1][0].startswith("Requested signed in"), "a stored record: signed in"
+    signed_out = _prod_routes_summary({**complete, "signed_in": False}, 1)[1][0]
+    assert signed_out.startswith("Requested signed out: the scan was given no credential"), signed_out
     print("evidence self-check: ok")
 
 

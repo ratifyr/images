@@ -479,9 +479,8 @@ def _route_check_findings(prod: dict[str, Any] | None) -> list[dict[str, Any]]:
     out = []
     for r in (prod or {}).get("rows") or []:
         if r["verdict"] in probe.BLOCKING:
-            status = int(r.get("status") or 0)
-            how = ("answered 404 on every tier" if r["verdict"] == "missing" else "answered nothing" if status == 0
-                   else "ended in a redirect loop" if 300 <= status < 400 else f"answered {status}")
+            how = ("answered 404 on every tier" if r["verdict"] == "missing"
+                   else probe.route_failure(int(r.get("status") or 0), str(r.get("final") or "")))
             out.append(_finding("routes", f"route-{r['verdict']}", "high", f"{r['path']} {how}", method="GET",
                                 url=f"{r['origin']}{r['path']}", fix=_ROUTE_FIX))
     return out
