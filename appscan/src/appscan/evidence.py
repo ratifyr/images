@@ -112,6 +112,19 @@ def route_probe_evidence(category: Mapping[str, Any], summary_text: str) -> dict
     )
 
 
+def _requested(rows: Any) -> str:
+    """How the route check's rows were requested: signed in as the widest persona, signed out (no credential), or
+    signed in except on the tiers named. probe.signed_out's rule (a row without the key, from before appscan
+    1.2.2, was signed in), kept local: this module renders stored records and imports nothing of the scanners."""
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    outs = sorted({str(r.get("tier")) for r in rows if r.get("signed_in") is False})
+    if not outs:
+        return "Requested signed in as the widest test persona"
+    if all(r.get("signed_in") is False for r in rows):
+        return "Requested signed out: the scan was given no credential"
+    return f"Requested signed in as the widest test persona, except on the {', '.join(outs)} tier(s): no credential, so signed out"
+
+
 def _prod_routes_summary(check: dict[str, Any] | None, tiers: int) -> tuple[str, list[str]]:
     """The production route check block's summary and notes: not run (and why), or what its requests on
     `tiers` tier(s) found."""
@@ -126,9 +139,7 @@ def _prod_routes_summary(check: dict[str, Any] | None, tiers: int) -> tuple[str,
     summary = (f"{count(check.get('probed')) or 0} request(s) on {tiers} tier(s): "
                f"{count(counts.get('ok')) or 0} ok, {broken} broken"
                + (f", {elsewhere} not found (not blocking)" if elsewhere else ""))
-    asked = ("Requested signed in as the widest test persona" if check.get("signed_in", True)
-             else "Requested signed out: the scan was given no credential")
-    notes.append(_note(f"{asked}. A 5xx, no answer, a redirect loop, or a "
+    notes.append(_note(f"{_requested(check.get('rows'))}. A 5xx, no answer, a redirect loop, or a "
                        "plan access-rule route answering 404 on every tier blocks the run"))
     if check.get("unchecked_tiers"):
         notes.append(_note("Not checked (no production build, booted for development): " + ", ".join(map(str, check["unchecked_tiers"]))))
@@ -392,10 +403,17 @@ def _demo() -> None:
     _demo_blocks(fx)
     _demo_partial(fx)
     _demo_caps(fx)
-    complete = {"status": "complete", "probed": 1, "counts": {"ok": 1}}
-    assert _prod_routes_summary(complete, 1)[1][0].startswith("Requested signed in"), "a stored record: signed in"
-    signed_out = _prod_routes_summary({**complete, "signed_in": False}, 1)[1][0]
-    assert signed_out.startswith("Requested signed out: the scan was given no credential"), signed_out
+    def note(*signed: bool | None) -> str:
+        """The route check's first note for a record whose rows carry `signed` (None: a pre-1.2.2 row)."""
+        rows = [{"tier": f"t{i}", "path": "/", "status": 200, "verdict": "ok",
+                 **({} if s is None else {"signed_in": s})} for i, s in enumerate(signed)]
+        from .rows import prod_routes_detail  # the detail the report renders: signed_in must survive it
+        detail = prod_routes_detail({"status": "complete", "probed": len(rows), "rows": rows})
+        return str(_prod_routes_summary(detail, len(rows))[1][0])
+    assert note(None).startswith("Requested signed in as the widest"), "a stored record: signed in"
+    assert note(True, True).startswith("Requested signed in as the widest test persona."), note(True, True)
+    assert note(False, False).startswith("Requested signed out: the scan was given no credential"), note(False)
+    assert "except on the t1 tier(s): no credential" in note(True, False), note(True, False)
     print("evidence self-check: ok")
 
 

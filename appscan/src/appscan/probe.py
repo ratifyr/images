@@ -457,12 +457,22 @@ def verdicts(rows: list[dict[str, Any]], *, judge_missing: bool = True) -> list[
     return out
 
 
-def feedback(blocking: list[dict[str, Any]], limit: int, logs: list[str], *, signed_in: bool = True) -> str:
+def signed_out(row: Mapping[str, Any]) -> bool:
+    """Whether a route check row was requested without a credential (a stored row without `signed_in`, from
+    before appscan 1.2.2, was requested signed in). Pure."""
+    return row.get("signed_in") is False
+
+
+def feedback(blocking: list[dict[str, Any]], limit: int, logs: list[str]) -> str:
     """The fixer's text for the blocking rows: each route once (a `missing` one across all its tiers) and how it
-    failed, the first `limit` named and the rest counted, then `logs` (the failing tiers' log tails). `signed_in`:
-    whether the check sent the widest persona's credential (the record's `signed_in`). Pure."""
+    failed, the first `limit` named and the rest counted, then `logs` (the failing tiers' log tails). Whether the
+    routes were requested signed in or out comes from the rows; when both, each signed-out one is marked. Pure."""
     items: list[str] = []
     missing: set[str] = set()
+    outs = sum(signed_out(r) for r in blocking)
+    mixed = 0 < outs < len(blocking)
+    asked = ("signed out (the scan was given no credential)" if blocking and outs == len(blocking)
+             else "signed in as the widest test persona" + (" where the scan had a credential" if mixed else ""))
     for r in blocking:
         if r["verdict"] == "missing":
             if r["path"] not in missing:
@@ -470,12 +480,11 @@ def feedback(blocking: list[dict[str, Any]], limit: int, logs: list[str], *, sig
                 items.append(f"{r['path']} answered 404 on every tier (the plan's access rules say it exists)")
             continue
         how = route_failure(int(r.get("status") or 0), str(r.get("final") or ""))
-        items.append(f"{r['path']} on the {r['tier']} tier ({r['origin']}) {how}")
+        mark = " (requested signed out)" if mixed and signed_out(r) else ""
+        items.append(f"{r['path']} on the {r['tier']} tier ({r['origin']}){mark} {how}")
     shown = "; ".join(items[:limit]) + (f"; and {len(items) - limit} more" if len(items) > limit else "")
     return (
-        f"the app built for production failed on {len(items)} route(s), requested "
-        f"{'signed in as the widest test persona' if signed_in else 'signed out (the scan was given no credential)'}: "
-        f"{shown}. Every route the app serves must work in the production build: no 5xx, no hang, no "
+        f"the app built for production failed on {len(items)} route(s), requested {asked}: {shown}. Every route the app serves must work in the production build: no 5xx, no hang, no "
         "redirect loop, and no 404 for a route the plan's access rules name. The production boot starts with an "
         "empty store, so a request for a record that does not exist must answer 404, never a 5xx. Reproduce it "
         "against the production build and its start command, check production-only configuration (values the "
@@ -521,14 +530,15 @@ def _probe_prod_routes(run: Runner, targets: list[dict[str, Any]], pairs: list[t
 
 def _prod_route_rows(scan_id: str, targets: list[dict[str, Any]], pairs: list[tuple[int, dict[str, str]]],
                      answers: dict[tuple[int, str], Answer]) -> list[dict[str, Any]]:
-    """One row per probed pair, the final URL masked and stripped of its query and fragment."""
+    """One row per probed pair, the final URL masked and stripped of its query and fragment, and whether it was
+    requested with its target's credential (signed_in)."""
     rows = []
     for index, seed in pairs:
         status, final, _ = answers[(index, seed["path"])]
         parts = urlsplit(final)
         rows.append({
             "origin": targets[index]["base_url"], "tier": targets[index]["tier"], "path": seed["path"],
-            "source": seed["source"], "status": status,
+            "source": seed["source"], "status": status, "signed_in": bool(targets[index].get("credential")),
             "final": redaction.mask_known(urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")),
                                           redaction.secrets_for(scan_id)),
         })
@@ -538,8 +548,8 @@ def _prod_route_rows(scan_id: str, targets: list[dict[str, Any]], pairs: list[tu
 def check_prod_routes(run: Runner, scan_id: str, *, targets: list[dict[str, Any]], target_error: str,
                       seeds: list[dict[str, str]], ca_bundle: str | None, unchecked: list[str]) -> dict[str, Any]:
     """Request every seed on every target and return the record (ratifyr's `prod_routes`, without run_id and
-    lap): {status: complete|failed, boot, signed_in, rows: [{origin, tier, path, source, status, final, verdict}],
-    probed, over_cap, passed, unchecked_tiers, reason}; signed_in: whether any target had a credential. `targets` are [{base_url, tier, credential}], the credential
+    lap): {status: complete|failed, boot, rows: [{origin, tier, path, source, status, final, signed_in, verdict}],
+    probed, over_cap, passed, unchecked_tiers, reason}; a row's signed_in: whether its target had a credential. `targets` are [{base_url, tier, credential}], the credential
     {kind: bearer|cookie, header_value} or None, every value already registered for masking under `scan_id`.
     `unchecked` names the tiers that booted for development: while there is one, no route reads `missing`. A
     check that cannot run records why."""
@@ -548,8 +558,7 @@ def check_prod_routes(run: Runner, scan_id: str, *, targets: list[dict[str, Any]
         """The record: status, rows, counts, whether it passed, and the tiers it could not check."""
         rows = rows or []
         return {
-            "status": status, "boot": "production", "signed_in": any(t.get("credential") for t in targets),
-            "rows": rows, "probed": probed, "over_cap": over_cap,
+            "status": status, "boot": "production", "rows": rows, "probed": probed, "over_cap": over_cap,
             "passed": status == "complete" and not any(r["verdict"] in BLOCKING for r in rows),
             "unchecked_tiers": unchecked, "reason": reason,
         }
@@ -894,10 +903,14 @@ def _demo_feedback(judged: list[dict[str, Any]]) -> None:
     assert "redirect loop" in feedback([r for r in judged if r["path"] == "/loop" and r["verdict"] == "error"], 5, [])
     assert "requested signed in as the widest test persona" in text, text
     loop = [{"origin": "http://localhost:3101", "tier": "ui", "path": "/notes", "status": 307, "verdict": "error",
-             "final": "http://localhost:3101/signin"}]
-    out = feedback(loop, 5, [], signed_in=False)
-    assert "requested signed out (the scan was given no credential)" in out, out
+             "final": "http://localhost:3101/signin", "signed_in": False}]
+    out = feedback(loop, 5, [])
+    assert "requested signed out (the scan was given no credential): /notes on the ui tier" in out, out
     assert "ended in a redirect loop on the sign-in page /signin (a failed sign-in must land" in out, out
+    both = feedback([*loop, {**loop[0], "tier": "api", "status": 500, "signed_in": True}], 5, [])
+    assert "requested signed in as the widest test persona where the scan had a credential" in both, both
+    assert "/notes on the ui tier (http://localhost:3101) (requested signed out) ended in" in both, both
+    assert "(http://localhost:3101) answered 500" in both, "a signed-in row is not marked"
     assert route_failure(302, "http://127.0.0.1:3000/loop") == "ended in a redirect loop"
     assert route_failure(0, "") == "answered nothing" and route_failure(503, "") == "answered 503"
 

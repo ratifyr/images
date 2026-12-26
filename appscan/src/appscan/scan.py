@@ -481,6 +481,7 @@ def _route_check_findings(prod: dict[str, Any] | None) -> list[dict[str, Any]]:
         if r["verdict"] in probe.BLOCKING:
             how = ("answered 404 on every tier" if r["verdict"] == "missing"
                    else probe.route_failure(int(r.get("status") or 0), str(r.get("final") or "")))
+            how += " (requested signed out)" if probe.signed_out(r) else ""
             out.append(_finding("routes", f"route-{r['verdict']}", "high", f"{r['path']} {how}", method="GET",
                                 url=f"{r['origin']}{r['path']}", fix=_ROUTE_FIX))
     return out
