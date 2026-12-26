@@ -51,10 +51,10 @@ _PARAM_RE = re.compile(r"\[[^\]]+\]|\{[^}]+\}|<[^>]+>|:.+")
 # correctly redirects straight to the IdP) would fail every time. Matched by `matches_patterns`, so case does
 # not matter. `/api/auth` sits beside `/api/auth/*` because a catch-all is covered only in every form: Auth.js's
 # `api/auth/[...nextauth]` canonicalises to `/api/auth/{**}`, whose absent form is `/api/auth`.
-# `/signin/*` holds the sign-in flow's own pages, such as the error page a failed sign-in lands on.
+# `/signin/error` is the page a failed sign-in lands on (the stacks' Auth.js error page).
 # ponytail: /api/auth/* is Auth.js's whole namespace -- an app could hide a real endpoint there unprobed.
 AUTH_PLUMBING_ROUTES: tuple[str, ...] = (
-    "/api/auth-config", "/auth-config", "/api/auth", "/api/auth/*", "/signin", "/signin/*", "/signin-oidc",
+    "/api/auth-config", "/auth-config", "/api/auth", "/api/auth/*", "/signin", "/signin/error", "/signin-oidc",
     "/signout-callback-oidc", "/authentication/*", "/logout", "/log-out", "/signout", "/sign-out",
     "/MicrosoftIdentity/*",
 )
@@ -417,17 +417,17 @@ def _demo_probe_side() -> None:
 
 
 # ratifyr's signed-out probe matched the plumbing and the anonymous allowlist with case-sensitive fnmatchcase,
-# over a plumbing list without the bare `/api/auth` (and without `/signin/*`, added in appscan 1.2.1). appscan
+# over a plumbing list without the bare `/api/auth` (and without `/signin/error`, added in appscan 1.2.1). appscan
 # has one matcher (matches_patterns over the one list). Every route below gets a different verdict than
 # ratifyr's signed-out probe gave it.
-_OLD_PLUMBING = tuple(p for p in AUTH_PLUMBING_ROUTES if p not in ("/api/auth", "/signin/*"))
+_OLD_PLUMBING = tuple(p for p in AUTH_PLUMBING_ROUTES if p not in ("/api/auth", "/signin/error"))
 # (route, now plumbing?): was the opposite under fnmatchcase over _OLD_PLUMBING.
 _PLUMBING_FLIPS = (
     ("/api/auth", True),  # the bare Auth.js base: no longer probed
     ("/Signin", True), ("/SIGNOUT", True), ("/Logout", True), ("/SignIn-OIDC", True),  # case-blind now
     ("/microsoftidentity/account/signin", True), ("/Api/Auth/session", True),
     ("/signin/", True), ("/signin?returnUrl=/x", True),  # canonicalised: trailing slash and query dropped
-    ("/signin/error", True),  # the sign-in flow's own pages (1.2.1)
+    ("/signin/error", True),  # a failed sign-in's own page (1.2.1)
     ("/api/auth/../admin", False),  # fnmatch's '*' crossed '..': now /admin, probed
     ("/authentication/", False), ("/MicrosoftIdentity/", False),  # fnmatch's '*' matched empty: now the bare path, probed
     ("/authentication/[...x]", False),  # a catch-all needs its absent form covered too

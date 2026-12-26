@@ -181,6 +181,23 @@ def _left_app(final_url: str, idp_port: int | None) -> bool:
     return idp_port is not None and parts.port == idp_port
 
 
+# The app's own pages that send a visitor on to sign in, for the auth libraries the stacks use (Auth.js,
+# Microsoft.Identity.Web's UI, Blazor's RemoteAuthenticatorView). Narrower than the plumbing on purpose: a chain
+# that ends on sign-out, a session or a config endpoint was not sent to sign in.
+_SIGN_IN_PAGES = ("/signin", "/signin/error", "/api/auth/signin", "/api/auth/signin/*", "/api/auth/error",
+                  "/MicrosoftIdentity/Account/SignIn", "/MicrosoftIdentity/Account/SignIn/*",
+                  "/authentication/login", "/authentication/login-failed")
+
+
+def _sent_to_sign_in(final_url: str, idp_port: int | None) -> bool:
+    """True when a redirect chain left for the IdP (_left_app) or ended on one of the app's own sign-in pages,
+    whatever that page answered: what sign-in does next needs the IdP, which a scan without one (CI) cannot
+    reach."""
+    if _left_app(final_url, idp_port):
+        return True
+    return final_url != "" and matches_patterns(urlsplit(final_url).path, _SIGN_IN_PAGES)
+
+
 def classify_response(status: int, final_url: str, *, allowlisted: bool, spa_shell: bool = False,
                       idp_port: int | None = None) -> str:
     """Pure verdict for one probed route: 'protected' | 'anonymous_ok' | 'violation' | 'error' | 'inconclusive'
@@ -190,10 +207,9 @@ def classify_response(status: int, final_url: str, *, allowlisted: bool, spa_she
     3xx here means --max-redirs ran out: a loop). A signed-out request must be rejected by auth before the
     route's handler runs, and a public route never crashes -- so this is a defect on any route.
 
-    A chain that ends on the app's own auth plumbing (`/signin`, `/signin/error`, ...) was sent to sign in, as
-    one that left for the IdP was, whatever the plumbing answered: what sign-in does next needs the IdP, which a
-    scan without one (CI) cannot reach."""
-    sent_to_sign_in = _left_app(final_url, idp_port) or (final_url != "" and is_plumbing(urlsplit(final_url).path))
+    A chain that ends on the app's own sign-in page (`/signin`, `/signin/error`, ...) was sent to sign in, as one
+    that left for the IdP was (_sent_to_sign_in)."""
+    sent_to_sign_in = _sent_to_sign_in(final_url, idp_port)
     errored = status == 0 or status >= 500 or (300 <= status < 400 and not sent_to_sign_in)
 
     if allowlisted:
@@ -328,9 +344,11 @@ def check_auth(run: Runner, scan_id: str, *, base: str, routes: list[str], api_r
             "feedback": "the signed-out probe could not run: " + redaction.mask_known(str(exc), redaction.secrets_for(scan_id)),
         }
     catchall_status, catchall_final, catchall_type = answers[0]
-    # A catch-all HTML 200 answered locally = SPA shell. A catch-all that redirected to the IdP is server-side auth
-    # over everything, and a non-HTML catch-all 200 is no page shell -- NOT an SPA shell.
-    spa_shell = 200 <= catchall_status < 300 and not _left_app(catchall_final, idp_port) and _is_html(catchall_type)
+    # A catch-all HTML 200 answered locally = SPA shell. A catch-all sent to sign in (the IdP, or the app's own
+    # sign-in page) is server-side auth over everything, and a non-HTML catch-all 200 is no page shell -- NOT an
+    # SPA shell.
+    spa_shell = (200 <= catchall_status < 300 and not _sent_to_sign_in(catchall_final, idp_port)
+                 and _is_html(catchall_type))
     verdicts = _probe_verdicts(probes, answers[1:], base, spa_shell, idp_port)
     passed, feedback = _auth_feedback(verdicts, spa_shell)
     record = {"spa_shell": spa_shell, "probed": len(verdicts), "dropped_over_cap": dropped,
@@ -665,7 +683,9 @@ def _demo_classifier() -> None:
                           (500, "http://localhost:3000/api/auth/signin/microsoft-entra-id")):
         assert classify_response(status, final, allowlisted=False) == "protected", (status, final)
         assert classify_response(status, final, allowlisted=True) == "violation", (status, final)
-    assert classify_response(200, "http://127.0.0.1:3000/signing", allowlisted=False) == "violation", "not plumbing"
+    assert classify_response(200, "http://127.0.0.1:3000/signing", allowlisted=False) == "violation", "not sign-in"
+    for final in ("http://127.0.0.1:3000/api/auth/session", "http://127.0.0.1:3000/logout", "http://127.0.0.1:3000/auth-config"):
+        assert classify_response(200, final, allowlisted=False) == "violation", ("plumbing, not sign-in", final)
     assert _left_app("http://localhost:9400/x", 9400) and not _left_app("http://localhost:3000/x", 9400)
 
 
@@ -712,6 +732,17 @@ def _demo_check_auth_spa_api() -> None:
     json_catchall = check_auth(_Batch(lambda _m, u: f"200 {u} application/json"), "t", base="http://localhost:3000",
                                routes=["/orders"], api_routes=[], service_urls=[], anonymous_routes=[])
     assert not json_catchall["spa_shell"] and json_catchall["verdicts"][0]["verdict"] == "violation", json_catchall
+    # Server-side auth with no IdP (CI): the catch-all ends on the app's sign-in page as an HTML 200, so no SPA
+    # shell, and a page that answers 200 itself is a violation, never excused as the shell.
+    def to_sign_in(_method: str, url: str) -> str:
+        """/admin answers itself; everything else lands on /signin/error as an HTML 200."""
+        final = url if url.endswith("/admin") else "http://localhost:3000/signin/error?error=Configuration"
+        return f"200 {final} text/html"
+    signed = check_auth(_Batch(to_sign_in), "t", base="http://localhost:3000", routes=["/orders", "/admin"],
+                        api_routes=[], service_urls=[], anonymous_routes=[])
+    by_url = {v["url"]: v["verdict"] for v in signed["verdicts"]}
+    assert not signed["spa_shell"], signed
+    assert by_url == {"http://localhost:3000/orders": "protected", "http://localhost:3000/admin": "violation"}, by_url
 
 
 def _demo_check_auth_plumbing() -> None:
