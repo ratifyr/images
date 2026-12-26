@@ -377,7 +377,7 @@
       }
     },
     "mise": {
-      "version": "2026.12.10",
+      "version": "2026.12.12",
       "datasource": "github-releases",
       "package": "jdx/mise",
       "extract_version": "^v(?<version>.*)$",
