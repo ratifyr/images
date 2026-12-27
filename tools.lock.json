@@ -283,7 +283,7 @@
       }
     },
     "eslint": {
-      "version": "9.39.5",
+      "version": "10.17.0",
       "datasource": "npm",
       "package": "eslint",
       "sha512": "sha512-DgZS62aPLXKlnxILS/AYCoRvHaZeXceIzlXPkkGGzJWSow1aEk0lbTlxUSlyjC8jcaKxAdOnTDz+o1JFSBsyjw==",
