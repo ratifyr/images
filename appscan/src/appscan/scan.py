@@ -222,7 +222,8 @@ def _file_seed(lists: dict[str, list[Any]], route: Mapping[str, Any], page: bool
 
 def _routes(doc: Mapping[str, Any], has_ui: bool) -> tuple[list[str], list[str], list[dict[str, str]], set[str]]:
     """(page paths, API routes, seed rows, touched paths) from the document's routes, every excluded path left
-    out. No route at all: `/` (on a ui target). No route marked touched: every route is."""
+    out. No page route at all, or the home page declared public with no route of its own: `/` (on a ui target)
+    is a page too. No route marked touched: every route is."""
     exclude = doc["exclude"]
     pages: list[str] = []
     apis: list[str] = []
@@ -235,11 +236,20 @@ def _routes(doc: Mapping[str, Any], has_ui: bool) -> tuple[list[str], list[str],
         apis += [] if page else [f"{route['method']} {p}" for p in paths]
         touched.update(paths if route.get("touched") else [])
         _file_seed(lists, route, page)
-    pages = list(dict.fromkeys(pages)) or (["/"] if has_ui else [])
+    pages = list(dict.fromkeys(pages))
+    if has_ui and "/" not in pages and (not pages or _public_home(doc)):
+        pages.append("/")
     if not any("touched" in r for r in doc["routes"]):
         touched = set(pages) | {split_method(a)[1] for a in apis}
     pages.sort(key=lambda p: p not in touched)
     return pages, apis, _seeds(lists, exclude), touched
+
+
+def _public_home(doc: Mapping[str, Any]) -> bool:
+    """Whether `anonymous` makes the home page `/` public while no route names it (the start file's usual shape:
+    signed-in routes, `anonymous: ["/"]`). The home page of a ui target is a page, so it is opened like a route's;
+    any other anonymous path only says which routes are public, since a bare path may be an API endpoint."""
+    return matches_patterns("/", doc["anonymous"]) and not any("/" in concrete_paths(r["path"]) for r in doc["routes"])
 
 
 def _seeds(lists: dict[str, list[Any]], exclude: list[str]) -> list[dict[str, str]]:
@@ -856,9 +866,27 @@ def _demo_gaps() -> None:
                                                {"path": "/about", "method": "GET", "tier": "ui"}]}),
                    runners.local, "s", None, True)
     assert _browser_routes(opened)[0] == ["/", "/about"], "anonymous, or no access given: opened"
-    api_only = _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000", "tier": "api"}]}),
+    _demo_public_home()
+    api_only =_scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000", "tier": "api"}]}),
                      runners.local, "s", None, True)
     assert _not_applicable("lighthouse", api_only) == "no ui target" and api_only.pages == []
+
+
+def _demo_public_home() -> None:
+    """The start file's shape (signed-in routes, `anonymous: ["/"]`) signed out behind an IdP: the home page is
+    opened and probed; a route of its own on `/` or an anonymous path other than `/` adds nothing."""
+    def scan(anonymous: list[str], extra: list[dict[str, Any]] | None = None) -> Scan:
+        return _scan(scan_input.load({"schema_version": 1, "targets": [{"url": "http://127.0.0.1:3000"}],
+                                      "identity": {"idp_origin": "https://localhost:9400"}, "anonymous": anonymous,
+                                      "routes": [{"path": "/orders/[id]", "access": "signed_in"}, *(extra or [])]}),
+                     runners.local, "s", None, True)
+    home = scan(["/"])
+    assert home.pages == ["/orders/1", "/"] and _browser_routes(home)[0] == ["/"], home.pages
+    assert not _not_applicable("lighthouse", home) and not _not_applicable("ui", home), "the home page opens"
+    for quiet in (scan(["/api/health"]), scan(["/health", "/Share/*"])):
+        assert quiet.pages == ["/orders/1"] and _not_applicable("lighthouse", quiet).startswith("no page to open"), quiet.pages
+    api_home = scan(["/"], extra=[{"path": "/", "tier": "api"}])
+    assert api_home.pages == ["/orders/1"] and api_home.apis == ["GET /"], "a route of its own says what `/` is"
 
 
 def _demo_tls() -> None:

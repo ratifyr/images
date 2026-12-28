@@ -93,6 +93,8 @@ prints its schema. Every key but `schema_version` and `targets` is optional:
 - `routes`: the app's routes as the framework writes them (`/orders/[id]`, `/orders/{id}`, `/orders/:id`);
   appscan fills in the parameters. `access` says who may open a route.
 - `anonymous`: the routes anyone may open signed out. Every other route must refuse a signed-out request.
+  A path here marks a route as public. The home page `/` is also scanned as a page when it is listed here
+  and no route names it; any other path is scanned only when `routes` names it.
 - `exclude`: paths the scan never requests, such as a sign-out link or an admin page. Each is an exact path,
   or a prefix ending in `/*` or `/**`. A path holds only letters, digits and `. _ ~ -`; it matches in any
   case, raw or percent-encoded, and applies to both of ZAP's passes (signed out and signed in).
