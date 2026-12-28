@@ -70,7 +70,7 @@
       }
     },
     "cosign": {
-      "version": "3.1.6",
+      "version": "3.1.7",
       "datasource": "github-releases",
       "package": "sigstore/cosign",
       "extract_version": "^v(?<version>.*)$",
