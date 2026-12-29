@@ -377,7 +377,7 @@
       }
     },
     "mise": {
-      "version": "2026.12.14",
+      "version": "2026.12.15",
       "datasource": "github-releases",
       "package": "jdx/mise",
       "extract_version": "^v(?<version>.*)$",
@@ -388,8 +388,8 @@
       },
       "checksums_url": "https://github.com/jdx/mise/releases/download/v{version}/SHASUMS256.txt",
       "sha256": {
-        "amd64": "96d3df4db1da424866732d9b0c1b7341b9ecc7b8e683268b301369e7bd8321a3",
-        "arm64": "c89d1af453f34a5042d274ea84bba4a4ac31f26ef129f1c7ce0a0d86dbb1e648"
+        "amd64": "9dc994017cf6af3c8f73cd9ab06539bc76282561259d6b34af4577e36a08eaec",
+        "arm64": "325f3dc74db7a37945af0468d0a37b08af5fa30f29c81b765c53e1d4e812488b"
       },
       "license": "MIT",
       "license_url": "https://raw.githubusercontent.com/jdx/mise/v{version}/LICENSE",
