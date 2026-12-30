@@ -21,11 +21,23 @@ pull request:
 4. L0: the tool's version line in `selftest`. L1: a fixture with known findings **and a clean twin**
    under `<image>/smoke/`, with expectations recorded from a real run (`RECORD=1`).
 
+## Tests
+
+A change comes with its test in the same pull request: a new tool with its L0 line and L1 fixture (above), a
+change to the codescan, appscan or ratifyr-report code with a case in that module's own self-check that fails
+without the change. CI runs every test on every pull request and push (`pr-build.yml`, `quality.yml`,
+`scripts.yml`). To run them yourself:
+
+- An image's L0 and L1, on a local build: `docker run --rm --network none <image> selftest`, then
+  `docker run --rm --network none <image> smoke`. A chiselled base has no shell: `<image>/selftest.sh <image>`.
+- The Python packages: each self-check module `quality.yml` lists, as `python -m <module>`, under coverage
+  (branch coverage, floor 80%), then `ruff check` and `mypy`. The shared scripts' checks are listed below.
+
 ## Shared license scripts
 
 `scripts/license-policy.mjs`, `scripts/notices.py`, `scripts/sbom_licenses.py`, `scripts/image-license-gate.sh`,
 `scripts/release-sources.py` and `scripts/trivyignore.py` are the same bytes
-here and in ai-dev-workflow; each repository keeps its own `license-policy.json` and `.trivyignore.yaml`. Both repositories
+here and in ratifyr/ratifyr; each repository keeps its own `license-policy.json` and `.trivyignore.yaml`. Both repositories
 commit the same `scripts/shared-scripts.sha256`, and CI (`scripts.yml` here) runs
 `sha256sum --strict -c scripts/shared-scripts.sha256`. To change a shared script:
 
