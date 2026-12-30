@@ -119,6 +119,27 @@ jobs:
     permissions:
       contents: read
       id-token: write
+  # A codescan or appscan release gets its GitHub Release, with release notes.
+  github-release-codescan:
+    needs: [codescan]
+    if: ${{ inputs.codescan_version != '' && github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/github-release.yml
+    with:
+      image: codescan
+      version: ${{ inputs.codescan_version }}
+      digest: ${{ needs.codescan.outputs.digest }}
+    permissions:
+      contents: write
+  github-release-appscan:
+    needs: [appscan]
+    if: ${{ inputs.appscan_version != '' && github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/github-release.yml
+    with:
+      image: appscan
+      version: ${{ inputs.appscan_version }}
+      digest: ${{ needs.appscan.outputs.digest }}
+    permissions:
+      contents: write
   # Each image's imagescan badge (passed or failed) to the badges branch, where the README shows it.
   publish-badges:
     needs: [scanbase, imagescan, codescan, toolchain, appscan]

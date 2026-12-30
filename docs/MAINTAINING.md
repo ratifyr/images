@@ -74,6 +74,10 @@ A codescan release: set the new version in `codescan/server.json` (both places),
 package the image installs beside codescan) also bumps `report/pyproject.toml` and needs a codescan release,
 push, then run `daily-rebuild.yml` with `codescan_version=vX.Y.Z`. After the codescan build passes, its
 `mcp-registry-codescan` job publishes `server.json` to the MCP Registry (`mcp-registry.yml`, GitHub OIDC, no secret).
+Its `github-release-codescan` job (`github-release.yml`) tags the commit `codescan-vX.Y.Z` and creates the GitHub
+Release, with notes from `scripts/release-notes.py`: the commits to `codescan/` and `report/` since the previous
+codescan release, Renovate's apart, and every CVE or GHSA id they name. appscan's releases get the same
+(`github-release-appscan`, tags `appscan-vX.Y.Z`).
 
 An appscan release: set the new version in `appscan/server.json` (both places: `version` and the image tag
 in `identifier`), `appscan/pyproject.toml` and `VERSION` in `appscan/src/appscan/report.py` (the result, the
