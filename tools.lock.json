@@ -498,7 +498,7 @@
       "version": "13.9.1",
       "datasource": "npm",
       "package": "lighthouse",
-      "sha512": "sha512-fDu8lt3QLK/lTqIxtp1HkzQNJ32rsFHhbadYOepcMZFLgA8oINhxutMbMv8XXnpTOvZ0TXCo4JCk1LDTWaRLnA==",
+      "sha512": "sha512-cEGMFiVFQeiSaqTgvt1zRTyqzU8hnbo6tsxBvrCW8ZxEHkieH9EuEvWrbkU/d51aYYJNcj8SfaI67/cGeF1s0A==",
       "license": "Apache-2.0",
       "license_sha256": null,
       "signature": {
@@ -510,7 +510,7 @@
       "version": "1.66.1",
       "datasource": "npm",
       "package": "playwright",
-      "sha512": "sha512-HCrVhHr5QQuwYoswEUGTb7gGp522yflbv/ST8nF4sFWGuLjQCt17Q/EubpGGSNKYn1tsTCPZxqHhHCfVURu7UA==",
+      "sha512": "sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==",
       "license": "Apache-2.0",
       "license_sha256": null,
       "signature": {
