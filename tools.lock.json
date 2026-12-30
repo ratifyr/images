@@ -495,7 +495,7 @@
       }
     },
     "lighthouse": {
-      "version": "13.4.1",
+      "version": "13.9.1",
       "datasource": "npm",
       "package": "lighthouse",
       "sha512": "sha512-fDu8lt3QLK/lTqIxtp1HkzQNJ32rsFHhbadYOepcMZFLgA8oINhxutMbMv8XXnpTOvZ0TXCo4JCk1LDTWaRLnA==",
@@ -507,7 +507,7 @@
       "note": "appscan image: installed from appscan/node/package-lock.json (integrity-pinned, lighthouse's own dependencies nested under it, so js/lighthouse.mjs resolves lighthouse/node_modules/chrome-launcher); this entry mirrors that pin (the appscan selftest fails on a mismatch). The version ratifyr's sandbox pins (LIGHTHOUSE_VERSION)."
     },
     "playwright": {
-      "version": "1.64.1",
+      "version": "1.66.1",
       "datasource": "npm",
       "package": "playwright",
       "sha512": "sha512-HCrVhHr5QQuwYoswEUGTb7gGp522yflbv/ST8nF4sFWGuLjQCt17Q/EubpGGSNKYn1tsTCPZxqHhHCfVURu7UA==",
