@@ -73,11 +73,18 @@ jobs:
           platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: every tracked file with a shebang is executable (a Windows checkout drops the bit)
+      # A commit made from a Windows checkout drops the bit. Code quality's tests job (required on every push and
+      # pull request) fails on it; here the bit is set in this checkout, so the image still gets executable
+      # scripts and a mode bit never stops the daily data refresh (2026-12-30: scripts/release-notes.py, which no
+      # image even copies, failed every image).
+      - name: every tracked file with a shebang is executable in what this build copies
         run: |
           bad=$(git ls-files -s | awk -F'\t' '{split($1,a," "); if (a[1]=="100644") print $2}' \
             | while IFS= read -r f; do [ "$(head -c2 "$f" | tr -d '\0')" = '#!' ] && echo "$f"; done || true)
-          [ -z "$bad" ] || { echo "::error::run git update-index --chmod=+x on:"; echo "$bad"; exit 1; }
+          [ -z "$bad" ] || printf '%s\n' "$bad" | while IFS= read -r f; do
+            echo "::warning file=$f::$f has a shebang but is not executable in git; set for this build only (run git update-index --chmod=+x $f)"
+            chmod +x "$f"
+          done
       - name: verify upstream signatures before building anything (D11)
         env:
           GH_TOKEN: ${{ github.token }} # gh attestation verify (uv, gh)
