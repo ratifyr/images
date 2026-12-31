@@ -99,7 +99,7 @@ jobs:
             | while IFS= read -r f; do [ "$(head -c2 "$f" | tr -d '\0')" = '#!' ] && echo "$f"; done || true)
           [ -z "$bad" ] || { printf '%s\n' "$bad" | while IFS= read -r f; do
             echo "::error file=$f::$f has a shebang but is not executable in git: run git update-index --chmod=+x $f"; done; exit 1; }
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: the scripts' self-checks, under coverage
         run: |
           cov() { uvx --from "coverage==$COVERAGE_VERSION" coverage "$@"; }
